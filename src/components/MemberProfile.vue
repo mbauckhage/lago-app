@@ -10,7 +10,7 @@ const props = defineProps({ person: Object, events: Array, selectedTab: String, 
 const emit = defineEmits(['back', 'settings', 'open', 'update:selectedTab']);
 const visibleEvents = computed(() => memberEvents(props.events, props.person.id, props.selectedTab));
 const tabGroup = useId();
-const tabs = [{ id: 'own', label: 'Eigene Termine' }, { id: 'all', label: 'Alle Termine' }];
+const tabs = [{ id: 'all', label: 'Alle Termine' }, { id: 'own', label: 'Eigene Termine' }];
 
 let swipeStart = null;
 
@@ -31,7 +31,7 @@ function finishSwipe(event) {
 
   // Suppress the tap a browser can generate on the tile under the finger.
   if (event.cancelable) event.preventDefault();
-  const next = dx < 0 ? 'all' : 'own';
+  const next = tabs[dx < 0 ? 1 : 0].id;
   if (next !== props.selectedTab) emit('update:selectedTab', next);
 }
 

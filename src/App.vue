@@ -84,7 +84,7 @@ function openChat(event) {
   tab.value = 'Chat';
 }
 const memberProfile = ref(null);
-const profileTab = ref('own');
+const profileTab = ref('all');
 const settingsOpen = ref(false);
 const displayedProfile = computed(() => memberProfile.value ?? (tab.value === 'Profile' && !settingsOpen.value ? me.value : null));
 const profileOrigins = [];
@@ -93,7 +93,7 @@ async function showMember(person) {
   profileOrigins.push({ profile: memberProfile.value, tab: profileTab.value, scroll: content.value?.scrollTop ?? 0, eventId: eventId.value, details: dialog.value?.open && sheet.value === 'details' });
   dialog.value?.close();
   memberProfile.value = person;
-  profileTab.value = 'own';
+  profileTab.value = 'all';
   await nextTick();
   content.value.scrollTop = 0;
   content.value.querySelector('h1')?.focus();
@@ -106,7 +106,7 @@ function showHost(event) {
 async function closeMember() {
   const origin = profileOrigins.pop();
   memberProfile.value = origin?.profile ?? null;
-  profileTab.value = origin?.tab ?? 'own';
+  profileTab.value = origin?.tab ?? 'all';
   eventId.value = origin?.eventId ?? null;
   await nextTick();
   content.value.scrollTop = origin?.scroll ?? 0;
@@ -347,7 +347,7 @@ watch(tab, () => {
   if (tab.value === 'Calendar') void promptCalendarSubscription();
   memberProfile.value = null;
   settingsOpen.value = false;
-  profileTab.value = 'own';
+  profileTab.value = 'all';
   profileOrigins.length = 0;
   error.value = '';
   if (content.value) content.value.scrollTop = 0;
