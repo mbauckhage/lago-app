@@ -3,11 +3,13 @@ import { memberColor } from '../member-color.js';
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../Icon.vue';
 
-const props = defineProps({ event: Object, me: Object, api: Function, detailsOpen: Boolean });
+const props = defineProps({ event: Object, me: Object, api: Function, detailsOpen: Boolean, embedded: Boolean });
 defineEmits(['back', 'details']);
 const path = '/events/' + props.event.id + '/chat';
 const messages = ref([]);
 const history = ref(null);
+const historyEnd = ref(null);
+const visibleHistoryEnd = ref(false);
 const draft = ref('');
 const error = ref('');
 const ready = ref(false);
@@ -19,6 +21,7 @@ let revision = 0;
 let readThrough = 0;
 let pendingRead = 0;
 let attempt;
+let observer;
 const time = new Intl.DateTimeFormat('de-CH', { hour: '2-digit', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('de-CH', { day: 'numeric', month: 'long', year: 'numeric' });
 const day = msg => date.format(new Date(msg.sent_at));
@@ -26,6 +29,7 @@ const atBottom = () => history.value && history.value.scrollHeight - history.val
 async function markRead() {
   const id = messages.value.at(-1)?.id;
   if (!mounted || !id || document.hidden || props.detailsOpen || !atBottom() || !props.event.unread || id <= Math.max(readThrough, pendingRead)) return;
+  if (props.embedded && !visibleHistoryEnd.value) return;
   pendingRead = id;
   try {
     await props.api(path + '/read', 'PUT', { id });
@@ -88,19 +92,35 @@ function enter(event) {
 }
 function resume() { if (!document.hidden) refresh(); }
 watch(() => props.event.latest_message?.id, () => refresh(), { immediate: true });
-watch(() => [props.event.unread, props.detailsOpen], markRead);
-onMounted(() => document.addEventListener('visibilitychange', resume));
-onUnmounted(() => { mounted = false; document.removeEventListener('visibilitychange', resume); });
+watch(() => [props.event.unread, props.detailsOpen, visibleHistoryEnd.value], markRead);
+onMounted(() => {
+  document.addEventListener('visibilitychange', resume);
+  if (props.embedded) {
+    observer = new IntersectionObserver(([entry]) => {
+      visibleHistoryEnd.value = entry.isIntersecting;
+    }, { threshold: 1 });
+    observer.observe(historyEnd.value);
+  }
+});
+onUnmounted(() => {
+  mounted = false;
+  observer?.disconnect();
+  document.removeEventListener('visibilitychange', resume);
+});
 </script>
 
 <template>
-  <section class="flex h-full min-h-0 flex-col" aria-label="Unterhaltung">
-    <header class="flex items-center gap-3 border-b border-line pb-3">
+  <section class="flex min-h-0 flex-col" :class="embedded ? 'mt-6 border-t border-line pt-4' : 'h-full'" aria-label="Unterhaltung">
+    <header v-if="embedded" class="flex items-center justify-between gap-3">
+      <h3 class="text-[17px] font-bold tracking-[-.02em]">Chat</h3>
+      <small class="text-muted">{{ event.guests.length + 1 }} im Chat</small>
+    </header>
+    <header v-else class="flex items-center gap-3 border-b border-line pb-3">
       <button type="button" class="grid size-11 shrink-0 place-items-center rounded-full bg-panel" aria-label="Alle Chats" @click="$emit('back')"><Icon name="prev" /></button>
       <div class="min-w-0 flex-1"><h1 class="m-0 truncate text-xl">{{ event.title }}</h1><small class="text-muted">{{ event.guests.length + 1 }} im Chat<span v-if="event.cancelled"> · Abgesagt</span></small></div>
       <button type="button" class="min-h-11 text-sm font-semibold text-on-wash" @click="$emit('details')">Termindetails</button>
     </header>
-    <div ref="history" class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 [overflow-anchor:none]" aria-label="Nachrichten" @scroll="markRead">
+    <div ref="history" class="min-h-0 flex-1 overflow-y-auto py-4 [overflow-anchor:none]" :class="embedded ? 'max-h-[45dvh]' : 'overscroll-contain'" aria-label="Nachrichten" @scroll="markRead">
       <button v-if="more" class="mx-auto mb-4 block min-h-10 text-sm text-on-wash" :disabled="paging" @click="earlier">Frühere Nachrichten laden</button>
       <p v-if="!ready && !error" role="status" class="text-center text-sm text-muted">Nachrichten werden geladen…</p>
       <div v-if="ready && !messages.length" class="grid h-full place-content-center justify-items-center gap-2 text-center text-muted"><Icon name="chat" /><strong>Noch keine Nachrichten</strong><span class="text-sm">Schreib die erste Nachricht zu diesem Termin.</span></div>
@@ -112,6 +132,7 @@ onUnmounted(() => { mounted = false; document.removeEventListener('visibilitycha
           <time class="block text-right text-[11px] text-muted" :datetime="message.sent_at">{{ time.format(new Date(message.sent_at)) }}</time>
         </article>
       </template>
+      <div v-if="embedded" ref="historyEnd" class="h-px" aria-hidden="true"></div>
     </div>
     <div v-if="error" role="alert" class="text-sm text-danger">{{ error }} <button @click="error = ''; refresh()">Erneut laden</button></div>
     <form class="flex items-end gap-2 border-t border-line pt-3" @submit.prevent="send">

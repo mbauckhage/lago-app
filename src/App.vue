@@ -89,6 +89,7 @@ const chatEvent = computed(() => events.value.find(event => event.id === chatId.
 const inbox = computed(() => [...events.value].sort((a, b) =>
   (b.latest_message?.id ?? 0) - (a.latest_message?.id ?? 0) || b.id - a.id));
 const modalOpen = ref(false);
+const chatBelowDetails = ref(false);
 function openChat(event) {
   memberProfile.value = null;
   profileOrigins.length = 0;
@@ -437,11 +438,12 @@ async function openSheet(name) {
   else dialog.value.focus();
 }
 
-function showEvent(event) {
+function showEvent(event, withChat = false) {
   return run(async () => {
     await updateFeed();
     eventId.value = event.id;
     if (!current.value) throw new Error('Dieser Termin ist nicht mehr verfügbar.');
+    chatBelowDetails.value = withChat;
     await openSheet('details');
   });
 }
@@ -649,11 +651,11 @@ function resetCalendar() {
         </section>
 
         <MemberProfile v-else-if="displayedProfile" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
-          :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
+          :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="showEvent($event, true)" />
 
         <template v-else-if="tab === 'Feed'">
           <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
-          <EventCard v-for="event in events" :key="event.id" :event="event" :busy="busy" :label-date="labelDate" @open="openChat" @respond="rsvp" @profile="showHost" />
+          <EventCard v-for="event in events" :key="event.id" :event="event" :busy="busy" :label-date="labelDate" @open="showEvent($event, true)" @respond="rsvp" @profile="showHost" />
         </template>
 
         <template v-else-if="tab === 'Chat'">
@@ -817,6 +819,7 @@ function resetCalendar() {
           <AppButton variant="danger-plain"  :disabled="busy" @click="openSheet('cancel')">Termin absagen</AppButton>
         </div>
         <RsvpControls v-else-if="!current.cancelled" :event="current" :busy="busy" @respond="rsvp(current, $event)" />
+        <EventChat v-if="modalOpen && chatBelowDetails" :key="current.id" :event="current" :me="me" :api="api" embedded />
       </template>
 
       <form v-else-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">

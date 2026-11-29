@@ -13,6 +13,7 @@ defineExpose({
   get open() { return element.value?.open ?? false; },
   showModal: () => {
     element.value.showModal();
+    element.value.scrollTop = 0;
     element.value.focus();
   },
   close: () => element.value.close(),
