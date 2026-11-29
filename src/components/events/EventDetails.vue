@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { memberColor } from '../../member-color.js';
 import Icon from '../../Icon.vue';
@@ -20,10 +20,18 @@ const deadline = computed(() => props.event.rsvpDeadline
   : null);
 const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLocaleString(DateTime.DATETIME_MED));
 const guestGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(status => ({
-  status,
-  label: props.responseLabel(status),
+  label: status === null ? 'Offen' : props.responseLabel(status),
   guests: props.event.guests.filter(guest => guest.status === status)
 })));
+const selectedGroupIndex = ref(null);
+const selectedGroup = computed(() => guestGroups.value[selectedGroupIndex.value]);
+const guestListId = useId();
+
+watch(() => props.event.id, () => { selectedGroupIndex.value = null; });
+
+function toggleGuestGroup(index) {
+  selectedGroupIndex.value = selectedGroupIndex.value === index ? null : index;
+}
 </script>
 
 <template>
@@ -49,18 +57,22 @@ const guestGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(stat
   <RsvpControls v-if="!event.mine && !event.cancelled" :event="event" @respond="$emit('respond', $event)" />
   <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
   <p v-if="!event.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
-  <div v-else class="mb-[18px] grid gap-2 sm:grid-cols-2">
-    <div v-for="group in guestGroups" :key="group.label" class="min-w-0 rounded-xl border border-line px-3 py-2">
-      <h4 class="flex items-center justify-between gap-2 text-sm font-bold">
-        {{ group.label }}
-        <span class="rounded-full bg-wash px-2 py-1 text-xs tabular-nums text-on-wash">{{ group.guests.length }}</span>
-      </h4>
-      <ul v-if="group.guests.length" class="m-0 list-none p-0">
-        <li v-for="guest in group.guests" :key="guest.id">
+  <div v-else class="mb-[18px]">
+    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Antworten nach Status">
+      <button v-for="(group, index) in guestGroups" :key="group.label" type="button"
+        class="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-surface px-2.5 text-xs font-bold text-muted hover:bg-control aria-pressed:bg-control aria-pressed:text-ink"
+        :aria-pressed="selectedGroupIndex === index" :aria-controls="guestListId" @click="toggleGuestGroup(index)">
+        {{ group.label }} <span class="tabular-nums text-on-wash">{{ group.guests.length }}</span>
+      </button>
+    </div>
+    <div :id="guestListId" aria-live="polite">
+      <ul v-if="selectedGroup?.guests.length" :aria-label="selectedGroup.label" class="mt-1 flex list-none flex-wrap gap-x-4 p-0">
+        <li v-for="guest in selectedGroup.guests" :key="guest.id">
           <button type="button" class="min-h-11 text-left text-[13px] wrap-anywhere hover:underline"
             @click="$emit('profile', guest)">{{ guest.name }}</button>
         </li>
       </ul>
+      <p v-else-if="selectedGroup" class="mt-2 mb-0 text-[13px] text-muted">Keine Gäste in dieser Gruppe.</p>
     </div>
   </div>
   <div v-if="event.mine && !event.cancelled" class="flex flex-wrap items-center gap-2">
