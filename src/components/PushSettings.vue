@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppButton from './ui/AppButton.vue';
-const props = defineProps({ accountId: Number, enabled: Boolean, profile: Boolean });
+const props = defineProps({ accountId: Number, enabled: Boolean });
 const emit = defineEmits(['occupied']);
 const onboarding = ref(false);
 const promptKey = `lago-push-prompt:${props.accountId}`;
@@ -18,14 +18,14 @@ const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform 
 const installed = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const supported = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 watch([loading, busy, onboarding], () => emit('occupied', loading.value || busy.value || onboarding.value), { immediate: true });
+watch(() => props.enabled, enabled => { if (!enabled) onboarding.value = false; });
 let registration;
 let publicKey;
 const message = computed(() => {
-  if (ios && !installed) return 'Auf dem iPhone oder iPad: In Safari «Teilen» → «Zum Home-Bildschirm» wählen und Lago von dort öffnen (iOS 16.4 oder neuer).';
-  if (!supported) return 'Dieser Browser unterstützt Push hier nicht. Öffne Lago über HTTPS in einem unterstützten Browser.';
-  if (permission.value === 'denied') return 'Benachrichtigungen sind blockiert. Erlaube sie in den Geräte- oder Browsereinstellungen und öffne Lago erneut.';
-  if (active.value) return 'Dieses Gerät erhält neue Chatnachrichten, Einladungen, Terminänderungen und Absagen, wenn deine gespeicherte Push-Einstellung eingeschaltet ist.';
-  return 'Aktiviere Benachrichtigungen für dieses Gerät. Danach fragt dich dein Gerät um Erlaubnis.';
+  if (ios && !installed) return 'Füge Lago in Safari zum Home-Bildschirm hinzu und öffne es dort (ab iOS 16.4).';
+  if (!supported) return 'Push ist in diesem Browser nicht verfügbar.';
+  if (permission.value === 'denied') return 'Erlaube Push in den Browser- oder Geräteeinstellungen.';
+  return '';
 });
 async function request(method, body) {
   const response = await fetch('/api/push', { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -93,32 +93,28 @@ async function enable(automatic = false) {
   }
   finally { busy.value = false; }
 }
-async function disable() {
-  busy.value = true;
-  problem.value = '';
-  try {
-    const subscription = await registration.pushManager.getSubscription();
-    if (subscription) {
-      await request('DELETE', { endpoint: subscription.endpoint });
-      await subscription.unsubscribe();
-    }
-    active.value = false;
-    dismiss();
-  } catch { problem.value = 'Push konnte nicht deaktiviert werden. Versuch es erneut.'; }
-  finally { busy.value = false; }
+async function activate() {
+  if (supported) permission.value = Notification.permission;
+  if (message.value) return message.value;
+  await enable();
+  return message.value || problem.value;
 }
+defineExpose({ activate });
 </script>
 <template>
-  <Teleport defer :to="profile ? '#device-push-settings' : 'body'">
-    <section v-if="profile || onboarding" :class="profile ? 'my-4' : 'fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 mx-auto max-w-[540px] rounded-xl border border-line bg-panel p-4 text-ink shadow-lg'" aria-label="Push auf diesem Gerät">
-      <h2 v-if="onboarding && !profile" class="mb-2 text-[17px] font-bold">Benachrichtigungen aktivieren</h2>
-      <p class="text-[13px] leading-[1.4] text-muted" role="status">{{ message }}</p>
-      <p v-if="problem" class="text-sm text-danger" role="alert">{{ problem }}</p>
-      <AppButton v-if="supported && (!ios || installed) && permission !== 'denied'" variant="soft" type="button"
-        :disabled="busy || (profile && loading && !onboarding)" @click="active ? disable() : enable()">
-        {{ busy ? 'Bitte warten…' : active ? 'Push auf diesem Gerät deaktivieren' : 'Push auf diesem Gerät aktivieren' }}
-      </AppButton>
-      <AppButton v-if="onboarding" variant="plain" type="button" :disabled="busy" @click="dismiss">Später</AppButton>
+  <Teleport to="body">
+    <section v-if="onboarding" class="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 mx-auto max-w-[540px] rounded-xl border border-line bg-panel p-4 text-ink shadow-lg" aria-label="Push auf diesem Gerät">
+      <h2 class="mb-2 text-[17px] font-bold">Push auf diesem Gerät aktivieren</h2>
+      <div class="flex flex-wrap items-center gap-x-2">
+        <AppButton v-if="!message" variant="soft" type="button"
+          :aria-label="busy ? undefined : 'Push auf diesem Gerät aktivieren'"
+          :disabled="busy" @click="enable()">
+          {{ busy ? 'Bitte warten…' : 'Aktivieren' }}
+        </AppButton>
+        <AppButton variant="plain" type="button" :disabled="busy" @click="dismiss">Später</AppButton>
+      </div>
+      <p v-if="message" class="my-1 text-[13px] leading-[1.4] text-muted" role="status">{{ message }}</p>
+      <p v-if="problem" class="my-1 text-sm text-danger" role="alert">{{ problem }}</p>
     </section>
   </Teleport>
 </template>

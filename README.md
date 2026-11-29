@@ -5,11 +5,11 @@ Lago is a private web app for the Lago friends group. The first implementation u
 ## Run locally
 
 1. Install Node.js 22.18 or later and start PostgreSQL. Create an empty database called `lago` with `createdb lago`.
-2. Copy `.env.example` to `.env`. Set `DATABASE_URL` to your database connection URL and set the initial administrator’s email and password. Use a password of at least 12 characters.
+2. Copy `.env.example` to `.env` and set `DATABASE_URL` to your database connection URL. For a fresh local database, leave both `LAGO_ADMIN_EMAIL` and `LAGO_ADMIN_PASSWORD` blank.
 3. Run `npm ci`, then `npm run build` and `npm start`.
-4. Open [Lago](http://127.0.0.1:3000). Sign in as the administrator, then open **Profile → Manage members** to approve registrations and assign groups.
+4. Open [Lago](http://127.0.0.1:3000). Enter `admin` in both login fields, then open **Profil → Einstellungen → Mitglieder verwalten** to approve registrations and assign groups.
 
-The server prepares the database schema at startup and creates the administrator on first boot. Changing the configured password later does not reset an existing administrator’s password.
+The server prepares the database schema at startup. Local sign-in opens the existing owner account or creates one if needed. If you configure an initial administrator’s email and a password of at least 12 characters, the server creates that account on first boot. Changing the configured password later does not reset an existing administrator’s password.
 
 For development, run `./start.sh` and open [Lago with live reload](http://127.0.0.1:5173). Press Ctrl+C to stop the API and frontend. For hosting behind HTTPS, set `NODE_ENV=production`, `HOST=0.0.0.0`, and the database and administrator settings through the host. The site uses the host-provided `PORT` if set.
 
@@ -50,6 +50,6 @@ The Vue app uses Tailwind CSS v4 through `@tailwindcss/vite`. Shared colors and 
 
 ## Push notifications
 
-Use HTTPS on hosted installations. On iPhone/iPad (iOS 16.4+), add Lago to the Home Screen, launch it there, and choose **Profil → Push auf diesem Gerät aktivieren**, then allow notifications. Other supported browsers can enable push directly. The saved push preference controls delivery across devices; the device button registers or disconnects only that browser installation. Signing out disconnects the current device.
+Use HTTPS on hosted installations. On iPhone/iPad (iOS 16.4+), add Lago to the Home Screen, launch it there, and allow notifications when prompted. If you dismissed the prompt, turn **Push für dieses Konto** off and back on under **Profil → Einstellungen** to try again. The checkbox controls delivery across subscribed devices and attempts to register the current browser when turned on. Signing out disconnects the current device.
 
 Invitations, edits and cancellations enqueue notifications in PostgreSQL. The running API delivers them every five seconds, retries temporary failures, and deletes expired subscriptions. Set `WEB_PUSH_SUBJECT` to a monitored `mailto:` address. VAPID keys are generated automatically and persisted in `push_config`; preserve that table across deployments. Email delivery remains planned.

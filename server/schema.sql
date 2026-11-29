@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS members (
 );
 
 ALTER TABLE members ADD COLUMN IF NOT EXISTS calendar_prompt_seen boolean NOT NULL DEFAULT false;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS owner boolean NOT NULL DEFAULT false CHECK (NOT owner OR (admin AND approved));
+CREATE UNIQUE INDEX IF NOT EXISTS members_single_owner ON members(owner) WHERE owner;
 
 CREATE TABLE IF NOT EXISTS sessions (
   token text PRIMARY KEY,
@@ -19,11 +21,28 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires timestamptz NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS lago_groups (
+  id text PRIMARY KEY,
+  name text NOT NULL UNIQUE
+);
+
 CREATE TABLE IF NOT EXISTS group_members (
-  group_name text NOT NULL CHECK (group_name IN ('Lago Nostre', 'Lago Plus')),
+  group_name text NOT NULL,
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
   PRIMARY KEY (group_name, member_id)
 );
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='group_members'::regclass AND conname='group_members_group_fk') THEN
+    INSERT INTO lago_groups (id,name) VALUES ('Lago Nostre','Lago Nostre'),('Lago Plus','Lago Plus')
+      ON CONFLICT DO NOTHING;
+    ALTER TABLE group_members DROP CONSTRAINT IF EXISTS group_members_group_name_check;
+    ALTER TABLE group_members ADD CONSTRAINT group_members_group_fk
+      FOREIGN KEY (group_name) REFERENCES lago_groups(id) ON DELETE CASCADE;
+  END IF;
+END;
+$$;
 
 CREATE TABLE IF NOT EXISTS events (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -74,6 +93,22 @@ CREATE TABLE IF NOT EXISTS push_jobs (
   attempts integer NOT NULL DEFAULT 0,
   available_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE push_jobs ALTER COLUMN event_id DROP NOT NULL;
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS registration_id integer REFERENCES members ON DELETE CASCADE
+  CHECK ((kind = 'registration' AND registration_id IS NOT NULL AND event_id IS NULL)
+    OR (kind <> 'registration' AND registration_id IS NULL AND event_id IS NOT NULL));
+
+CREATE OR REPLACE FUNCTION queue_registration_push() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO push_jobs (registration_id,member_id,kind)
+    SELECT NEW.id,id,'registration' FROM members WHERE approved AND admin;
+  PERFORM pg_notify('lago_changes', 'push');
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS registration_push ON members;
+CREATE TRIGGER registration_push AFTER INSERT ON members FOR EACH ROW
+  WHEN (NOT NEW.approved) EXECUTE FUNCTION queue_registration_push();
 CREATE OR REPLACE FUNCTION queue_event_push() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO push_jobs (event_id,member_id,kind)

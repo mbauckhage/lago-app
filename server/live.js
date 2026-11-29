@@ -26,6 +26,10 @@ export async function setupLive(app, db, member, deliver) {
       client.once('error', disconnected);
       client.on('notification', ({ payload }) => {
         if (payload === 'push') return void deliver();
+        if (payload?.startsWith('role:')) {
+          for (const stream of streams.get(Number(payload.slice(5))) ?? []) stream.write('event: role\ndata: refresh\n\n');
+          return;
+        }
         for (const stream of streams.get(Number(payload)) ?? []) stream.write('data: refresh\n\n');
       });
       await client.query('LISTEN lago_changes');

@@ -95,6 +95,37 @@ test('live invitations, group permissions and access removal across sessions', {
     assert.equal((await api(1, chat)).status, 404);
     assert.equal((await api(1, chat, 'POST', message)).status, 404);
     assert.equal((await api(1, chat + '/read', 'PUT', sent)).status, 404);
+
+    await db.query('UPDATE members SET owner=true,admin=true WHERE id=1');
+    assert.equal((await api(1, '/admin/groups')).status, 403);
+    assert.equal((await api(0, '/admin/members/2', 'PATCH', { admin: true })).status, 200);
+    assert.equal((await api(1, '/admin/members/1', 'PATCH', { admin: false })).status, 403);
+    const created = await api(1, '/admin/groups', 'POST', { name: 'Weekend' });
+    assert.equal(created.status, 201);
+    const group = await created.json();
+    const groupPath = '/admin/groups/' + group.id;
+    for (const [index, id] of [[0, 1], [1, 2]]) {
+      assert.equal((await api(index, '/admin/members/' + id, 'PATCH', { group: { id: group.id, selected: true } })).status, 200);
+    }
+    assert.equal((await api(0, '/events', 'POST', { ...event, people: [], groups: [group.id] })).status, 201);
+    assert.equal((await api(1, groupPath, 'PATCH', { name: 'Weekend Crew' })).status, 200);
+    assert.deepEqual(await (await api(1, '/me/groups?details=1')).json(), [{ id: group.id, name: 'Weekend Crew' }]);
+    assert.equal((await feed(1)).title, 'Dinner');
+    assert.equal((await api(1, groupPath, 'DELETE')).status, 200);
+    assert.equal(await feed(1), undefined);
+    assert.deepEqual((await feed(0)).groups, []);
+    assert.equal((await api(0, '/events/2', 'PATCH', { ...event, people: [], groups: [] })).status, 200);
+    assert.equal((await api(0, '/admin/members/2', 'PATCH', { admin: false })).status, 200);
+    assert.equal((await api(1, '/admin/members')).status, 403);
+    await Promise.all([
+      api(0, '/me', 'PATCH', { name: 'Updated Name' }),
+      api(0, '/me', 'PATCH', { email_updates: false }),
+      api(0, '/me', 'PATCH', { push_updates: false })
+    ].map(async request => assert.equal((await request).status, 200)));
+    const profile = await (await api(0, '/me')).json();
+    assert.equal(profile.name, 'Updated Name');
+    assert.equal(profile.email_updates, false);
+    assert.equal(profile.push_updates, false);
   } finally {
     streams.abort();
     if (server && server.exitCode === null && !server.signalCode) {
