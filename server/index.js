@@ -23,6 +23,7 @@ const token = () => randomBytes(32).toString('hex');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const statuses = ['Going', 'Maybe', 'Declined'];
 const zone = 'Europe/Zurich';
+const crewEnabled = process.env.LAGO_CREW_ENABLED === 'true';
 const clean = value => typeof value === 'string' ? value.trim() : '';
 const error = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const invalid = message => error(400, message);
@@ -108,13 +109,13 @@ async function member(req, access = 'approved', connection = db) {
 
 function account(user) {
   const { id, name, approved, admin, photo, birthday, nicknames, category, email_updates, push_updates, calendar_prompt_seen, calendar_token } = user;
-  return { id, name, approved, admin, photo, birthday, nicknames, category, email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
+  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames, category } : {}), email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
 }
 
 const deliver = await setupPush(app, db, member, invalid);
 await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
-setupAdmin(app, db, member, error);
+setupAdmin(app, db, member, error, crewEnabled);
 
 app.get('/api/me/groups', async req => {
   const user = await member(req);
@@ -191,6 +192,7 @@ app.patch('/api/me', async req => {
   const { name, photo, birthday: submittedBirthday, nicknames: submittedNicknames, email_updates, push_updates } = req.body ?? {};
   const hasBirthday = Object.hasOwn(req.body ?? {}, 'birthday');
   const hasNicknames = Object.hasOwn(req.body ?? {}, 'nicknames');
+  if (!crewEnabled && (hasBirthday || hasNicknames)) throw error(403, 'Crew ist nicht verfügbar.');
   const displayName = name === undefined ? null : clean(name);
   const birthday = clean(submittedBirthday);
   const nicknames = Array.isArray(submittedNicknames) ? submittedNicknames.map(clean).filter(Boolean) : null;
@@ -227,7 +229,7 @@ app.post('/api/me/calendar', async req => {
 
 app.get('/api/members', async req => {
   const user = await member(req);
-  const { rows } = await db.query(`SELECT m.id,m.name,m.photo,m.birthday,m.nicknames,m.category,
+  const { rows } = await db.query(`SELECT m.id,m.name,m.photo,${crewEnabled ? 'm.birthday,m.nicknames,m.category,' : ''}
     ARRAY(SELECT gm.group_name FROM group_members gm
       JOIN group_members own ON own.group_name=gm.group_name AND own.member_id=$1
       WHERE gm.member_id=m.id ORDER BY gm.group_name) AS groups

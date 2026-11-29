@@ -6,7 +6,7 @@ import Icon from '../Icon.vue';
 import AppAvatar from './ui/AppAvatar.vue';
 import AppButton from './ui/AppButton.vue';
 
-const props = defineProps({ person: Object, events: Array, selectedTab: String, own: Boolean, labelDate: Function });
+const props = defineProps({ crewEnabled: Boolean, person: Object, events: Array, selectedTab: String, own: Boolean, labelDate: Function });
 const emit = defineEmits(['back', 'open', 'update:selectedTab']);
 const visibleEvents = computed(() => memberEvents(props.events, props.person.id, props.selectedTab));
 const tabGroup = useId();
@@ -54,9 +54,9 @@ function navigateTabs(event, index) {
       <AppAvatar :name="person.name" :photo="person.photo" large />
       <h1 tabindex="-1" class="my-0 min-w-0 flex-1 wrap-anywhere">{{ person.name }}</h1>
     </div>
-    <p v-if="person.category" class="-mt-4 mb-4 flex items-center gap-2 text-sm text-muted"><span aria-hidden="true" class="size-2.5 shrink-0 rounded-full" :class="categoryColors[person.category]"></span>{{ categoryLabels[person.category] }}</p>
-    <p class="-mt-4 mb-5 text-sm text-muted">Geburtstag · {{ person.birthday ? labelDate(person.birthday, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Noch nicht angegeben' }}</p>
-    <p v-if="person.nicknames?.length" class="-mt-4 mb-5 text-sm text-muted">Spitznamen · {{ person.nicknames.join(', ') }}</p>
+    <p v-if="crewEnabled && person.category" class="-mt-4 mb-4 flex items-center gap-2 text-sm text-muted"><span aria-hidden="true" class="size-2.5 shrink-0 rounded-full" :class="categoryColors[person.category]"></span>{{ categoryLabels[person.category] }}</p>
+    <p v-if="crewEnabled" class="-mt-4 mb-5 text-sm text-muted">Geburtstag · {{ person.birthday ? labelDate(person.birthday, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Noch nicht angegeben' }}</p>
+    <p v-if="crewEnabled && person.nicknames?.length" class="-mt-4 mb-5 text-sm text-muted">Spitznamen · {{ person.nicknames.join(', ') }}</p>
     <div class="flex-1 touch-[pan-y_pinch-zoom]" @touchstart.passive="startSwipe" @touchend="finishSwipe" @touchcancel="swipeStart = null">
       <div role="tablist" aria-label="Terminauswahl" class="flex gap-0 border-b border-line sm:gap-6">
         <button v-for="(tab, index) in tabs" :id="`${tabGroup}-${tab.id}`" :key="tab.id" type="button"

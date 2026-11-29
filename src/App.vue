@@ -39,6 +39,10 @@ const tabs = { Feed: 'Übersicht', Chat: 'Chat', Calendar: 'Kalender', Crew: 'Cr
 const zone = 'Europe/Zurich';
 const today = () => DateTime.now().setZone(zone);
 const me = ref(null);
+const crewEnabled = computed(() => me.value?.crewEnabled === true);
+const availableTabs = computed(() => crewEnabled.value ? tabs : {
+  Feed: tabs.Feed, Chat: tabs.Chat, Calendar: tabs.Calendar, Profile: tabs.Profile
+});
 const profilePhoto = ref(null);
 const ready = ref(false);
 const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -190,7 +194,7 @@ function selectToday() {
 const calendarUrl = computed(() => me.value?.calendar_token
   ? new URL('/calendar/' + me.value.calendar_token + '.ics', location.origin).href : '');
 const current = computed(() => events.value.find(event => event.id === eventId.value));
-const birthdayEvents = computed(() => members.value.flatMap(person => {
+const birthdayEvents = computed(() => (crewEnabled.value ? members.value : []).flatMap(person => {
   if (!person.birthday) return [];
   const birthday = String(person.birthday).slice(0, 10);
   const monthDay = birthday.slice(5);
@@ -406,7 +410,7 @@ async function promptCalendarSubscription() {
 
 watch(tab, () => {
   if (tab.value === 'Calendar') void promptCalendarSubscription();
-  if (['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
+  if (crewEnabled.value && ['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
     const account = me.value?.id;
     void api('/members').then(rows => {
       if (me.value?.id === account) members.value = rows;
@@ -645,7 +649,7 @@ function resetCalendar() {
         </section>
 
         <MemberProfile v-else-if="displayedProfile" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
-          :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
+          :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
 
         <template v-else-if="tab === 'Feed'">
           <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
@@ -697,7 +701,7 @@ function resetCalendar() {
           <p v-if="!calendarEvents.length" class="text-[13px] leading-[1.4] text-muted">{{ day ? 'Keine Termine an diesem Tag.' : 'Keine Termine in diesem Monat.' }}</p>
         </template>
 
-        <template v-else-if="tab === 'Crew'">
+        <template v-else-if="crewEnabled && tab === 'Crew'">
           <Crew :members="members" :scroll-root="content" @open="showMember" />
         </template>
 
@@ -736,15 +740,17 @@ function resetCalendar() {
               <input :value="me.name" :readonly="profilePending.has('name')" maxlength="35" required
                 @blur="saveProfileField('name', $event.currentTarget)" @keydown.enter.prevent="$event.currentTarget.blur()">
             </FormField>
-            <FormField>Geburtstag
-              <input type="date" autocomplete="bday" :max="today().toISODate()" :value="me.birthday || ''"
-                :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
-            </FormField>
-            <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
-            <FormField>Spitznamen
-              <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
-                :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
-            </FormField>
+            <template v-if="crewEnabled">
+              <FormField>Geburtstag
+                <input type="date" autocomplete="bday" :max="today().toISODate()" :value="me.birthday || ''"
+                  :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
+              </FormField>
+              <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
+              <FormField>Spitznamen
+                <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
+                  :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
+              </FormField>
+            </template>
             <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
               @saved="announce('Profilfoto aktualisiert')" />
             <p v-if="profileError" class="mt-2 text-sm text-danger" role="alert">{{ profileError }}</p>
@@ -775,7 +781,7 @@ function resetCalendar() {
 
           <section v-else-if="me.admin && (settingsPage === 'admin' || settingsPage === 'groups')"
             class="rounded-2xl border border-line bg-panel p-4">
-            <AdminSettings :key="settingsPage" :view="settingsPage" :api="api" @member-change="adminMemberChanged" />
+            <AdminSettings :key="settingsPage" :view="settingsPage" :api="api" :crew-enabled="crewEnabled" @member-change="adminMemberChanged" />
           </section>
         </template>
       </div>
@@ -783,7 +789,7 @@ function resetCalendar() {
 
     <nav v-if="me?.approved" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
       <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
-        <AppTab v-for="(label, name) in tabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
+        <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
           @click="tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
       </div>

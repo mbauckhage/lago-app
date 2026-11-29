@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
 const groupsQuery = 'SELECT id,name FROM lago_groups ORDER BY name,id';
-const memberFields = `m.id,m.name,m.email,m.approved,m.admin,m.owner,m.category,
-  ARRAY(SELECT group_name FROM group_members WHERE member_id=m.id ORDER BY group_name) AS groups`;
-
-export function setupAdmin(app, db, member, error) {
+export function setupAdmin(app, db, member, error, crewEnabled) {
+  const memberFields = `m.id,m.name,m.email,m.approved,m.admin,m.owner,${crewEnabled ? 'm.category,' : ''}
+    ARRAY(SELECT group_name FROM group_members WHERE member_id=m.id ORDER BY group_name) AS groups`;
   const invalid = message => error(400, message);
   const validGroupId = id => typeof id === 'string' && id.length > 0 && id.length <= 64;
   const groupName = body => {
@@ -46,7 +45,7 @@ export function setupAdmin(app, db, member, error) {
       (approved !== undefined && approved !== true) || (admin !== undefined && typeof admin !== 'boolean') ||
       (groups !== undefined && (!Array.isArray(groups) || !groups.every(validGroupId))) ||
       (group !== undefined && (!validGroupId(group?.id) || typeof group.selected !== 'boolean' || groups !== undefined)) ||
-      (category !== undefined && ![null, 'core', 'ad_on', 'circle'].includes(category)) ||
+      (category !== undefined && (!crewEnabled || ![null, 'core', 'ad_on', 'circle'].includes(category))) ||
       [approved, admin, groups, group, category].every(value => value === undefined)) {
       throw invalid('Wähle ein Konto und eine gültige Änderung.');
     }
