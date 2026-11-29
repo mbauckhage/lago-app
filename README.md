@@ -32,7 +32,7 @@ Railway automatically deploys the `lago` service from `mbauckhage/lago-app` when
 | `test` | `test` | <https://test.lagonostre.ch> |
 | `main` | `production` | <https://lagonostre.ch> |
 
-Crew is off by default. Set `LAGO_CREW_ENABLED=true` in the Railway `lago` service variables for the environment where you want Crew, then deploy the variable change. For local development, set the same variable in `.env` and restart the API. The frontend reads the flag from the API at runtime.
+Crew is enabled automatically in local development and is off by default in hosted environments. Set `LAGO_CREW_ENABLED=true` in the Railway `lago` service variables for the environment where you want Crew, then deploy the variable change. The frontend reads the flag from the API at runtime.
 
 ## Frontend components and styling
 
