@@ -3,7 +3,7 @@ import { memberColor } from '../member-color.js';
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../Icon.vue';
 
-const props = defineProps({ event: Object, me: Object, api: Function, detailsOpen: Boolean });
+const props = defineProps({ event: Object, me: Object, api: Function, detailsOpen: Boolean, backLabel: String });
 defineEmits(['back', 'details']);
 const path = '/events/' + props.event.id + '/chat';
 const messages = ref([]);
@@ -96,7 +96,7 @@ onUnmounted(() => { mounted = false; document.removeEventListener('visibilitycha
 <template>
   <section class="flex h-full min-h-0 flex-col" aria-label="Unterhaltung">
     <header class="flex items-center gap-3 border-b border-line pb-3">
-      <button type="button" class="grid size-11 shrink-0 place-items-center rounded-full bg-panel" aria-label="Alle Chats" @click="$emit('back')"><Icon name="prev" /></button>
+      <button type="button" class="grid size-11 shrink-0 place-items-center rounded-full bg-panel" :aria-label="backLabel" @click="$emit('back')"><Icon name="prev" /></button>
       <div class="min-w-0 flex-1"><h1 class="m-0 truncate text-xl">{{ event.title }}</h1><small class="text-muted">{{ event.guests.length + 1 }} im Chat<span v-if="event.cancelled"> · Abgesagt</span></small></div>
       <button type="button" class="min-h-11 text-sm font-semibold text-on-wash" @click="$emit('details')">Termindetails</button>
     </header>
