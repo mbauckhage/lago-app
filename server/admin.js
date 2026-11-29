@@ -79,7 +79,7 @@ export function setupAdmin(app, db, member, error) {
       if (approved && !person.approved) {
         await client.query(`SELECT pg_notify('lago_changes',recipient::text) FROM (
           SELECT $1::integer AS recipient
-          UNION SELECT e.host_id FROM events e JOIN event_guests g ON g.event_id=e.id WHERE g.member_id=$1
+          UNION SELECT h.member_id FROM event_hosts h JOIN event_guests g USING(event_id) WHERE g.member_id=$1
           UNION SELECT other.member_id FROM event_guests other JOIN event_guests g USING(event_id) WHERE g.member_id=$1
         ) recipients`, [id]);
       }
