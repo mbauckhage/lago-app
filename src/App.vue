@@ -1,6 +1,6 @@
 <script setup>
 import { memberColor } from './member-color.js';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { readPhoto } from './photos.js';
 import openingGif from './assets/lago-opening.gif';
@@ -82,7 +82,25 @@ onUnmounted(() => {
 const signingUp = ref(false);
 const tab = ref('Feed');
 const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Crew', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
-const events = ref([]);
+const confirmedEvents = ref([]);
+const pendingEventChanges = shallowReactive(new Map());
+const eventWrites = new Map();
+let eventSession = 0;
+
+function applyEventChange(event, change) {
+  if (change.cancelled) return { ...event, cancelled: true };
+  if (event.cancelled || event.mine) return event;
+  return {
+    ...event,
+    status: change.status,
+    guests: event.guests.map(guest => guest.id === change.account ? { ...guest, status: change.status } : guest)
+  };
+}
+
+const events = computed(() => confirmedEvents.value.map(event => {
+  const change = pendingEventChanges.get(event.id);
+  return change ? applyEventChange(event, change) : event;
+}));
 const overviewEventId = ref(null);
 const overviewEvent = computed(() => events.value.find(event => event.id === overviewEventId.value));
 const overviewHeading = ref(null);
@@ -203,6 +221,7 @@ const content = ref(null);
 const sheet = ref('');
 const eventId = ref(null);
 const draft = ref(null);
+const editorChoices = ref(null);
 const month = ref(today().startOf('month'));
 const day = ref('');
 const currentDate = ref(today().toISODate());
@@ -278,10 +297,11 @@ let requestedFeed = 0;
 let appliedFeed = 0;
 let loadedAccount;
 async function updateFeed() {
+  const session = eventSession;
   const account = me.value?.id;
   const request = ++requestedFeed;
   const rows = await api('/events');
-  if (account !== me.value?.id || request < appliedFeed) return;
+  if (session !== eventSession || account !== me.value?.id || request < appliedFeed) return;
   appliedFeed = request;
   if (loadedAccount === account) {
     const known = new Set(events.value.map(event => event.id));
@@ -289,18 +309,19 @@ async function updateFeed() {
     if (invitations.length) announce(invitations.length === 1 ? 'Neue Einladung: ' + invitations[0].title : invitations.length + ' neue Einladungen');
   }
   loadedAccount = account;
-  events.value = rows;
+  confirmedEvents.value = rows;
   if (!chatEvent.value) chatId.value = null;
-  void updateAppBadge(rows.filter(event => !event.mine && !event.cancelled && !event.status).length);
   if (sheet.value === 'details' && dialog.value?.open && !current.value) dialog.value.close();
 }
+
+watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.status).length : 0,
+  count => { void updateAppBadge(count); }, { immediate: true });
 
 watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
   pushSetupMessage.value = '';
   if (!account) {
     loadedAccount = undefined;
     chatId.value = null;
-    void updateAppBadge(0);
     return;
   }
   const source = new EventSource('/api/events/live');
@@ -309,12 +330,12 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
     clearTimeout(retry);
     try {
       await updateFeed();
-      if (sheet.value === 'editor' && dialog.value?.open) await updateInviteGroups();
+      if (sheet.value === 'editor' && modalOpen.value && editorChoices.value === 'ready') await updateInviteGroups();
     } catch (err) {
       if (me.value?.id !== account) return;
       if (err.status === 401 || err.status === 403) {
         me.value = null;
-        events.value = [];
+        confirmedEvents.value = [];
         dialog.value?.close();
       } else retry = setTimeout(refresh, 3000);
     }
@@ -330,6 +351,9 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
   document.addEventListener('visibilitychange', resume);
   window.addEventListener('online', resume);
   cleanup(() => {
+    eventSession++;
+    pendingEventChanges.clear();
+    eventWrites.clear();
     source.close();
     clearTimeout(retry);
     document.removeEventListener('visibilitychange', resume);
@@ -339,8 +363,9 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
 
 async function updateInviteGroups() {
   const account = me.value?.id;
+  const activeDraft = draft.value;
   const allowed = await api('/me/groups?details=1');
-  if (account !== me.value?.id) return;
+  if (account !== me.value?.id || activeDraft !== draft.value) return;
   inviteGroups.value = allowed;
   if (draft.value) draft.value.groups = draft.value.groups.filter(group => allowed.some(row => row.id === group));
 }
@@ -365,7 +390,6 @@ async function loadAccount() {
     if (problem.status !== 401) throw problem;
     me.value = null;
   }
-  if (!me.value?.approved) void updateAppBadge(0);
   if (me.value?.approved && !(requestedMembers && me.value.admin)) await updateFeed();
 }
 
@@ -420,7 +444,7 @@ function signOut() {
     dialog.value?.close();
     me.value = null;
     overviewEventId.value = null;
-    events.value = [];
+    confirmedEvents.value = [];
     members.value = [];
     profileError.value = '';
     memberProfile.value = null;
@@ -481,12 +505,15 @@ async function openSheet(name) {
 }
 
 function showEvent(event) {
-  return run(async () => {
-    await updateFeed();
-    eventId.value = event.id;
-    if (!current.value) throw new Error('Dieser Termin ist nicht mehr verfügbar.');
-    await openSheet('details');
+  eventId.value = event.id;
+  const opened = openSheet('details');
+  const session = eventSession;
+  void updateFeed().catch(problem => {
+    if (session === eventSession && modalOpen.value && sheet.value === 'details' && eventId.value === event.id) {
+      sheetError.value = problem.message;
+    }
   });
+  return opened;
 }
 
 function confirmCancel(event) {
@@ -496,16 +523,34 @@ function confirmCancel(event) {
 
 function editEvent(event) {
   const date = tab.value === 'Calendar' && !displayedProfile.value && day.value ? day.value : today().toISODate();
-  return run(async () => {
-    await updateInviteGroups();
-    members.value = await api('/members');
-    expandedGroup.value = null;
-    const rsvpDeadline = event?.rsvpDeadline || '';
-    draft.value = event ? { ...event, hosts: [...(event.host_ids ?? [event.host_id])], rsvpDeadline, rsvpDeadlineEnabled: Boolean(rsvpDeadline), rsvpDeadlineDate: rsvpDeadline.slice(0, 10), rsvpDeadlineTime: rsvpDeadline.slice(11, 16), people: [...event.people], groups: event.groups.filter(group => inviteGroups.value.some(row => row.id === group)) } : {
-      title: '', date, time: '18:00', endDate: date, endTime: '19:00', rsvpDeadline: '', rsvpDeadlineEnabled: false, rsvpDeadlineDate: '', rsvpDeadlineTime: '', place: '', note: '', photo: '', hosts: [me.value.id], people: [], groups: []
-    };
-    await openSheet('editor');
-  }, dialog.value?.open ? sheetError : error);
+  expandedGroup.value = null;
+  const rsvpDeadline = event?.rsvpDeadline || '';
+  draft.value = event ? { ...event, hosts: [...(event.host_ids ?? [event.host_id])], rsvpDeadline, rsvpDeadlineEnabled: Boolean(rsvpDeadline), rsvpDeadlineDate: rsvpDeadline.slice(0, 10), rsvpDeadlineTime: rsvpDeadline.slice(11, 16), people: [...event.people], groups: [...event.groups] } : {
+    title: '', date, time: '18:00', endDate: date, endTime: '19:00', rsvpDeadline: '', rsvpDeadlineEnabled: false, rsvpDeadlineDate: '', rsvpDeadlineTime: '', place: '', note: '', photo: '', hosts: [me.value.id], people: [], groups: []
+  };
+  const opened = openSheet('editor');
+  void loadEditorChoices();
+  return opened;
+}
+
+async function loadEditorChoices() {
+  const activeDraft = draft.value;
+  const session = eventSession;
+  const isCurrent = () => session === eventSession && activeDraft === draft.value && modalOpen.value && sheet.value === 'editor';
+  editorChoices.value = 'loading';
+  sheetError.value = '';
+  try {
+    const [groups, people] = await Promise.all([api('/me/groups?details=1'), api('/members')]);
+    if (!isCurrent()) return;
+    inviteGroups.value = groups;
+    members.value = people;
+    activeDraft.groups = activeDraft.groups.filter(id => groups.some(group => group.id === id));
+    editorChoices.value = 'ready';
+  } catch (problem) {
+    if (!isCurrent()) return;
+    editorChoices.value = 'failed';
+    sheetError.value = problem.message;
+  }
 }
 
 function changeStartDate(date) {
@@ -523,6 +568,7 @@ function toggleRsvpDeadline(enabled) {
 }
 
 function saveEvent(form) {
+  if (editorChoices.value !== 'ready') return;
   const fields = new FormData(form);
   const { id, title, date, time, endDate, endTime, place, note, people, groups: selected, hosts } = draft.value;
   const rsvpDeadline = draft.value.rsvpDeadlineEnabled && draft.value.rsvpDeadlineDate && draft.value.rsvpDeadlineTime
@@ -540,22 +586,52 @@ function saveEvent(form) {
   }, sheetError);
 }
 
+function queueEventChange(id, patch, save, confirmation, failure) {
+  const session = eventSession;
+  const change = { ...patch, account: me.value.id };
+  pendingEventChanges.set(id, change);
+  const isLatest = () => pendingEventChanges.get(id) === change;
+  const write = (eventWrites.get(id) ?? Promise.resolve()).then(async () => {
+    if (session !== eventSession || me.value?.id !== change.account || !isLatest()) return;
+    try {
+      await save();
+      if (session !== eventSession || me.value?.id !== change.account) return;
+      // Reads started before the write was acknowledged may carry the old value.
+      appliedFeed = requestedFeed + 1;
+      confirmedEvents.value = confirmedEvents.value.map(event =>
+        event.id === id ? applyEventChange(event, change) : event);
+      if (isLatest()) announce(confirmation);
+    } catch (problem) {
+      if (session !== eventSession || me.value?.id !== change.account || !isLatest()) return;
+      const feedback = modalOpen.value && sheet.value === 'details' && eventId.value === id ? sheetError : error;
+      feedback.value = failure + ' ' + problem.message;
+    } finally {
+      if (isLatest()) {
+        pendingEventChanges.delete(id);
+        if (session === eventSession && me.value?.id === change.account) void updateFeed().catch(() => {});
+      }
+    }
+  });
+  eventWrites.set(id, write);
+  void write.then(() => {
+    if (eventWrites.get(id) === write) eventWrites.delete(id);
+  });
+}
+
 function cancelEvent() {
-  return run(async () => {
-    await api('/events/' + eventId.value + '/cancel', 'POST');
-    sheet.value = 'details';
-    await updateFeed();
-    dialog.value.close();
-    announce('Termin abgesagt');
-  }, sheetError);
+  const id = eventId.value;
+  error.value = '';
+  dialog.value.close();
+  queueEventChange(id, { cancelled: true }, () => api('/events/' + id + '/cancel', 'POST'),
+    'Termin abgesagt', 'Der Termin konnte nicht abgesagt werden.');
 }
 
 function rsvp(event, status) {
-  return run(async () => {
-    await api('/events/' + event.id + '/rsvp', 'PUT', { status });
-    await updateFeed();
-    announce('Antwort gespeichert · ' + responseLabel(status));
-  }, dialog.value.open ? sheetError : error);
+  if (event.mine || event.cancelled || event.status === status) return;
+  error.value = '';
+  sheetError.value = '';
+  queueEventChange(event.id, { status }, () => api('/events/' + event.id + '/rsvp', 'PUT', { status }),
+    'Antwort gespeichert · ' + responseLabel(status), 'Die Antwort konnte nicht gespeichert werden.');
 }
 
 function moveMonth(step) {
@@ -716,7 +792,7 @@ function resetCalendar() {
           </template>
           <template v-else>
             <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
-            <EventCard v-for="event in events" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :busy="busy" :label-date="labelDate"
+            <EventCard v-for="event in events" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :label-date="labelDate"
               @open="openOverviewEvent" @respond="rsvp" @profile="showHost" />
           </template>
         </template>
@@ -877,7 +953,7 @@ function resetCalendar() {
           <FormField>Enddatum<input v-model="draft.endDate" :min="draft.date" type="date" required></FormField>
           <FormField>Endzeit<input v-model="draft.endTime" type="time" required></FormField>
         </div>
-        <details class="my-2.5">
+        <details v-if="editorChoices === 'ready'" class="my-2.5">
           <summary class="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-[13px] font-bold">
             <span>Gastgeber</span><span class="flex items-center gap-1.5 font-semibold text-muted">{{ draft.hosts.length }} ausgewählt<Icon name="next" class="size-4 rotate-90" /></span>
           </summary>
@@ -896,7 +972,7 @@ function resetCalendar() {
         <FormField>Notizen<textarea v-model="draft.note" maxlength="350" rows="2" placeholder="Was sollen die Gäste wissen?"></textarea></FormField>
         <ImageSelector :key="draft.id ?? 'new'" :photo="draft.photo" />
         <FormField v-if="draft.photo" checkbox><input name="remove_photo" type="checkbox"> Titelbild entfernen</FormField>
-        <fieldset v-if="inviteGroups.length">
+        <fieldset v-if="editorChoices === 'ready' && inviteGroups.length">
           <legend>Gruppen einladen</legend>
           <div v-for="(group, index) in inviteGroups" :key="group.id">
             <div class="flex items-center">
@@ -915,11 +991,13 @@ function resetCalendar() {
             </ul>
           </div>
         </fieldset>
-        <fieldset v-if="individualInvitees.length">
+        <fieldset v-if="editorChoices === 'ready' && individualInvitees.length">
           <legend>Personen einladen</legend>
           <FormField v-for="person in individualInvitees" :key="person.id" checkbox><input v-model="draft.people" type="checkbox" :value="person.id"> {{ person.name }}</FormField>
         </fieldset>
-        <AppButton variant="primary" class="mt-2 w-full" :disabled="busy || !draft.hosts.length" type="submit">{{ draft.id ? 'Termin speichern' : 'Termin veröffentlichen' }}</AppButton>
+        <p v-if="editorChoices === 'loading'" role="status" class="text-sm text-muted">Gastgeber und Einladungsoptionen werden geladen…</p>
+        <AppButton v-else-if="editorChoices === 'failed'" variant="soft" @click="loadEditorChoices">Einladungsoptionen erneut laden</AppButton>
+        <AppButton variant="primary" class="mt-2 w-full" :disabled="busy || editorChoices !== 'ready' || !draft.hosts.length" type="submit">{{ draft.id ? 'Termin speichern' : 'Termin veröffentlichen' }}</AppButton>
       </form>
 
       <template v-else-if="sheet === 'cancel'">

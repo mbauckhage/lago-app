@@ -53,5 +53,5 @@ const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLo
     <AppButton variant="primary" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
     <AppButton variant="danger-plain"  :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
   </div>
-  <RsvpControls v-else-if="!event.cancelled" :event="event" :busy="busy" @respond="$emit('respond', $event)" />
+  <RsvpControls v-else-if="!event.cancelled" :event="event" @respond="$emit('respond', $event)" />
 </template>
