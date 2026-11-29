@@ -52,19 +52,21 @@ function navigateTabs(event, index) {
     <AppButton v-if="!own" variant="plain" class="mb-4 self-start !pl-0" @click="$emit('back')"><Icon name="prev" /> Zurück</AppButton>
     <div class="mb-6 flex items-center gap-3.5">
       <AppAvatar :name="person.name" :photo="person.photo" large />
-      <h1 tabindex="-1" class="my-0 min-w-0 flex-1 wrap-anywhere">{{ person.name }}</h1>
+      <div class="min-w-0 flex-1">
+        <h1 tabindex="-1" class="my-0 wrap-anywhere">{{ person.name }}</h1>
+        <dl v-if="points" aria-label="Punkte" class="mt-1.5 flex items-baseline gap-2 text-xs leading-tight text-muted">
+          <div class="flex min-w-0 items-baseline gap-1">
+            <dt>Teilnahme</dt><dd class="order-first font-bold tabular-nums text-on-wash">{{ points.attendance }}</dd>
+          </div>
+          <div class="flex min-w-0 items-baseline gap-1 border-l border-line pl-2">
+            <dt>Gastgeber</dt><dd class="order-first font-bold tabular-nums text-on-wash">{{ points.hosting }}</dd>
+          </div>
+        </dl>
+      </div>
     </div>
     <p v-if="crewEnabled && person.category" class="-mt-4 mb-4 flex items-center gap-2 text-sm text-muted"><span aria-hidden="true" class="size-2.5 shrink-0 rounded-full" :class="categoryColors[person.category]"></span>{{ categoryLabels[person.category] }}</p>
     <p v-if="crewEnabled" class="-mt-4 mb-5 text-sm text-muted">Geburtstag · {{ person.birthday ? labelDate(person.birthday, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Noch nicht angegeben' }}</p>
     <p v-if="crewEnabled && person.nicknames?.length" class="-mt-4 mb-5 text-sm text-muted">Spitznamen · {{ person.nicknames.join(', ') }}</p>
-    <dl v-if="points" class="mb-4 flex flex-wrap gap-2 text-sm">
-      <div class="flex items-center gap-2 rounded-lg bg-panel px-3 py-2">
-        <dt>Teilnahmepunkte</dt><dd class="font-bold tabular-nums">{{ points.attendance }}</dd>
-      </div>
-      <div class="flex items-center gap-2 rounded-lg bg-panel px-3 py-2">
-        <dt>Gastgeberpunkte</dt><dd class="font-bold tabular-nums">{{ points.hosting }}</dd>
-      </div>
-    </dl>
     <div class="flex-1 touch-[pan-y_pinch-zoom]" @touchstart.passive="startSwipe" @touchend="finishSwipe" @touchcancel="swipeStart = null">
       <div role="tablist" aria-label="Terminauswahl" class="flex gap-0 border-b border-line sm:gap-6">
         <button v-for="(tab, index) in tabs" :id="`${tabGroup}-${tab.id}`" :key="tab.id" type="button"
