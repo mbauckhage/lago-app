@@ -11,6 +11,8 @@ import { promisify } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+pg.types.setTypeParser(pg.types.builtins.DATE, value => value);
+
 if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL to your PostgreSQL connection URL.');
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const app = Fastify({ bodyLimit: 1_500_000, logger: { serializers: {
@@ -105,8 +107,8 @@ async function member(req, access = 'approved', connection = db) {
 }
 
 function account(user) {
-  const { id, name, approved, admin, photo, email_updates, push_updates, calendar_prompt_seen, calendar_token } = user;
-  return { id, name, approved, admin, photo, email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
+  const { id, name, approved, admin, photo, birthday, nicknames, category, email_updates, push_updates, calendar_prompt_seen, calendar_token } = user;
+  return { id, name, approved, admin, photo, birthday, nicknames, category, email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
 }
 
 const deliver = await setupPush(app, db, member, invalid);
@@ -186,16 +188,27 @@ app.get('/api/me', async req => account(await member(req, 'signed-in')));
 
 app.patch('/api/me', async req => {
   const user = await member(req);
-  const { name, photo, email_updates, push_updates } = req.body ?? {};
+  const { name, photo, birthday: submittedBirthday, nicknames: submittedNicknames, email_updates, push_updates } = req.body ?? {};
+  const hasBirthday = Object.hasOwn(req.body ?? {}, 'birthday');
+  const hasNicknames = Object.hasOwn(req.body ?? {}, 'nicknames');
   const displayName = name === undefined ? null : clean(name);
+  const birthday = clean(submittedBirthday);
+  const nicknames = Array.isArray(submittedNicknames) ? submittedNicknames.map(clean).filter(Boolean) : null;
   if (displayName !== null && (!displayName || displayName.length > 35)) throw invalid('Gib einen Anzeigenamen mit höchstens 35 Zeichen ein.');
+  if (hasBirthday && submittedBirthday != null && typeof submittedBirthday !== 'string') throw invalid('Gib ein gültiges Geburtsdatum aus der Vergangenheit ein.');
+  if (birthday && (!/^\d{4}-\d{2}-\d{2}$/.test(birthday) || !DateTime.fromISO(birthday, { zone: 'UTC' }).isValid || birthday > DateTime.now().setZone(zone).toISODate())) {
+    throw invalid('Gib ein gültiges Geburtsdatum aus der Vergangenheit ein.');
+  }
+  if (hasNicknames && (!nicknames || nicknames.length > 20 || nicknames.some(nickname => nickname.length > 35) || new Set(nicknames.map(nickname => nickname.toLocaleLowerCase('de-CH'))).size !== nicknames.length)) {
+    throw invalid('Gib höchstens 20 verschiedene Spitznamen mit je maximal 35 Zeichen ein.');
+  }
   validatePhoto(photo);
   for (const preference of [email_updates, push_updates]) {
     if (preference !== undefined && typeof preference !== 'boolean') throw invalid('Wähle deine Benachrichtigungseinstellungen.');
   }
   const { rows: [updated] } = await db.query(
-    'UPDATE members SET name=coalesce($1,name),photo=coalesce($2,photo),email_updates=coalesce($3,email_updates),push_updates=coalesce($4,push_updates) WHERE id=$5 RETURNING *',
-    [displayName, photo, email_updates, push_updates, user.id]
+    'UPDATE members SET name=coalesce($1,name),photo=coalesce($2,photo),birthday=CASE WHEN $3 THEN $4::date ELSE birthday END,nicknames=CASE WHEN $5 THEN $6::text[] ELSE nicknames END,email_updates=coalesce($7,email_updates),push_updates=coalesce($8,push_updates) WHERE id=$9 RETURNING *',
+    [displayName, photo, hasBirthday, birthday || null, hasNicknames, nicknames, email_updates, push_updates, user.id]
   );
   return account(updated);
 });
@@ -214,7 +227,7 @@ app.post('/api/me/calendar', async req => {
 
 app.get('/api/members', async req => {
   const user = await member(req);
-  const { rows } = await db.query(`SELECT m.id,m.name,
+  const { rows } = await db.query(`SELECT m.id,m.name,m.photo,m.birthday,m.nicknames,m.category,
     ARRAY(SELECT gm.group_name FROM group_members gm
       JOIN group_members own ON own.group_name=gm.group_name AND own.member_id=$1
       WHERE gm.member_id=m.id ORDER BY gm.group_name) AS groups
@@ -225,9 +238,12 @@ app.get('/api/members', async req => {
 app.get('/api/events', async req => {
   const user = await member(req);
   const { rows } = await db.query(`
-    SELECT e.*, ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups,
-      h.name AS host, h.photo AS host_photo, s.status,
-      (e.host_id=$1) AS mine,
+    SELECT e.*, ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
+      EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) AS mine,
+      ARRAY(SELECT eh.member_id FROM event_hosts eh WHERE eh.event_id=e.id ORDER BY (eh.member_id=e.host_id) DESC,eh.member_id) AS host_ids,
+      COALESCE((SELECT json_agg(json_build_object('id',hm.id,'name',hm.name,'photo',hm.photo)
+        ORDER BY CASE WHEN hm.id=e.host_id THEN 0 ELSE 1 END,hm.name,hm.id)
+        FROM event_hosts eh JOIN members hm ON hm.id=eh.member_id WHERE eh.event_id=e.id), '[]'::json) AS hosts,
       (SELECT count(*)::int FROM chat_messages m WHERE m.event_id=e.id AND m.sender_id<>$1
         AND m.id>coalesce(cr.last_id,0)) AS unread,
       (SELECT json_build_object('id',m.id,'body',left(m.body,120),'sent_at',m.sent_at,'sender',a.name,'sender_id',m.sender_id)
@@ -241,14 +257,16 @@ app.get('/api/events', async req => {
     FROM events e JOIN members h ON h.id=e.host_id
     LEFT JOIN responses s ON s.event_id=e.id AND s.member_id=$1
     LEFT JOIN chat_reads cr ON cr.event_id=e.id AND cr.member_id=$1
-    WHERE e.host_id=$1 OR EXISTS (SELECT 1 FROM event_guests WHERE event_id=e.id AND member_id=$1)
+    WHERE EXISTS (SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1)
+      OR EXISTS (SELECT 1 FROM event_guests WHERE event_id=e.id AND member_id=$1)
     ORDER BY e.id DESC`, [user.id]);
-  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, ...event }) => {
+  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, rsvp_deadline, ...event }) => {
     const start = DateTime.fromJSDate(starts_at, { zone });
     const end = ends_at && DateTime.fromJSDate(ends_at, { zone });
+    const rsvp = rsvp_deadline && DateTime.fromJSDate(rsvp_deadline, { zone });
     return {
       ...event, host_id, date: start.toISODate(), time: start.toFormat('HH:mm'),
-      endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'),
+      endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'), rsvpDeadline: rsvp?.toFormat("yyyy-MM-dd'T'HH:mm") ?? null,
       ...(event.mine ? { people, groups: active_groups } : {})
     };
   });
@@ -270,34 +288,65 @@ function eventDateTime(date, time) {
   return dateTime;
 }
 
-async function eventFields(body, host, editing = false) {
+async function eventFields(body, host, editing = false, eventId = null) {
   const { title, date, time, endDate, endTime, place, note, photo, people, groups: selected } = body ?? {};
+  let submittedHosts = body?.hosts;
+  if (submittedHosts === undefined) {
+    if (editing && validId(eventId)) {
+      const { rows } = await db.query('SELECT eh.member_id FROM event_hosts eh JOIN events e ON e.id=eh.event_id WHERE eh.event_id=$1 ORDER BY (eh.member_id=e.host_id) DESC,eh.member_id', [eventId]);
+      submittedHosts = rows.map(row => row.member_id);
+    } else submittedHosts = [host];
+  }
+  const hasRsvpDeadline = Object.hasOwn(body ?? {}, 'rsvpDeadline');
+  let rsvpDeadline = null;
   const dateTime = eventDateTime(date, time);
   const end = endDate === undefined && endTime === undefined ? null : eventDateTime(endDate, endTime);
   if (end && end <= dateTime) throw invalid('Das Ende muss nach dem Start liegen.');
+  if (hasRsvpDeadline && body.rsvpDeadline != null && body.rsvpDeadline !== '') {
+    const value = body.rsvpDeadline;
+    const parsed = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? DateTime.fromISO(value, { zone }) : null;
+    if (!parsed?.isValid || parsed.toFormat("yyyy-MM-dd'T'HH:mm") !== value || parsed >= dateTime) {
+      throw invalid('Die Antwortfrist muss gültig sein und vor dem Terminstart liegen.');
+    }
+    rsvpDeadline = parsed.toJSDate();
+  }
   if (!clean(title) || clean(title).length > 75 || clean(place).length > 80 || clean(note).length > 350) {
     throw invalid('Gib einen Titel ein und beachte die Zeichenlimiten der Felder.');
   }
-  if (!Array.isArray(people) || people.length > 500 || !people.every(id => validId(id) && id !== host) ||
+  if (!Array.isArray(submittedHosts) || !submittedHosts.length || submittedHosts.length > 20 || !submittedHosts.every(id => validId(id)) || new Set(submittedHosts).size !== submittedHosts.length ||
+      (!editing && !submittedHosts.includes(host)) || !Array.isArray(people) || people.length > 500 || !people.every(id => validId(id) && !submittedHosts.includes(id)) ||
       !Array.isArray(selected) || !selected.every(group => typeof group === 'string' && group.length <= 64)) throw invalid('Wähle gültige Personen oder Gruppen aus.');
   validatePhoto(photo);
   const invitees = [...new Set(people)];
   if (!editing && !invitees.length && !selected.length) throw invalid('Wähle mindestens eine Person oder Gruppe aus.');
   const result = await db.query('SELECT id FROM members WHERE approved AND id=ANY($1::int[])', [invitees]);
   if (result.rowCount !== invitees.length) throw invalid('Eine eingeladene Person ist nicht verfügbar. Lade die Seite neu und versuch es erneut.');
-  return [clean(title), dateTime.toJSDate(), clean(place), clean(note), invitees, [...new Set(selected)], host, photo ?? null, end?.toJSDate() ?? null];
+  const hostResult = await db.query('SELECT id FROM members WHERE approved AND id=ANY($1::int[])', [submittedHosts]);
+  if (hostResult.rowCount !== submittedHosts.length) throw invalid('Ein Gastgeber ist nicht verfügbar. Lade die Seite neu und versuch es erneut.');
+  return { title: clean(title), startsAt: dateTime.toJSDate(), place: clean(place), note: clean(note), people: invitees,
+    groups: [...new Set(selected)], hostIds: [...new Set(submittedHosts)], photo: photo ?? null, endsAt: end?.toJSDate() ?? null, rsvpDeadline, hasRsvpDeadline };
 }
 
 const hostGroups = 'ARRAY(SELECT group_name FROM group_members WHERE member_id=$7)';
 
 app.post('/api/events', async (req, reply) => {
   const user = await member(req);
-  const { rows: [event] } = await db.query(
-    `INSERT INTO events (title,starts_at,place,note,people,groups,host_id,photo,ends_at)
-     SELECT $1,$2,$3,$4,$5,$6,$7,coalesce($8,''),$9 WHERE $6::text[] <@ ${hostGroups} RETURNING id`,
-    await eventFields(req.body, user.id)
-  );
-  if (!event) throw invalid('Wähle nur Gruppen, denen du angehörst.');
+  const values = await eventFields(req.body, user.id);
+  const client = await db.connect();
+  let event;
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(`INSERT INTO events (title,starts_at,place,note,people,groups,host_id,photo,ends_at,rsvp_deadline)
+      SELECT $1,$2,$3,$4,$5,$6,$8,coalesce($9,''),$10,$11 WHERE $6::text[] <@ ${hostGroups} RETURNING id`,
+      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, values.rsvpDeadline]);
+    event = result.rows[0];
+    if (!event) throw invalid('Wähle nur Gruppen, denen du angehörst.');
+    await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[]) ON CONFLICT DO NOTHING', [event.id, values.hostIds]);
+    await client.query("DELETE FROM push_jobs WHERE event_id=$1 AND member_id=ANY($2::int[]) AND kind='invitation'", [event.id, values.hostIds]);
+    await client.query("INSERT INTO push_jobs (event_id,member_id,kind) SELECT $1,unnest($2::int[]),'created'", [event.id, values.hostIds.slice(1)]);
+    await client.query('COMMIT');
+  } catch (err) { await client.query('ROLLBACK'); throw err; }
+  finally { client.release(); }
   return reply.code(201).send(event);
 });
 
@@ -305,11 +354,23 @@ app.patch('/api/events/:id', async req => {
   const user = await member(req);
   const id = Number(req.params.id);
   if (!validId(id)) throw missing();
-  const { rowCount } = await db.query(`UPDATE events SET title=$1,starts_at=$2,place=$3,note=$4,people=$5,
-    groups=ARRAY(SELECT unnest($6::text[]) UNION SELECT g FROM unnest(events.groups) g WHERE NOT g=ANY(${hostGroups})),photo=coalesce($8,photo),
-    ends_at=coalesce($9,ends_at), updated_at=clock_timestamp() WHERE host_id=$7 AND id=$10 AND NOT cancelled AND $6::text[] <@ ${hostGroups}
-    AND (cardinality($5::int[]) + cardinality($6::text[]) > 0 OR NOT events.groups <@ ${hostGroups})`, [...await eventFields(req.body, user.id, true), id]);
-  if (!rowCount) throw missing();
+  const values = await eventFields(req.body, user.id, true, id);
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const { rowCount } = await client.query(`UPDATE events SET title=$1,starts_at=$2,place=$3,note=$4,people=$5,
+      groups=ARRAY(SELECT unnest($6::text[]) UNION SELECT g FROM unnest(events.groups) g WHERE NOT g=ANY(${hostGroups})),host_id=$8,photo=coalesce($9,photo),
+      ends_at=coalesce($10,ends_at), rsvp_deadline=CASE WHEN $13 THEN $12::timestamptz ELSE rsvp_deadline END, updated_at=clock_timestamp() WHERE id=$11 AND NOT cancelled
+      AND EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=events.id AND eh.member_id=$7) AND $6::text[] <@ ${hostGroups}
+      AND (cardinality($5::int[]) + cardinality($6::text[]) > 0 OR NOT events.groups <@ ${hostGroups})`,
+      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, id, values.rsvpDeadline, values.hasRsvpDeadline]);
+    if (!rowCount) throw missing();
+    await client.query('DELETE FROM event_hosts WHERE event_id=$1', [id]);
+    await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[])', [id, values.hostIds]);
+    await client.query("DELETE FROM push_jobs WHERE event_id=$1 AND member_id=ANY($2::int[]) AND kind='invitation'", [id, values.hostIds]);
+    await client.query('COMMIT');
+  } catch (err) { await client.query('ROLLBACK'); throw err; }
+  finally { client.release(); }
   return { saved: true };
 });
 
@@ -318,7 +379,7 @@ app.post('/api/events/:id/cancel', async req => {
   const id = Number(req.params.id);
   if (!validId(id)) throw missing();
   const { rowCount } = await db.query(
-    'UPDATE events SET cancelled=true,updated_at=clock_timestamp() WHERE id=$1 AND host_id=$2 AND NOT cancelled', [id, user.id]
+    'UPDATE events SET cancelled=true,updated_at=clock_timestamp() WHERE id=$1 AND NOT cancelled AND EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=events.id AND eh.member_id=$2)', [id, user.id]
   );
   if (!rowCount) throw missing();
   return { saved: true };
@@ -363,7 +424,7 @@ app.get('/calendar/:file', async (req, reply) => {
   if (!user) throw error(404, 'Dieser Kalender ist nicht verfügbar.');
   const { rows } = await db.query(`
     SELECT e.* FROM events e
-    WHERE NOT e.cancelled AND (e.host_id=$1 OR EXISTS (
+    WHERE NOT e.cancelled AND (EXISTS (SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) OR EXISTS (
       SELECT 1 FROM event_guests g JOIN responses r USING (event_id,member_id)
       WHERE g.event_id=e.id AND g.member_id=$1 AND r.status IN ('Going','Maybe')
     )) ORDER BY e.starts_at`, [user.id]);

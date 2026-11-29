@@ -24,6 +24,7 @@ import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
 import RsvpControls from './components/events/RsvpControls.vue';
+import Crew from './components/Crew.vue';
 
 const installApp = ref(null);
 const pushOccupied = ref(true);
@@ -34,7 +35,7 @@ const responseLabels = { Going: 'Dabei', Maybe: 'Vielleicht', Declined: 'Abgesag
 const responseLabel = status => responseLabels[status] ?? 'Antwort ausstehend';
 const locale = 'de-CH';
 const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-const tabs = { Feed: 'Übersicht', Chat: 'Chat', Calendar: 'Kalender', Profile: 'Profil' };
+const tabs = { Feed: 'Übersicht', Chat: 'Chat', Calendar: 'Kalender', Crew: 'Crew', Profile: 'Profil' };
 const zone = 'Europe/Zurich';
 const today = () => DateTime.now().setZone(zone);
 const me = ref(null);
@@ -76,7 +77,7 @@ onUnmounted(() => {
 });
 const signingUp = ref(false);
 const tab = ref('Feed');
-const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
+const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Crew', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
 const events = ref([]);
 const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
 const chatId = ref(null);
@@ -149,7 +150,7 @@ async function closeMember() {
 }
 
 const members = ref([]);
-const individualInvitees = computed(() => members.value.filter(person => person.id !== me.value?.id));
+const individualInvitees = computed(() => members.value.filter(person => person.id !== me.value?.id && !draft.value?.hosts?.includes(person.id)));
 const expandedGroup = ref(null);
 const expandedMembers = computed(() => members.value.filter(person => person.groups.includes(expandedGroup.value)));
 const profileError = ref('');
@@ -189,7 +190,16 @@ function selectToday() {
 const calendarUrl = computed(() => me.value?.calendar_token
   ? new URL('/calendar/' + me.value.calendar_token + '.ics', location.origin).href : '');
 const current = computed(() => events.value.find(event => event.id === eventId.value));
-const monthEvents = computed(() => events.value.filter(event => event.date.startsWith(month.value.toFormat('yyyy-MM')))
+const birthdayEvents = computed(() => members.value.flatMap(person => {
+  if (!person.birthday) return [];
+  const birthday = String(person.birthday).slice(0, 10);
+  const monthDay = birthday.slice(5);
+  if (!/^\d{2}-\d{2}$/.test(monthDay) || monthDay.slice(0, 2) !== month.value.toFormat('MM')) return [];
+  let date = `${month.value.toFormat('yyyy')}-${monthDay}`;
+  if (monthDay === '02-29' && !month.value.isInLeapYear) date = `${month.value.toFormat('yyyy')}-02-28`;
+  return [{ id: `birthday-${person.id}`, title: `Geburtstag · ${person.name}`, date, time: '00:00', birthday: true, member: person }];
+}));
+const monthEvents = computed(() => [...events.value.filter(event => event.date.startsWith(month.value.toFormat('yyyy-MM'))), ...birthdayEvents.value]
   .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)));
 const visibleDays = computed(() => Array.from({ length: month.value.daysInMonth }, (_, i) => {
   const date = month.value.set({ day: i + 1 }).toISODate();
@@ -396,6 +406,12 @@ async function promptCalendarSubscription() {
 
 watch(tab, () => {
   if (tab.value === 'Calendar') void promptCalendarSubscription();
+  if (['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
+    const account = me.value?.id;
+    void api('/members').then(rows => {
+      if (me.value?.id === account) members.value = rows;
+    }).catch(problem => { error.value = problem.message; });
+  }
   memberProfile.value = null;
   settingsPage.value = null;
   profileTab.value = 'all';
@@ -404,6 +420,9 @@ watch(tab, () => {
   if (content.value) content.value.scrollTop = 0;
   if (me.value?.approved) run(updateFeed);
 });
+watch(() => draft.value?.hosts, hosts => {
+  if (hosts && draft.value) draft.value.people = draft.value.people.filter(id => !hosts.includes(id));
+}, { deep: true });
 
 async function openSheet(name) {
   sheetError.value = '';
@@ -429,8 +448,9 @@ function editEvent(event) {
     await updateInviteGroups();
     members.value = await api('/members');
     expandedGroup.value = null;
-    draft.value = event ? { ...event, people: [...event.people], groups: event.groups.filter(group => inviteGroups.value.some(row => row.id === group)) } : {
-      title: '', date, time: '18:00', endDate: date, endTime: '19:00', place: '', note: '', photo: '', people: [], groups: []
+    const rsvpDeadline = event?.rsvpDeadline || '';
+    draft.value = event ? { ...event, hosts: [...(event.host_ids ?? [event.host_id])], rsvpDeadline, rsvpDeadlineEnabled: Boolean(rsvpDeadline), rsvpDeadlineDate: rsvpDeadline.slice(0, 10), rsvpDeadlineTime: rsvpDeadline.slice(11, 16), people: [...event.people], groups: event.groups.filter(group => inviteGroups.value.some(row => row.id === group)) } : {
+      title: '', date, time: '18:00', endDate: date, endTime: '19:00', rsvpDeadline: '', rsvpDeadlineEnabled: false, rsvpDeadlineDate: '', rsvpDeadlineTime: '', place: '', note: '', photo: '', hosts: [me.value.id], people: [], groups: []
     };
     await openSheet('editor');
   }, dialog.value?.open ? sheetError : error);
@@ -442,13 +462,23 @@ function changeStartDate(date) {
   event.date = date;
 }
 
+function toggleRsvpDeadline(enabled) {
+  draft.value.rsvpDeadlineEnabled = enabled;
+  if (!enabled) {
+    draft.value.rsvpDeadlineDate = '';
+    draft.value.rsvpDeadlineTime = '';
+  }
+}
+
 function saveEvent(form) {
   const fields = new FormData(form);
-  const { id, title, date, time, endDate, endTime, place, note, people, groups: selected } = draft.value;
+  const { id, title, date, time, endDate, endTime, place, note, people, groups: selected, hosts } = draft.value;
+  const rsvpDeadline = draft.value.rsvpDeadlineEnabled && draft.value.rsvpDeadlineDate && draft.value.rsvpDeadlineTime
+    ? `${draft.value.rsvpDeadlineDate}T${draft.value.rsvpDeadlineTime}` : '';
   return run(async () => {
     const photo = await readPhoto(fields.get('photo')) ?? (fields.has('remove_photo') ? '' : undefined);
     await api(id ? '/events/' + id : '/events', id ? 'PATCH' : 'POST', {
-      title, date, time, endDate, endTime, place, note, people, groups: selected, photo
+      title, date, time, endDate, endTime, rsvpDeadline, place, note, people, groups: selected, hosts, photo
     });
     dialog.value.close();
     tab.value = 'Feed';
@@ -488,7 +518,7 @@ async function patchProfile(field, value, id = me.value?.id) {
     const updated = await api('/me', 'PATCH', { [field]: value });
     if (me.value?.id !== id) return;
     me.value[field] = updated[field];
-    if (field === 'name' || field === 'photo') void updateFeed().catch(() => {});
+    if (['name', 'photo', 'birthday', 'nicknames'].includes(field)) void updateFeed().catch(() => {});
     return updated[field];
   } finally {
     profilePending.value.delete(field);
@@ -499,14 +529,16 @@ async function saveProfileField(field, input) {
   const checkbox = input.type === 'checkbox';
   const value = checkbox ? input.checked : input.value.trim();
   if (profilePending.value.has(field)) return;
-  if (value === me.value[field]) {
+  const previous = field === 'nicknames' ? (me.value.nicknames || []).join('\n') : (me.value[field] ?? '');
+  if (value === previous) {
     if (!checkbox) input.value = value;
     return;
   }
   profileError.value = '';
   try {
-    const saved = await patchProfile(field, value);
-    if (!checkbox && saved !== undefined) input.value = saved;
+    const submitted = field === 'nicknames' ? value.split(/\r?\n/).map(name => name.trim()).filter(Boolean) : value;
+    const saved = await patchProfile(field, submitted);
+    if (!checkbox && saved !== undefined) input.value = field === 'nicknames' ? saved.join('\n') : (saved ?? '');
     announce('Änderung gespeichert');
   } catch (err) {
     if (checkbox && me.value) input.checked = me.value[field];
@@ -646,7 +678,7 @@ function resetCalendar() {
             <span v-for="index in month.weekday - 1" :key="'blank' + index" aria-hidden="true"></span>
             <button v-for="entry in visibleDays" :key="entry.date" class="month-day" :aria-pressed="day === entry.date"
               :aria-current="entry.date === currentDate ? 'date' : undefined"
-              :aria-label="labelDate(entry.date) + (entry.date === currentDate ? ', heute' : '') + ', ' + entry.events.length + (entry.events.length === 1 ? ' Termin' : ' Termine')"
+              :aria-label="labelDate(entry.date) + (entry.date === currentDate ? ', heute' : '') + ', ' + entry.events.length + (entry.events.length === 1 ? ' Eintrag' : ' Einträge')"
               @click="day = day === entry.date ? '' : entry.date">
               <span class="day-number">{{ entry.number }}</span>
               <span v-for="event in entry.events.slice(0, 2)" :key="event.id" class="month-chip"
@@ -655,12 +687,18 @@ function resetCalendar() {
             </button>
           </div>
           <h2 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">{{ day ? labelDate(day) : 'Diesen Monat' }}</h2>
-          <button v-for="event in calendarEvents" :key="event.id" class="flex min-h-[62px] w-full items-center gap-[11px] border-b border-line py-2 text-left [&_svg]:size-[15px]" @click="openChat(event)">
-            <img v-if="event.photo" class="size-12 rounded-[10px] bg-wash object-cover" :src="event.photo" alt="">
-            <span class="min-w-0 flex-1 [&_strong]:block [&_strong]:wrap-anywhere [&_small]:mt-1 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_small]:wrap-anywhere"><strong>{{ event.title }}</strong><small>{{ labelDate(event.date) }} · {{ event.time }} · {{ event.cancelled ? 'Abgesagt' : event.mine ? 'Von dir organisiert' : responseLabel(event.status) }}</small></span>
-            <UnreadBadge :count="event.unread" /><Icon name="next" />
+          <button v-for="event in calendarEvents" :key="event.id" class="flex min-h-[62px] w-full items-center gap-[11px] border-b border-line py-2 text-left [&_svg]:size-[15px]" @click="event.birthday ? showMember(event.member) : openChat(event)">
+            <AppAvatar v-if="event.birthday" :name="event.member.name" :photo="event.member.photo" />
+            <img v-else-if="event.photo" class="size-12 rounded-[10px] bg-wash object-cover" :src="event.photo" alt="">
+            <span v-else class="grid size-12 shrink-0 place-content-center rounded-xl bg-panel text-center leading-tight"><strong>{{ event.date.slice(8) }}</strong><small>{{ labelDate(event.date, { month: 'short' }) }}</small></span>
+            <span class="min-w-0 flex-1 [&_strong]:block [&_strong]:wrap-anywhere [&_small]:mt-1 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_small]:wrap-anywhere"><strong>{{ event.title }}</strong><small>{{ labelDate(event.date) }} · {{ event.birthday ? 'Mitgliederprofil öffnen' : `${event.time} · ${event.cancelled ? 'Abgesagt' : event.mine ? 'Von dir organisiert' : responseLabel(event.status)}` }}</small></span>
+            <template v-if="!event.birthday"><UnreadBadge :count="event.unread" /></template><Icon name="next" />
           </button>
           <p v-if="!calendarEvents.length" class="text-[13px] leading-[1.4] text-muted">{{ day ? 'Keine Termine an diesem Tag.' : 'Keine Termine in diesem Monat.' }}</p>
+        </template>
+
+        <template v-else-if="tab === 'Crew'">
+          <Crew :members="members" :scroll-root="content" @open="showMember" />
         </template>
 
         <template v-else>
@@ -697,6 +735,15 @@ function resetCalendar() {
             <FormField>Anzeigename
               <input :value="me.name" :readonly="profilePending.has('name')" maxlength="35" required
                 @blur="saveProfileField('name', $event.currentTarget)" @keydown.enter.prevent="$event.currentTarget.blur()">
+            </FormField>
+            <FormField>Geburtstag
+              <input type="date" autocomplete="bday" :max="today().toISODate()" :value="me.birthday || ''"
+                :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
+            </FormField>
+            <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
+            <FormField>Spitznamen
+              <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
+                :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
             </FormField>
             <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
               @saved="announce('Profilfoto aktualisiert')" />
@@ -749,8 +796,9 @@ function resetCalendar() {
 
       <template v-if="sheet === 'details' && current">
         <img v-if="current.photo" class="block h-[clamp(190px,52vw,305px)] w-full bg-wash object-cover" :src="current.photo" alt="">
-        <p class="text-[13px] leading-[1.4] text-muted">Organisiert von <button type="button" class="min-h-11 underline underline-offset-2" :style="{ color: memberColor(current.host_id) }" @click="showHost(current)">{{ current.host }}</button><span v-if="current.cancelled" class="ml-auto inline-block rounded-lg bg-danger-wash px-2 py-[5px] text-xs font-bold text-danger">Abgesagt</span></p>
+        <p class="flex flex-wrap items-center gap-x-1 text-[13px] leading-[1.4] text-muted">Organisiert von <template v-for="(host, index) in (current.hosts || [{ id: current.host_id, name: current.host }])" :key="host.id"><button type="button" class="min-h-11 underline underline-offset-2" :style="{ color: memberColor(host.id) }" @click="showMember(host)">{{ host.name }}</button><span v-if="index < (current.hosts?.length || 1) - 1">,</span></template><span v-if="current.cancelled" class="ml-auto inline-block rounded-lg bg-danger-wash px-2 py-[5px] text-xs font-bold text-danger">Abgesagt</span></p>
         <div class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="calendar" /> {{ labelDate(current.date) }} · {{ current.time }}<template v-if="current.endTime"> – {{ current.endDate === current.date ? '' : labelDate(current.endDate) + ' · ' }}{{ current.endTime }}</template></div>
+        <p v-if="current.rsvpDeadline" class="mt-2 text-[13px] leading-[1.4] text-muted">Antwort erbeten bis {{ DateTime.fromISO(current.rsvpDeadline, { zone }).setLocale(locale).toLocaleString(DateTime.DATETIME_MED) }}<template v-if="DateTime.fromISO(current.rsvpDeadline, { zone }) <= today()"> · Antworten sind weiterhin möglich</template></p>
         <div v-if="current.place" class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="pin" /> {{ current.place }}</div>
         <p v-if="current.note" class="whitespace-pre-wrap wrap-anywhere">{{ current.note }}</p>
         <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Gäste</h3>
@@ -773,6 +821,21 @@ function resetCalendar() {
           <FormField>Enddatum<input v-model="draft.endDate" :min="draft.date" type="date" required></FormField>
           <FormField>Endzeit<input v-model="draft.endTime" type="time" required></FormField>
         </div>
+        <details class="my-2.5">
+          <summary class="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-[13px] font-bold">
+            <span>Gastgeber</span><span class="flex items-center gap-1.5 font-semibold text-muted">{{ draft.hosts.length }} ausgewählt<Icon name="next" class="size-4 rotate-90" /></span>
+          </summary>
+          <div class="-mt-1">
+            <FormField v-for="person in members" :key="person.id" checkbox><input v-model="draft.hosts" type="checkbox" :value="person.id" :disabled="!draft.id && person.id === me.id"> {{ person.name }}<span v-if="person.id === me.id" class="ml-auto text-xs text-muted">Du</span></FormField>
+          </div>
+          <p class="my-1.5 text-[13px] leading-[1.4] text-muted">Alle ausgewählten Gastgeber können den Termin bearbeiten und absagen.</p>
+        </details>
+        <FormField checkbox class="my-2.5"><input :checked="draft.rsvpDeadlineEnabled" type="checkbox" @change="toggleRsvpDeadline($event.target.checked)"> Antwort erbeten</FormField>
+        <div v-if="draft.rsvpDeadlineEnabled" class="my-3 grid grid-cols-2 gap-x-3 gap-y-3 [&>label]:m-0 [&>label]:min-w-0 [&_input]:appearance-none">
+          <FormField>Datum<input v-model="draft.rsvpDeadlineDate" type="date" required :max="draft.date"></FormField>
+          <FormField>Uhrzeit<input v-model="draft.rsvpDeadlineTime" type="time" required :max="draft.rsvpDeadlineDate === draft.date ? draft.time : undefined"></FormField>
+        </div>
+        <p v-if="draft.rsvpDeadlineEnabled" class="-mt-1 text-[13px] leading-[1.4] text-muted">Auch nach diesem Zeitpunkt können Gäste noch antworten.</p>
         <FormField>Ort <input v-model="draft.place" maxlength="80" placeholder="Ort hinzufügen"></FormField>
         <FormField>Notizen<textarea v-model="draft.note" maxlength="350" rows="2" placeholder="Was sollen die Gäste wissen?"></textarea></FormField>
         <ImageSelector :key="draft.id ?? 'new'" :photo="draft.photo" />
@@ -800,7 +863,7 @@ function resetCalendar() {
           <legend>Personen einladen</legend>
           <FormField v-for="person in individualInvitees" :key="person.id" checkbox><input v-model="draft.people" type="checkbox" :value="person.id"> {{ person.name }}</FormField>
         </fieldset>
-        <AppButton variant="primary" class="mt-2 w-full" :disabled="busy" type="submit">{{ draft.id ? 'Termin speichern' : 'Termin veröffentlichen' }}</AppButton>
+        <AppButton variant="primary" class="mt-2 w-full" :disabled="busy || !draft.hosts.length" type="submit">{{ draft.id ? 'Termin speichern' : 'Termin veröffentlichen' }}</AppButton>
       </form>
 
       <template v-else-if="sheet === 'cancel'">
