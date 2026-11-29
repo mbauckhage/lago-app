@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 const groupsQuery = 'SELECT id,name FROM lago_groups ORDER BY name,id';
-const memberFields = `m.id,m.name,m.email,m.approved,m.admin,m.owner,
+const memberFields = `m.id,m.name,m.email,m.approved,m.admin,m.owner,m.category,
   ARRAY(SELECT group_name FROM group_members WHERE member_id=m.id ORDER BY group_name) AS groups`;
 
 export function setupAdmin(app, db, member, error) {
@@ -41,12 +41,13 @@ export function setupAdmin(app, db, member, error) {
 
   app.patch('/api/admin/members/:id', async req => {
     const id = Number(req.params.id);
-    const { approved, admin, groups, group } = req.body ?? {};
+    const { approved, admin, groups, group, category } = req.body ?? {};
     if (!Number.isInteger(id) || id < 1 || id > 2147483647 ||
       (approved !== undefined && approved !== true) || (admin !== undefined && typeof admin !== 'boolean') ||
       (groups !== undefined && (!Array.isArray(groups) || !groups.every(validGroupId))) ||
       (group !== undefined && (!validGroupId(group?.id) || typeof group.selected !== 'boolean' || groups !== undefined)) ||
-      [approved, admin, groups, group].every(value => value === undefined)) {
+      (category !== undefined && ![null, 'core', 'ad_on', 'circle'].includes(category)) ||
+      [approved, admin, groups, group, category].every(value => value === undefined)) {
       throw invalid('Wähle ein Konto und eine gültige Änderung.');
     }
     return change(req, async client => {
@@ -63,6 +64,7 @@ export function setupAdmin(app, db, member, error) {
       if (approved || admin !== undefined) {
         await client.query('UPDATE members SET approved=approved OR $2,admin=coalesce($3,admin) WHERE id=$1', [id, approved ?? false, admin]);
       }
+      if (category !== undefined) await client.query('UPDATE members SET category=$2 WHERE id=$1', [id, category]);
       if (admin !== undefined && admin !== person.admin) {
         await client.query("SELECT pg_notify('lago_changes', 'role:' || $1::integer)", [id]);
       }

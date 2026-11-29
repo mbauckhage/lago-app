@@ -24,6 +24,7 @@ import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
 import RsvpControls from './components/events/RsvpControls.vue';
+import Crew from './components/Crew.vue';
 
 const installApp = ref(null);
 const pushOccupied = ref(true);
@@ -34,7 +35,7 @@ const responseLabels = { Going: 'Dabei', Maybe: 'Vielleicht', Declined: 'Abgesag
 const responseLabel = status => responseLabels[status] ?? 'Antwort ausstehend';
 const locale = 'de-CH';
 const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-const tabs = { Feed: 'Übersicht', Chat: 'Chat', Calendar: 'Kalender', Profile: 'Profil' };
+const tabs = { Feed: 'Übersicht', Chat: 'Chat', Calendar: 'Kalender', Crew: 'Crew', Profile: 'Profil' };
 const zone = 'Europe/Zurich';
 const today = () => DateTime.now().setZone(zone);
 const me = ref(null);
@@ -76,7 +77,7 @@ onUnmounted(() => {
 });
 const signingUp = ref(false);
 const tab = ref('Feed');
-const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
+const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Crew', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
 const events = ref([]);
 const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
 const chatId = ref(null);
@@ -396,6 +397,7 @@ async function promptCalendarSubscription() {
 
 watch(tab, () => {
   if (tab.value === 'Calendar') void promptCalendarSubscription();
+  if (tab.value === 'Crew' && me.value?.approved) run(async () => { members.value = await api('/members'); });
   memberProfile.value = null;
   settingsPage.value = null;
   profileTab.value = 'all';
@@ -488,7 +490,7 @@ async function patchProfile(field, value, id = me.value?.id) {
     const updated = await api('/me', 'PATCH', { [field]: value });
     if (me.value?.id !== id) return;
     me.value[field] = updated[field];
-    if (field === 'name' || field === 'photo') void updateFeed().catch(() => {});
+    if (['name', 'photo', 'birthday', 'nicknames'].includes(field)) void updateFeed().catch(() => {});
     return updated[field];
   } finally {
     profilePending.value.delete(field);
@@ -499,14 +501,16 @@ async function saveProfileField(field, input) {
   const checkbox = input.type === 'checkbox';
   const value = checkbox ? input.checked : input.value.trim();
   if (profilePending.value.has(field)) return;
-  if (value === me.value[field]) {
+  const previous = field === 'nicknames' ? (me.value.nicknames || []).join('\n') : (me.value[field] ?? '');
+  if (value === previous) {
     if (!checkbox) input.value = value;
     return;
   }
   profileError.value = '';
   try {
-    const saved = await patchProfile(field, value);
-    if (!checkbox && saved !== undefined) input.value = saved;
+    const submitted = field === 'nicknames' ? value.split(/\r?\n/).map(name => name.trim()).filter(Boolean) : value;
+    const saved = await patchProfile(field, submitted);
+    if (!checkbox && saved !== undefined) input.value = field === 'nicknames' ? saved.join('\n') : (saved ?? '');
     announce('Änderung gespeichert');
   } catch (err) {
     if (checkbox && me.value) input.checked = me.value[field];
@@ -663,6 +667,10 @@ function resetCalendar() {
           <p v-if="!calendarEvents.length" class="text-[13px] leading-[1.4] text-muted">{{ day ? 'Keine Termine an diesem Tag.' : 'Keine Termine in diesem Monat.' }}</p>
         </template>
 
+        <template v-else-if="tab === 'Crew'">
+          <Crew :members="members" :scroll-root="content" @open="showMember" />
+        </template>
+
         <template v-else>
           <div v-if="settingsPage === 'overview'" class="grid gap-4">
             <div class="overflow-hidden rounded-2xl border border-line bg-panel">
@@ -697,6 +705,15 @@ function resetCalendar() {
             <FormField>Anzeigename
               <input :value="me.name" :readonly="profilePending.has('name')" maxlength="35" required
                 @blur="saveProfileField('name', $event.currentTarget)" @keydown.enter.prevent="$event.currentTarget.blur()">
+            </FormField>
+            <FormField>Geburtstag
+              <input type="date" autocomplete="bday" :max="today().toISODate()" :value="me.birthday || ''"
+                :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
+            </FormField>
+            <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
+            <FormField>Spitznamen
+              <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
+                :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
             </FormField>
             <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
               @saved="announce('Profilfoto aktualisiert')" />

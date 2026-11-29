@@ -49,7 +49,8 @@ async function changeMember(person, field, patch, input) {
     }
     emit('member-change', person.id, patch.admin === undefined ? undefined : updated.admin);
   } catch (err) {
-    if (input) input.checked = patch.group ? person.groups.includes(patch.group.id) : person[field];
+    if (field === 'category') input.value = person.category || '';
+    else if (input) input.checked = patch.group ? person.groups.includes(patch.group.id) : person[field];
     problem.value = err.message;
   } finally {
     pending.value.delete(key);
@@ -113,6 +114,15 @@ function deleteGroup(group) {
     <fieldset v-for="person in members" :key="person.id" class="m-0 min-w-0 rounded-none border-0 border-b border-line px-0 pt-1 pb-3 wrap-anywhere">
       <legend class="pt-4 text-base">{{ person.name }}</legend>
       <p class="mt-0 mb-1 text-sm text-muted">{{ person.email }} · {{ person.approved ? 'Freigegeben' : 'Freigabe ausstehend' }}</p>
+      <FormField>Kategorie
+        <select :value="person.category || ''" :disabled="pending.has(memberKey(person, 'category'))"
+          @change="changeMember(person, 'category', { category: $event.target.value || null }, $event.target)">
+          <option value="">Nicht zugewiesen</option>
+          <option value="core">core · Rot</option>
+          <option value="ad_on">Ad on · Blau</option>
+          <option value="circle">circle · Grün</option>
+        </select>
+      </FormField>
       <FormField v-for="group in groups" :key="group.id" checkbox>
         <input type="checkbox" :checked="person.groups.includes(group.id)"
           :disabled="pending.has(memberKey(person, group.id))"
