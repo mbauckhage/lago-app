@@ -3,7 +3,7 @@ import { nextTick, onMounted, ref } from 'vue';
 import AppButton from './ui/AppButton.vue';
 import FormField from './ui/FormField.vue';
 
-const props = defineProps({ api: Function, view: String });
+const props = defineProps({ api: Function, view: String, crewEnabled: Boolean });
 const emit = defineEmits(['member-change']);
 const groups = ref([]);
 const members = ref([]);
@@ -114,7 +114,7 @@ function deleteGroup(group) {
     <fieldset v-for="person in members" :key="person.id" class="m-0 min-w-0 rounded-none border-0 border-b border-line px-0 pt-1 pb-3 wrap-anywhere">
       <legend class="pt-4 text-base">{{ person.name }}</legend>
       <p class="mt-0 mb-1 text-sm text-muted">{{ person.email }} · {{ person.approved ? 'Freigegeben' : 'Freigabe ausstehend' }}</p>
-      <FormField>Kategorie
+      <FormField v-if="crewEnabled">Kategorie
         <select :value="person.category || ''" :disabled="pending.has(memberKey(person, 'category'))"
           @change="changeMember(person, 'category', { category: $event.target.value || null }, $event.target)">
           <option value="">Nicht zugewiesen</option>

@@ -32,6 +32,8 @@ Railway automatically deploys the `lago` service from `mbauckhage/lago-app` when
 | `test` | `test` | <https://test.lagonostre.ch> |
 | `main` | `production` | <https://lagonostre.ch> |
 
+Crew is off by default. Set `LAGO_CREW_ENABLED=true` in the Railway `lago` service variables for the environment where you want Crew, then deploy the variable change. For local development, set the same variable in `.env` and restart the API. The frontend reads the flag from the API at runtime.
+
 ## Frontend components and styling
 
 The Vue app uses Tailwind CSS v4 through `@tailwindcss/vite`. Shared colors and the font live in the `@theme` block in `src/style.css`; layout and component styling use utility classes.
