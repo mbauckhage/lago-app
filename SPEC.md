@@ -25,7 +25,7 @@ New events use Europe/Zurich time. The feed shows newest posts first. Group invi
 
 **Platform.** Mobile-first web app with home-screen installation on supported browsers. The app uses Vue with Vite, Fastify and PostgreSQL. Railway is configured with separate test and production environments, each with its own database.
 
-On mobile, the page stays at its initial scale: pinch and double-tap gestures do not zoom the whole interface. Horizontal and vertical touch scrolling remain available on the page. The event creation and editing dialog allows only vertical scrolling and stays at its opening scale during pinch gestures, double taps and form entry.
+On mobile, the page stays at its initial scale: pinch and double-tap gestures do not zoom the whole interface. Horizontal and vertical touch scrolling remain available in scrollable content. The event creation and editing dialog allows only vertical scrolling and stays at its opening scale during pinch gestures, double taps and form entry.
 
 The browser favicon stacks the red “Lago” and blue “Nostre” from the project artwork on a dark navy background. The home-screen icon uses the classic Lago wordmark in warm coral (#F29B85) on deep lake blue (#233F50). Home-screen installation uses the PNG icons in the web app manifest or the Apple touch icon on iOS. In Railway’s test environment, the home-screen icon and browser favicon add a larger, tilted “Test” label above the wordmark.
 
@@ -33,9 +33,11 @@ A fresh tab or standalone app session plays the transparent lakeside GIF once on
 
 The header title follows the active tab. Übersicht and Chat show «Lago Nostre», Kalender shows «Kalender», Crew shows «Crew», and Profil shows «Profil». The own profile header shows an icon-only «Einstellungen» button with the Font Awesome solid bars icon in place of «Neuer Termin». Each tab starts directly with its content, without a separate tab title or introductory subtitle.
 
-All pages and scrollable areas, including chat histories and dialogs, use a thin, muted blue-grey scrollbar with a transparent track.
+The app header and bottom navigation stay fixed within the viewport. Tab content scrolls between them, and chat histories and dialogs can scroll within their own areas. Scrollable areas use a thin, muted blue-grey scrollbar with a transparent track, except for the Übersicht content area, where the scrollbar is hidden.
 
-In Übersicht, event cards progressively blur and fade into the surface color as they scroll beneath the fixed header.
+Tab changes update the active tab immediately and refresh events in the background while controls stay available. Buttons keep a steady appearance when pressed or briefly locked during a request.
+
+In Übersicht, event cards progressively blur and fade into the surface color at the edges next to the header and bottom navigation. In-app confirmations appear above the fade.
 
 The header displays the lakeside GIF as a decorative backdrop at 30% opacity behind the title and event button. The GIF holds its final frame for an extra five seconds between loops. The backdrop is hidden when reduced motion is requested. The header reserves the device’s top safe area in addition to its 80px base height and padding. Installed standalone apps add another 16px of top clearance so the title and actions sit below the iOS system status-bar blur. The clearance stays within the app viewport, preserving the bottom navigation and scrollable content area.
 

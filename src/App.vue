@@ -422,7 +422,12 @@ watch(tab, () => {
   profileOrigins.length = 0;
   error.value = '';
   if (content.value) content.value.scrollTop = 0;
-  if (me.value?.approved) run(updateFeed);
+  const account = me.value;
+  if (account?.approved) {
+    void updateFeed().catch(problem => {
+      if (me.value?.id === account.id) error.value = problem.message;
+    });
+  }
 });
 watch(() => draft.value?.hosts, hosts => {
   if (hosts && draft.value) draft.value.people = draft.value.people.filter(id => !hosts.includes(id));
@@ -588,7 +593,7 @@ function resetCalendar() {
       class="mt-4 min-h-11 rounded-xl bg-panel px-4 text-[13px] font-medium text-muted hover:bg-control hover:text-ink"
       @click="finishIntro">Überspringen</button>
   </main>
-  <div v-else class="relative grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]"
+  <div v-else class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
     :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !displayedProfile }">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
       <img v-if="!settingsOpen" :src="headerGif" alt="" width="880" height="328"
@@ -617,7 +622,7 @@ function resetCalendar() {
       </div>
     </header>
 
-    <main ref="content" class="overflow-auto overscroll-y-contain pt-[19px] pb-7">
+    <main ref="content" class="overflow-auto overscroll-contain pt-[19px] pb-7">
       <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent)) && 'h-full', (displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
@@ -731,7 +736,7 @@ function resetCalendar() {
 
           <section v-else-if="settingsPage === 'profile'" class="rounded-2xl border border-line bg-panel px-4 pb-4">
             <div class="my-5 flex items-center gap-3.5">
-              <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default disabled:opacity-50" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
+              <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
                 <AppAvatar :name="me.name" :photo="me.photo" large />
               </button>
               <strong>{{ me.name }}</strong>
@@ -897,7 +902,7 @@ function resetCalendar() {
         <AppButton variant="primary" :disabled="busy" @click="resetCalendar">Kalenderlink zurücksetzen</AppButton>
       </template>
     </AppSheet>
-    <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-2 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
+    <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
   </div>
   <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
   <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
