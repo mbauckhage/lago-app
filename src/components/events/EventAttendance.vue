@@ -10,7 +10,7 @@ onMounted(() => { timer = setInterval(() => { now.value = Date.now(); }, 15000);
 onUnmounted(() => clearInterval(timer));
 
 const ended = computed(() => Date.parse(props.event.attendanceEnd) <= now.value);
-const attendance = computed(() => props.event.attendance);
+const attendance = computed(() => props.event.attendance?.confirmed ? props.event.attendance : null);
 const guests = computed(() => {
   const members = new Map(props.event.guests.map(guest => [guest.id, guest]));
   for (const guest of attendance.value?.savedGuests ?? []) {
@@ -23,12 +23,13 @@ const selected = ref([]);
 const saving = ref(false);
 const error = ref('');
 const revision = ref(0);
-const stale = computed(() => editing.value && revision.value !== (attendance.value?.revision ?? 0));
+const latestRevision = computed(() => props.event.attendance?.revision ?? 0);
+const stale = computed(() => editing.value && revision.value !== latestRevision.value);
 const selection = computed(() => selected.value.filter(id => guests.value.some(guest => guest.id === id)));
 
 function openList() {
   error.value = '';
-  revision.value = attendance.value?.revision ?? 0;
+  revision.value = latestRevision.value;
   selected.value = attendance.value?.guestIds ?? guests.value.filter(guest => guest.status === 'Going').map(guest => guest.id);
   editing.value = true;
 }

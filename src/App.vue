@@ -651,7 +651,7 @@ async function saveAttendance(event, selection) {
   if (session !== eventSession) return;
   appliedFeed = requestedFeed + 1;
   confirmedEvents.value = confirmedEvents.value.map(row => {
-    if (row.id !== event.id) return row;
+    if (row.id !== event.id || (row.attendance?.revision ?? 0) > attendance.revision) return row;
     const savedGuests = [...new Map([...(row.attendance?.savedGuests ?? []), ...row.guests]
       .filter(guest => attendance.guestIds.includes(guest.id)).map(guest => [guest.id, guest])).values()];
     return { ...row, attendance: { ...attendance, savedGuests } };

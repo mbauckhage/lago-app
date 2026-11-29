@@ -258,7 +258,7 @@ app.get('/api/members/:id/points', async req => {
       count(*) FILTER (WHERE m.id=ANY(a.guest_ids))::int AS attendance,
       count(*) FILTER (WHERE m.id=ANY(a.host_ids))::int AS hosting
     FROM members m
-    LEFT JOIN (event_attendance a JOIN events e ON e.id=a.event_id AND NOT e.cancelled)
+    LEFT JOIN (event_attendance a JOIN events e ON e.id=a.event_id AND a.confirmed AND NOT e.cancelled AND e.ends_at<=now())
       ON m.id=ANY(a.guest_ids) OR m.id=ANY(a.host_ids)
     WHERE m.id=$1 AND m.approved GROUP BY m.id
   `, [id]);
@@ -271,7 +271,7 @@ app.get('/api/events', async req => {
   const { rows } = await db.query(`
     SELECT e.*, ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
       EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) AS mine,
-      (SELECT json_build_object('revision', a.revision, 'guestIds', a.guest_ids, 'hostIds', a.host_ids,
+      (SELECT json_build_object('revision', a.revision, 'confirmed', a.confirmed, 'guestIds', a.guest_ids, 'hostIds', a.host_ids,
         'savedGuests', (SELECT coalesce(json_agg(json_build_object('id', m.id, 'name', m.name) ORDER BY m.name,m.id), '[]'::json)
           FROM members m WHERE m.id=ANY(a.guest_ids)))
         FROM event_attendance a WHERE a.event_id=e.id) AS attendance,
@@ -400,6 +400,12 @@ app.patch('/api/events/:id', async req => {
       AND (cardinality($5::int[]) + cardinality($6::text[]) > 0 OR NOT events.groups <@ ${hostGroups})`,
       [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, id, values.rsvpDeadline, values.hasRsvpDeadline]);
     if (!rowCount) throw missing();
+    await client.query(`
+      UPDATE event_attendance a
+      SET confirmed=false, host_ids='{}', guest_ids='{}', revision=a.revision+1
+      FROM events e
+      WHERE a.event_id=e.id AND a.event_id=$1 AND a.confirmed AND e.ends_at>now()
+    `, [id]);
     await client.query('DELETE FROM event_hosts WHERE event_id=$1', [id]);
     await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[])', [id, values.hostIds]);
     await client.query("DELETE FROM push_jobs WHERE event_id=$1 AND member_id=ANY($2::int[]) AND kind='invitation'", [id, values.hostIds]);
@@ -442,7 +448,7 @@ app.put('/api/events/:id/attendance', async req => {
 
     const { rows: [saved] } = await client.query('SELECT * FROM event_attendance WHERE event_id=$1', [id]);
     if ((saved?.revision ?? 0) !== revision) throw error(409, 'Die Anwesenheitsliste wurde inzwischen geändert. Öffne sie erneut.');
-    const hostIds = saved?.host_ids ?? hosts.map(host => host.member_id);
+    const hostIds = saved?.confirmed ? saved.host_ids : hosts.map(host => host.member_id);
     const { rows: guests } = await client.query('SELECT member_id FROM event_guests WHERE event_id=$1', [id]);
     const allowed = new Set([...guests.map(guest => guest.member_id), ...(saved?.guest_ids ?? [])]);
     if (!guestIds.every(guestId => allowed.has(guestId) && !hostIds.includes(guestId))) {
@@ -450,8 +456,9 @@ app.put('/api/events/:id/attendance', async req => {
     }
     const { rows: [row] } = await client.query(`
       INSERT INTO event_attendance (event_id, host_ids, guest_ids) VALUES ($1,$2,$3)
-      ON CONFLICT (event_id) DO UPDATE SET guest_ids=excluded.guest_ids, revision=event_attendance.revision+1
-      RETURNING revision, guest_ids AS "guestIds", host_ids AS "hostIds"
+      ON CONFLICT (event_id) DO UPDATE SET confirmed=true, host_ids=excluded.host_ids, guest_ids=excluded.guest_ids,
+        revision=event_attendance.revision+1
+      RETURNING revision, confirmed, guest_ids AS "guestIds", host_ids AS "hostIds"
     `, [id, hostIds, guestIds]);
     attendance = row;
     const recipients = [...new Set([...hosts.map(host => host.member_id), ...hostIds, ...guestIds, ...(saved?.guest_ids ?? [])])];

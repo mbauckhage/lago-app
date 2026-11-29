@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS event_attendance (
   guest_ids integer[] NOT NULL,
   revision integer NOT NULL DEFAULT 1
 );
+ALTER TABLE event_attendance ADD COLUMN IF NOT EXISTS confirmed boolean NOT NULL DEFAULT true;
 
 CREATE OR REPLACE VIEW event_guests AS
 SELECT e.id AS event_id, m.id AS member_id
