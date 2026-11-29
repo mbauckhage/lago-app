@@ -3,6 +3,7 @@ import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
+import { seedDevelopment } from './development-data.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
 import { DateTime } from 'luxon';
@@ -23,7 +24,6 @@ const token = () => randomBytes(32).toString('hex');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const statuses = ['Going', 'Maybe', 'Declined'];
 const zone = 'Europe/Zurich';
-const crewEnabled = process.env.LAGO_CREW_ENABLED === 'true';
 const clean = value => typeof value === 'string' ? value.trim() : '';
 const error = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const invalid = message => error(400, message);
@@ -31,7 +31,9 @@ const missing = () => error(404, 'Dieser Termin ist nicht verfügbar.');
 const validId = value => Number.isInteger(value) && value > 0 && value <= 2147483647;
 const host = process.env.HOST || '127.0.0.1';
 const loopbackHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
-const localAdminLogin = (!process.env.NODE_ENV || process.env.NODE_ENV === 'development') && loopbackHosts.includes(host);
+const localDevelopment = (!process.env.NODE_ENV || process.env.NODE_ENV === 'development') && loopbackHosts.includes(host);
+const enableAllFeatures = localDevelopment && !process.env.RAILWAY_ENVIRONMENT_NAME;
+const crewEnabled = enableAllFeatures || process.env.LAGO_CREW_ENABLED === 'true';
 
 app.addHook('onClose', () => db.end());
 app.addHook('onRequest', async (req, reply) => {
@@ -77,6 +79,23 @@ if (adminEmail && !(await db.query('SELECT 1 FROM members WHERE owner')).rowCoun
 await db.query(`UPDATE members SET owner=true WHERE NOT owner AND id=(
   SELECT id FROM members WHERE approved AND admin AND ($1='' OR email=$1) ORDER BY id LIMIT 1
 ) AND NOT EXISTS (SELECT 1 FROM members WHERE owner)`, [adminEmail]);
+
+async function localOwner(connection) {
+  const { rows: [owner] } = await connection.query('SELECT * FROM members WHERE owner');
+  if (owner) return owner;
+  await connection.query(
+    'INSERT INTO members (email,password,name,approved,admin,owner,calendar_token) VALUES ($1,$2,$3,true,true,true,$4) ON CONFLICT DO NOTHING',
+    ['admin', await passwordRecord(token()), clean(process.env.LAGO_ADMIN_NAME) || 'Lago Nostre Admin', token()]
+  );
+  return (await connection.query('SELECT * FROM members WHERE owner')).rows[0];
+}
+
+const databaseUrl = new URL(process.env.DATABASE_URL);
+if (localDevelopment && !process.env.RAILWAY_ENVIRONMENT_NAME && process.env.LAGO_DEV_SEED !== 'false' &&
+    loopbackHosts.includes(databaseUrl.hostname) && !databaseUrl.searchParams.has('host') &&
+    !databaseUrl.searchParams.has('hostaddr')) {
+  await seedDevelopment(db, localOwner, () => passwordRecord(token()), token);
+}
 
 function sessionCookie(value, seconds) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
@@ -144,15 +163,8 @@ app.post('/api/login', async (req, reply) => {
   const { email, password } = req.body ?? {};
   if (typeof password !== 'string' || password.length > 128) throw invalid('Gib deine E-Mail-Adresse und dein Passwort ein.');
   const address = clean(email).toLowerCase();
-  if (localAdminLogin && loopbackHosts.includes(req.hostname) && address === 'admin' && password === 'admin') {
-    let { rows: [owner] } = await db.query('SELECT * FROM members WHERE owner');
-    if (!owner) {
-      await db.query(
-        'INSERT INTO members (email,password,name,approved,admin,owner,calendar_token) VALUES ($1,$2,$3,true,true,true,$4) ON CONFLICT DO NOTHING',
-        ['admin', await passwordRecord(token()), clean(process.env.LAGO_ADMIN_NAME) || 'Lago Nostre Admin', token()]
-      );
-      ({ rows: [owner] } = await db.query('SELECT * FROM members WHERE owner'));
-    }
+  if (localDevelopment && loopbackHosts.includes(req.hostname) && address === 'admin' && password === 'admin') {
+    const owner = await localOwner(db);
     if (owner) {
       await signIn(reply, owner.id);
       return account(owner);
