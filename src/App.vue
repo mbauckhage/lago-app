@@ -9,7 +9,10 @@ import Icon from './Icon.vue';
 import MemberProfile from './components/MemberProfile.vue';
 import ImageSelector from './components/ImageSelector.vue';
 import ProfilePhoto from './components/ProfilePhoto.vue';
+import AdminSettings from './components/AdminSettings.vue';
 import InstallApp from './components/InstallApp.vue';
+import InstallSettings from './components/InstallSettings.vue';
+import SettingsRow from './components/SettingsRow.vue';
 import PushSettings from './components/PushSettings.vue';
 import CalendarSubscription from './components/CalendarSubscription.vue';
 import AppButton from './components/ui/AppButton.vue';
@@ -24,7 +27,8 @@ import RsvpControls from './components/events/RsvpControls.vue';
 
 const installApp = ref(null);
 const pushOccupied = ref(true);
-const groups = ['Lago Nostre', 'Lago Plus'];
+const pushSettings = ref(null);
+const pushSetupMessage = ref('');
 const inviteGroups = ref([]);
 const responseLabels = { Going: 'Dabei', Maybe: 'Vielleicht', Declined: 'Abgesagt' };
 const responseLabel = status => responseLabels[status] ?? 'Antwort ausstehend';
@@ -36,8 +40,10 @@ const today = () => DateTime.now().setZone(zone);
 const me = ref(null);
 const profilePhoto = ref(null);
 const ready = ref(false);
+const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const notificationParams = new URLSearchParams(location.search);
 const requestedEvent = Number(notificationParams.get('event'));
+let requestedMembers = notificationParams.get('view') === 'members';
 let firstOpening = true;
 try {
   firstOpening = !sessionStorage.getItem('lago.opened');
@@ -45,7 +51,7 @@ try {
 } catch { /* Storage can be unavailable in private browsing. */ }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const playingIntro = ref(firstOpening && !requestedEvent && !reducedMotion.matches);
+const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !reducedMotion.matches);
 const slowStartup = ref(false);
 const showOpening = computed(() => playingIntro.value || (!ready.value && slowStartup.value));
 let playbackTimer;
@@ -72,6 +78,7 @@ const signingUp = ref(false);
 const tab = ref('Feed');
 const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
 const events = ref([]);
+const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
 const chatId = ref(null);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
 const inbox = computed(() => [...events.value].sort((a, b) =>
@@ -84,16 +91,44 @@ function openChat(event) {
   tab.value = 'Chat';
 }
 const memberProfile = ref(null);
-const profileTab = ref('own');
-const settingsOpen = ref(false);
+const profileTab = ref('all');
+const settingsPage = ref(null);
+const settingsOpen = computed(() => settingsPage.value !== null);
 const displayedProfile = computed(() => memberProfile.value ?? (tab.value === 'Profile' && !settingsOpen.value ? me.value : null));
 const profileOrigins = [];
+const settingsButton = ref(null);
+const settingsHeading = ref(null);
+const personalSettings = [
+  { id: 'notifications', label: 'Benachrichtigungen', description: 'Push und E-Mail', icon: 'bell' },
+  { id: 'calendar', label: 'Persönlicher Kalender', description: 'Lago-Termine abonnieren', icon: 'calendar' },
+  { id: 'install', label: 'Lago als App', description: 'Zum Startbildschirm hinzufügen', icon: 'phone' }
+];
+const adminSettings = [
+  { id: 'admin', label: 'Mitglieder verwalten', description: 'Freigaben und Rollen', icon: 'members' },
+  { id: 'groups', label: 'Gruppen verwalten', description: 'Gruppen und Mitglieder', icon: 'groups' }
+];
+const settingsTitles = {
+  overview: 'Einstellungen',
+  profile: 'Profil bearbeiten',
+  ...Object.fromEntries([...personalSettings, ...adminSettings].map(({ id, label }) => [id, label]))
+};
+
+async function showSettings(page) {
+  settingsPage.value = page;
+  await nextTick();
+  if (page) {
+    if (content.value) content.value.scrollTop = 0;
+    settingsHeading.value?.focus();
+  } else {
+    settingsButton.value?.$el.focus();
+  }
+}
 
 async function showMember(person) {
   profileOrigins.push({ profile: memberProfile.value, tab: profileTab.value, scroll: content.value?.scrollTop ?? 0, eventId: eventId.value, details: dialog.value?.open && sheet.value === 'details' });
   dialog.value?.close();
   memberProfile.value = person;
-  profileTab.value = 'own';
+  profileTab.value = 'all';
   await nextTick();
   content.value.scrollTop = 0;
   content.value.querySelector('h1')?.focus();
@@ -106,7 +141,7 @@ function showHost(event) {
 async function closeMember() {
   const origin = profileOrigins.pop();
   memberProfile.value = origin?.profile ?? null;
-  profileTab.value = origin?.tab ?? 'own';
+  profileTab.value = origin?.tab ?? 'all';
   eventId.value = origin?.eventId ?? null;
   await nextTick();
   content.value.scrollTop = origin?.scroll ?? 0;
@@ -117,7 +152,8 @@ const members = ref([]);
 const individualInvitees = computed(() => members.value.filter(person => person.id !== me.value?.id));
 const expandedGroup = ref(null);
 const expandedMembers = computed(() => members.value.filter(person => person.groups.includes(expandedGroup.value)));
-const adminMembers = ref([]);
+const profileError = ref('');
+const profilePending = ref(new Set());
 const busy = ref(false);
 const error = ref('');
 const sheetError = ref('');
@@ -211,6 +247,7 @@ async function updateFeed() {
 }
 
 watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
+  pushSetupMessage.value = '';
   if (!account) {
     loadedAccount = undefined;
     chatId.value = null;
@@ -235,6 +272,12 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
   }
   const resume = () => { if (!document.hidden) refresh(); };
   source.onmessage = refresh;
+  const refreshRole = async () => {
+    const updated = await api('/me').catch(() => null);
+    if (updated && me.value?.id === account) adminMemberChanged(account, updated.admin);
+  };
+  source.onopen = refreshRole;
+  source.addEventListener('role', refreshRole);
   document.addEventListener('visibilitychange', resume);
   window.addEventListener('online', resume);
   cleanup(() => {
@@ -247,10 +290,10 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
 
 async function updateInviteGroups() {
   const account = me.value?.id;
-  const allowed = await api('/me/groups');
+  const allowed = await api('/me/groups?details=1');
   if (account !== me.value?.id) return;
   inviteGroups.value = allowed;
-  if (draft.value) draft.value.groups = draft.value.groups.filter(group => allowed.includes(group));
+  if (draft.value) draft.value.groups = draft.value.groups.filter(group => allowed.some(row => row.id === group));
 }
 
 async function run(action, feedback = error) {
@@ -274,10 +317,7 @@ async function loadAccount() {
     me.value = null;
   }
   if (!me.value?.approved) void updateAppBadge(0);
-  if (me.value?.approved) {
-    await updateFeed();
-
-  }
+  if (me.value?.approved && !(requestedMembers && me.value.admin)) await updateFeed();
 }
 
 onMounted(async () => {
@@ -291,6 +331,16 @@ onMounted(async () => {
 });
 
 async function openNotificationTarget() {
+  if (requestedMembers && me.value?.approved && me.value.admin) {
+    tab.value = 'Profile';
+    await nextTick();
+    await showSettings('admin');
+    requestedMembers = false;
+    const url = new URL(location.href);
+    url.searchParams.delete('view');
+    history.replaceState(history.state, '', url);
+    return;
+  }
   const event = events.value.find(row => row.id === requestedEvent);
   if (!event) return;
   if (notificationParams.get('view') === 'chat') return openChat(event);
@@ -303,7 +353,7 @@ function authenticate(form) {
   return run(async () => {
     me.value = await api(signingUp.value ? '/register' : '/login', 'POST', fields);
     if (me.value.approved) {
-      await updateFeed();
+      if (!(requestedMembers && me.value.admin)) await updateFeed();
       await openNotificationTarget();
     }
   });
@@ -318,10 +368,11 @@ function signOut() {
     }
     await api('/logout', 'POST', { endpoint: subscription?.endpoint });
     await subscription?.unsubscribe().catch(() => {});
+    dialog.value?.close();
     me.value = null;
     events.value = [];
     members.value = [];
-    adminMembers.value = [];
+    profileError.value = '';
     memberProfile.value = null;
     tab.value = 'Feed';
     signingUp.value = false;
@@ -346,8 +397,8 @@ async function promptCalendarSubscription() {
 watch(tab, () => {
   if (tab.value === 'Calendar') void promptCalendarSubscription();
   memberProfile.value = null;
-  settingsOpen.value = false;
-  profileTab.value = 'own';
+  settingsPage.value = null;
+  profileTab.value = 'all';
   profileOrigins.length = 0;
   error.value = '';
   if (content.value) content.value.scrollTop = 0;
@@ -378,7 +429,7 @@ function editEvent(event) {
     await updateInviteGroups();
     members.value = await api('/members');
     expandedGroup.value = null;
-    draft.value = event ? { ...event, people: [...event.people], groups: event.groups.filter(group => inviteGroups.value.includes(group)) } : {
+    draft.value = event ? { ...event, people: [...event.people], groups: event.groups.filter(group => inviteGroups.value.some(row => row.id === group)) } : {
       title: '', date, time: '18:00', endDate: date, endTime: '19:00', place: '', note: '', photo: '', people: [], groups: []
     };
     await openSheet('editor');
@@ -430,35 +481,55 @@ function moveMonth(step) {
   day.value = '';
 }
 
-function saveProfile(form) {
-  const fields = new FormData(form);
-  return run(async () => {
-    const photo = await profilePhoto.value.getPhoto();
-    me.value = await api('/me', 'PATCH', {
-      name: fields.get('name'), photo,
-      email_updates: fields.has('email_updates'), push_updates: fields.has('push_updates')
-    });
-    profilePhoto.value.reset();
-    announce('Profil gespeichert');
-    await updateFeed();
-  });
+async function patchProfile(field, value, id = me.value?.id) {
+  if (!id || me.value?.id !== id) return;
+  profilePending.value.add(field);
+  try {
+    const updated = await api('/me', 'PATCH', { [field]: value });
+    if (me.value?.id !== id) return;
+    me.value[field] = updated[field];
+    if (field === 'name' || field === 'photo') void updateFeed().catch(() => {});
+    return updated[field];
+  } finally {
+    profilePending.value.delete(field);
+  }
 }
 
-function openAdmin() {
-  return run(async () => {
-    adminMembers.value = await api('/admin/members');
-    await openSheet('admin');
-  });
+async function saveProfileField(field, input) {
+  const checkbox = input.type === 'checkbox';
+  const value = checkbox ? input.checked : input.value.trim();
+  if (profilePending.value.has(field)) return;
+  if (value === me.value[field]) {
+    if (!checkbox) input.value = value;
+    return;
+  }
+  profileError.value = '';
+  try {
+    const saved = await patchProfile(field, value);
+    if (!checkbox && saved !== undefined) input.value = saved;
+    announce('Änderung gespeichert');
+  } catch (err) {
+    if (checkbox && me.value) input.checked = me.value[field];
+    profileError.value = err.message;
+  }
 }
 
-function saveMember(person, form) {
-  const selected = new FormData(form).getAll('groups');
-  return run(async () => {
-    await api('/admin/members/' + person.id, 'PATCH', { approved: true, groups: selected });
-    adminMembers.value = await api('/admin/members');
-    await updateFeed();
-    announce(person.approved ? 'Gruppen aktualisiert' : 'Mitglied freigegeben');
-  }, sheetError);
+async function savePushPreference(input) {
+  const id = me.value.id;
+  const enabled = input.checked;
+  pushSetupMessage.value = '';
+  const saving = saveProfileField('push_updates', input);
+  const setup = enabled ? pushSettings.value?.activate() : null;
+  await saving;
+  const message = await setup;
+  if (message && me.value?.id === id && me.value.push_updates) pushSetupMessage.value = message;
+}
+
+function adminMemberChanged(id, admin) {
+  if (id === me.value?.id && admin !== undefined) {
+    me.value.admin = admin;
+    if (!admin && adminSettings.some(({ id }) => id === settingsPage.value)) void showSettings('overview');
+  }
 }
 
 function resetCalendar() {
@@ -484,16 +555,34 @@ function resetCalendar() {
   <div v-else class="relative grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]"
     :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !displayedProfile }">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
-      <img :src="headerGif" alt="" width="880" height="328"
+      <img v-if="!settingsOpen" :src="headerGif" alt="" width="880" height="328"
         class="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-[center_65%] opacity-30 motion-reduce:hidden">
-      <div class="app-header-content mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]">
+      <div v-if="settingsOpen" class="app-header-content mx-auto grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-5 pb-2 max-[360px]:px-3.5"
+        :class="settingsPage === 'overview' ? 'max-w-[960px]' : 'max-w-[580px]'">
+        <AppButton variant="plain" class="!px-0" aria-label="Zurück"
+          @click="showSettings(settingsPage === 'overview' ? null : 'overview')"><Icon name="prev" /></AppButton>
+        <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
+      </div>
+      <div v-else class="app-header-content mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]">
         <span data-install-focus tabindex="-1" class="flex items-center gap-2 text-[25px] font-[780] tracking-[-.04em]">{{ headerTitle }}</span>
-        <AppButton variant="primary" v-if="me?.approved"  :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
+        <template v-if="me?.approved && tab === 'Profile'">
+          <AppButton v-if="!settingsOpen && !memberProfile" ref="settingsButton" variant="icon" class="justify-center"
+            aria-label="Einstellungen" title="Einstellungen" @click="showSettings('overview')">
+            <i class="fa-solid fa-bars" aria-hidden="true">
+              <svg class="block h-5 w-[17.5px] fill-current" viewBox="0 0 448 512">
+                <rect y="64" width="448" height="64" rx="32" />
+                <rect y="224" width="448" height="64" rx="32" />
+                <rect y="384" width="448" height="64" rx="32" />
+              </svg>
+            </i>
+          </AppButton>
+        </template>
+        <AppButton v-else-if="me?.approved" variant="primary" :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
       </div>
     </header>
 
     <main ref="content" class="overflow-auto overscroll-y-contain pt-[19px] pb-7">
-      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent)) && 'h-full', (displayedProfile || (me?.approved && tab === 'Calendar')) ? 'max-w-[960px]' : 'max-w-[580px]']">
+      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent)) && 'h-full', (displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 
@@ -502,7 +591,8 @@ function resetCalendar() {
           <p class="mt-0 mb-5 text-sm leading-[1.45] text-muted">{{ signingUp ? 'Die Administration prüft dein Konto vor der Freigabe.' : 'Melde dich an, um mit der Lago-Gruppe Pläne zu machen.' }}</p>
           <form @submit.prevent="authenticate($event.currentTarget)">
             <FormField v-if="signingUp">Anzeigename<input name="name" autocomplete="nickname" maxlength="35" required></FormField>
-            <FormField>E-Mail-Adresse<input name="email" type="email" autocomplete="username" maxlength="254" required></FormField>
+            <FormField>E-Mail-Adresse<input name="email" :type="localSignIn && !signingUp ? 'text' : 'email'"
+              inputmode="email" autocomplete="username" maxlength="254" required></FormField>
             <FormField>Passwort<input name="password" type="password" :autocomplete="signingUp ? 'new-password' : 'current-password'"
               :minlength="signingUp ? 12 : undefined" maxlength="128" required></FormField>
             <p v-if="signingUp" class="text-[13px] leading-[1.4] text-muted">Verwende mindestens 12 Zeichen.</p>
@@ -523,7 +613,7 @@ function resetCalendar() {
         </section>
 
         <MemberProfile v-else-if="displayedProfile" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
-          :own="!memberProfile" :label-date="labelDate" @back="closeMember" @settings="settingsOpen = true" @open="openChat" />
+          :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
 
         <template v-else-if="tab === 'Feed'">
           <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
@@ -574,52 +664,87 @@ function resetCalendar() {
         </template>
 
         <template v-else>
-          <AppButton variant="plain" class="mb-4 !pl-0" @click="settingsOpen = false"><Icon name="prev" /> Zurück</AppButton>
-          <h1>Einstellungen</h1>
-          <div class="my-5 flex items-center gap-3.5">
-            <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default disabled:opacity-50" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
-              <AppAvatar :name="me.name" :photo="me.photo" large />
-            </button>
-            <strong>{{ me.name }}</strong>
+          <div v-if="settingsPage === 'overview'" class="grid gap-4">
+            <div class="overflow-hidden rounded-2xl border border-line bg-panel">
+              <SettingsRow :label="me.name" description="Profil bearbeiten" @click="showSettings('profile')">
+                <AppAvatar :name="me.name" :photo="me.photo" />
+              </SettingsRow>
+            </div>
+            <div class="grid items-start gap-4" :class="{ 'md:grid-cols-2': me.admin }">
+              <section class="overflow-hidden rounded-2xl border border-line bg-panel">
+                <h2 class="m-0 border-b border-line px-3.5 py-2.5 text-sm font-bold">Persönlich</h2>
+                <div class="divide-y divide-line">
+                  <SettingsRow v-for="row in personalSettings" :key="row.id" :label="row.label" :description="row.description" :icon="row.icon" @click="showSettings(row.id)" />
+                </div>
+              </section>
+              <section v-if="me.admin" class="overflow-hidden rounded-2xl border border-line bg-panel">
+                <h2 class="m-0 border-b border-line px-3.5 py-2.5 text-sm font-bold">Verwaltung</h2>
+                <div class="divide-y divide-line">
+                  <SettingsRow v-for="row in adminSettings" :key="row.id" :label="row.label" :description="row.description" :icon="row.icon" @click="showSettings(row.id)" />
+                </div>
+              </section>
+            </div>
+            <AppButton variant="danger-plain" class="justify-self-start" :disabled="busy" @click="openSheet('sign-out')">Abmelden</AppButton>
           </div>
-          <form @submit.prevent="saveProfile($event.currentTarget)">
-            <FormField>Anzeigename<input name="name" :value="me.name" maxlength="35" required></FormField>
-            <ProfilePhoto ref="profilePhoto" :photo="me.photo" :disabled="busy" />
-            <h2 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Benachrichtigungen</h2>
-            <p class="text-[13px] leading-[1.4] text-muted">Push informiert dich über neue Chatnachrichten, Einladungen, Terminänderungen und Absagen. E-Mail-Benachrichtigungen sind noch nicht verfügbar.</p>
-            <FormField checkbox><input name="email_updates" type="checkbox" :checked="me.email_updates"> E-Mail-Benachrichtigungen</FormField>
-            <FormField checkbox><input name="push_updates" type="checkbox" :checked="me.push_updates"> Push-Benachrichtigungen</FormField>
-            <AppButton variant="primary" class="mt-2.5" :disabled="busy" type="submit">Änderungen speichern</AppButton>
-          </form>
-          <section class="mt-[22px] border-t border-line pt-3.5">
-            <h2 class="mb-2 text-[17px] font-bold">Lago als App</h2>
-            <p class="text-[13px] leading-[1.4] text-muted">Öffne deine Pläne direkt über den Home-Bildschirm.</p>
-            <AppButton variant="soft" @click="installApp.open()">Zum Startbildschirm hinzufügen</AppButton>
+
+          <section v-else-if="settingsPage === 'profile'" class="rounded-2xl border border-line bg-panel px-4 pb-4">
+            <div class="my-5 flex items-center gap-3.5">
+              <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default disabled:opacity-50" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
+                <AppAvatar :name="me.name" :photo="me.photo" large />
+              </button>
+              <strong>{{ me.name }}</strong>
+            </div>
+            <FormField>Anzeigename
+              <input :value="me.name" :readonly="profilePending.has('name')" maxlength="35" required
+                @blur="saveProfileField('name', $event.currentTarget)" @keydown.enter.prevent="$event.currentTarget.blur()">
+            </FormField>
+            <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
+              @saved="announce('Profilfoto aktualisiert')" />
+            <p v-if="profileError" class="mt-2 text-sm text-danger" role="alert">{{ profileError }}</p>
           </section>
-          <section class="mt-[22px] border-t border-line pt-3.5 [&_h2]:mt-0">
-            <h2 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Persönlicher Kalender</h2>
-            <CalendarSubscription :url="calendarUrl">
-              <AppButton variant="plain" :disabled="busy" @click="openSheet('reset-calendar')">Link zurücksetzen</AppButton>
-            </CalendarSubscription>
+
+          <section v-else-if="settingsPage === 'notifications'" class="divide-y divide-line rounded-2xl border border-line bg-panel">
+            <label class="flex min-h-16 cursor-pointer items-center justify-between gap-4 p-4">
+              <span><strong class="block text-sm">Push für dieses Konto</strong><small class="text-muted">Termine und Einladungen</small></span>
+              <input type="checkbox" role="switch" class="settings-switch" :checked="me.push_updates" :disabled="profilePending.has('push_updates')"
+                @change="savePushPreference($event.currentTarget)">
+            </label>
+            <label class="flex min-h-16 cursor-pointer items-center justify-between gap-4 p-4">
+              <span><strong class="block text-sm">E-Mail (geplant)</strong><small class="text-muted">Künftige Zustellung per E-Mail</small></span>
+              <input type="checkbox" role="switch" class="settings-switch" :checked="me.email_updates" :disabled="profilePending.has('email_updates')"
+                @change="saveProfileField('email_updates', $event.currentTarget)">
+            </label>
+            <p v-if="pushSetupMessage && me.push_updates" class="m-0 p-4 text-sm text-muted" role="status">{{ pushSetupMessage }}</p>
+            <p v-if="profileError" class="m-0 p-4 text-sm text-danger" role="alert">{{ profileError }}</p>
           </section>
-          <div class="mt-[22px] border-t border-line pt-3.5 [&_h2]:mt-0 flex flex-wrap items-center gap-2">
-            <AppButton variant="soft" v-if="me.admin"  :disabled="busy" @click="openAdmin">Mitglieder verwalten</AppButton>
-            <AppButton variant="plain" :disabled="busy" @click="signOut">Abmelden</AppButton>
-          </div>
+
+          <CalendarSubscription v-else-if="settingsPage === 'calendar'" :url="calendarUrl" settings>
+            <AppButton variant="danger-plain" class="!px-0" :disabled="busy" @click="openSheet('reset-calendar')">Link zurücksetzen</AppButton>
+          </CalendarSubscription>
+
+          <section v-else-if="settingsPage === 'install'" class="rounded-2xl border border-line bg-panel p-4">
+            <InstallSettings @install="installApp.open()" />
+          </section>
+
+          <section v-else-if="me.admin && (settingsPage === 'admin' || settingsPage === 'groups')"
+            class="rounded-2xl border border-line bg-panel p-4">
+            <AdminSettings :key="settingsPage" :view="settingsPage" :api="api" @member-change="adminMemberChanged" />
+          </section>
         </template>
-        <div id="device-push-settings"></div>
       </div>
     </main>
 
     <nav v-if="me?.approved" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
       <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
-        <AppTab v-for="(label, name) in tabs" :key="name" :active="tab === name" :icon="name.toLowerCase()" @click="tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsOpen = false; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
+        <AppTab v-for="(label, name) in tabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
+          :unread-count="name === 'Chat' ? unreadChatCount : undefined"
+          @click="tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
       </div>
     </nav>
 
     <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'">
       <template #title>{{ sheet === 'details' ? current?.title : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
-          : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'admin' ? 'Mitglieder verwalten' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
+          : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
       <template v-if="sheet === 'details' && current">
@@ -654,18 +779,18 @@ function resetCalendar() {
         <FormField v-if="draft.photo" checkbox><input name="remove_photo" type="checkbox"> Titelbild entfernen</FormField>
         <fieldset v-if="inviteGroups.length">
           <legend>Gruppen einladen</legend>
-          <div v-for="(group, index) in inviteGroups" :key="group">
+          <div v-for="(group, index) in inviteGroups" :key="group.id">
             <div class="flex items-center">
-              <FormField checkbox class="flex-1"><input v-model="draft.groups" type="checkbox" :value="group"> {{ group }}</FormField>
-              <AppButton variant="plain" class="w-11" :aria-label="`Mitglieder von ${group}`"
-                :aria-expanded="expandedGroup === group" :aria-controls="`group-roster-${index}`"
-                @click="expandedGroup = expandedGroup === group ? null : group">
-                <Icon name="next" :class="{ 'rotate-90': expandedGroup === group }" />
+              <FormField checkbox class="flex-1"><input v-model="draft.groups" type="checkbox" :value="group.id"> {{ group.name }}</FormField>
+              <AppButton variant="plain" class="w-11" :aria-label="`Mitglieder von ${group.name}`"
+                :aria-expanded="expandedGroup === group.id" :aria-controls="`group-roster-${index}`"
+                @click="expandedGroup = expandedGroup === group.id ? null : group.id">
+                <Icon name="next" :class="{ 'rotate-90': expandedGroup === group.id }" />
               </AppButton>
             </div>
-            <ul v-show="expandedGroup === group" :id="`group-roster-${index}`" :aria-label="`Mitglieder von ${group}`"
+            <ul v-show="expandedGroup === group.id" :id="`group-roster-${index}`" :aria-label="`Mitglieder von ${group.name}`"
               class="space-y-1 pb-2 pl-7 text-[13px] text-muted">
-              <template v-if="expandedGroup === group">
+              <template v-if="expandedGroup === group.id">
                 <li v-for="person in expandedMembers" :key="person.id">{{ person.name }}</li>
               </template>
             </ul>
@@ -686,26 +811,25 @@ function resetCalendar() {
         </div>
       </template>
 
-      <template v-else-if="sheet === 'admin'">
-        <form v-for="person in adminMembers" :key="person.id" class="border-b border-line py-3.5 wrap-anywhere" @submit.prevent="saveMember(person, $event.currentTarget)">
-          <strong>{{ person.name }}</strong>
-          <div class="text-[13px] leading-[1.4] text-muted">{{ person.email }} · {{ person.approved ? 'Freigegeben' : 'Freigabe ausstehend' }}{{ person.admin ? ' · Admin' : '' }}</div>
-          <FormField v-for="group in groups" :key="group" checkbox><input name="groups" type="checkbox" :value="group" :checked="person.groups.includes(group)"> {{ group }}</FormField>
-          <AppButton variant="primary" class="mt-2.5" :disabled="busy" type="submit">{{ person.approved ? 'Gruppen speichern' : 'Mitglied freigeben' }}</AppButton>
-        </form>
-      </template>
-
       <CalendarSubscription v-else-if="sheet === 'subscribe-calendar'" :url="calendarUrl">
         <AppButton variant="plain" @click="dialog.close()">Später</AppButton>
       </CalendarSubscription>
 
+      <template v-else-if="sheet === 'sign-out'">
+        <p>Du kannst dich jederzeit wieder anmelden.</p>
+        <div class="flex flex-wrap gap-2">
+          <AppButton variant="plain" :disabled="busy" @click="dialog.close()">Abbrechen</AppButton>
+          <AppButton variant="danger" :disabled="busy" @click="signOut">Abmelden</AppButton>
+        </div>
+      </template>
+
       <template v-else-if="sheet === 'reset-calendar'">
-        <p>Der bisherige Link wird ungültig. Füge den neuen Link in deiner Kalender-App hinzu, um weiterhin Änderungen zu erhalten.</p>
+        <p>Der alte Link wird ungültig. Füge danach den neuen Link in deiner Kalender-App hinzu.</p>
         <AppButton variant="primary" :disabled="busy" @click="resetCalendar">Kalenderlink zurücksetzen</AppButton>
       </template>
     </AppSheet>
     <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-2 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
   </div>
-  <PushSettings v-if="me?.approved" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" :profile="!showOpening && tab === 'Profile' && settingsOpen && !memberProfile" />
+  <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
   <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
 </template>

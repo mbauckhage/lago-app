@@ -7,10 +7,10 @@ import AppAvatar from './ui/AppAvatar.vue';
 import AppButton from './ui/AppButton.vue';
 
 const props = defineProps({ person: Object, events: Array, selectedTab: String, own: Boolean, labelDate: Function });
-const emit = defineEmits(['back', 'settings', 'open', 'update:selectedTab']);
+const emit = defineEmits(['back', 'open', 'update:selectedTab']);
 const visibleEvents = computed(() => memberEvents(props.events, props.person.id, props.selectedTab));
 const tabGroup = useId();
-const tabs = [{ id: 'own', label: 'Eigene Termine' }, { id: 'all', label: 'Alle Termine' }];
+const tabs = [{ id: 'all', label: 'Alle Termine' }, { id: 'own', label: 'Eigene Termine' }];
 
 let swipeStart = null;
 
@@ -31,7 +31,7 @@ function finishSwipe(event) {
 
   // Suppress the tap a browser can generate on the tile under the finger.
   if (event.cancelable) event.preventDefault();
-  const next = dx < 0 ? 'all' : 'own';
+  const next = tabs[dx < 0 ? 1 : 0].id;
   if (next !== props.selectedTab) emit('update:selectedTab', next);
 }
 
@@ -51,9 +51,6 @@ function navigateTabs(event, index) {
     <div class="mb-6 flex items-center gap-3.5">
       <AppAvatar :name="person.name" :photo="person.photo" large />
       <h1 tabindex="-1" class="my-0 min-w-0 flex-1 wrap-anywhere">{{ person.name }}</h1>
-      <AppButton v-if="own" variant="plain" class="shrink-0" aria-label="Einstellungen" @click="$emit('settings')">
-        <Icon name="settings" /><span class="hidden sm:inline">Einstellungen</span>
-      </AppButton>
     </div>
     <div class="flex-1 touch-[pan-y_pinch-zoom]" @touchstart.passive="startSwipe" @touchend="finishSwipe" @touchcancel="swipeStart = null">
       <div role="tablist" aria-label="Terminauswahl" class="flex gap-0 border-b border-line sm:gap-6">

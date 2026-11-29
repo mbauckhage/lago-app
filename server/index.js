@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
+import { setupAdmin } from './admin.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
 import { DateTime } from 'luxon';
@@ -18,7 +19,6 @@ const app = Fastify({ bodyLimit: 1_500_000, logger: { serializers: {
 const derive = promisify(scrypt);
 const token = () => randomBytes(32).toString('hex');
 const hash = value => createHash('sha256').update(value).digest('hex');
-const groups = ['Lago Nostre', 'Lago Plus'];
 const statuses = ['Going', 'Maybe', 'Declined'];
 const zone = 'Europe/Zurich';
 const clean = value => typeof value === 'string' ? value.trim() : '';
@@ -26,6 +26,9 @@ const error = (statusCode, message) => Object.assign(new Error(message), { statu
 const invalid = message => error(400, message);
 const missing = () => error(404, 'Dieser Termin ist nicht verfügbar.');
 const validId = value => Number.isInteger(value) && value > 0 && value <= 2147483647;
+const host = process.env.HOST || '127.0.0.1';
+const loopbackHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
+const localAdminLogin = (!process.env.NODE_ENV || process.env.NODE_ENV === 'development') && loopbackHosts.includes(host);
 
 app.addHook('onClose', () => db.end());
 app.addHook('onRequest', async (req, reply) => {
@@ -58,15 +61,19 @@ async function passwordRecord(password) {
   return salt + ':' + (await derive(password, salt, 64)).toString('hex');
 }
 
-if (adminEmail) {
-  const { rowCount } = await db.query(
-    'SELECT 1 FROM members WHERE email = $1 AND admin', [adminEmail]
-  );
-  if (!rowCount) await db.query(
-    'INSERT INTO members (email,password,name,approved,admin,calendar_token) VALUES ($1,$2,$3,true,true,$4)',
+if (adminEmail && !(await db.query('SELECT 1 FROM members WHERE owner')).rowCount) {
+  const { rows: [configured] } = await db.query('SELECT admin,approved FROM members WHERE email=$1', [adminEmail]);
+  if (configured && (!configured.admin || !configured.approved)) {
+    throw new Error('The configured administrator email already belongs to a non-administrator account.');
+  }
+  if (!configured) await db.query(
+    'INSERT INTO members (email,password,name,approved,admin,calendar_token) VALUES ($1,$2,$3,true,true,$4) ON CONFLICT (email) DO NOTHING',
     [adminEmail, await passwordRecord(adminPassword), clean(process.env.LAGO_ADMIN_NAME) || 'Lago Nostre Admin', token()]
   );
 }
+await db.query(`UPDATE members SET owner=true WHERE NOT owner AND id=(
+  SELECT id FROM members WHERE approved AND admin AND ($1='' OR email=$1) ORDER BY id LIMIT 1
+) AND NOT EXISTS (SELECT 1 FROM members WHERE owner)`, [adminEmail]);
 
 function sessionCookie(value, seconds) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
@@ -84,10 +91,10 @@ async function signIn(reply, id) {
   reply.header('Set-Cookie', sessionCookie(session, seconds));
 }
 
-async function member(req, access = 'approved') {
+async function member(req, access = 'approved', connection = db) {
   const session = sessionToken(req);
   if (!session) throw error(401, 'Melde dich an, um fortzufahren.');
-  const { rows: [user] } = await db.query(
+  const { rows: [user] } = await connection.query(
     'SELECT m.* FROM sessions s JOIN members m ON m.id=s.member_id WHERE s.token=$1 AND s.expires>now()',
     [hash(session)]
   );
@@ -105,11 +112,13 @@ function account(user) {
 const deliver = await setupPush(app, db, member, invalid);
 await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
+setupAdmin(app, db, member, error);
 
 app.get('/api/me/groups', async req => {
   const user = await member(req);
-  const { rows } = await db.query('SELECT group_name FROM group_members WHERE member_id=$1 ORDER BY group_name', [user.id]);
-  return rows.map(row => row.group_name);
+  const { rows } = await db.query(`SELECT g.id,g.name FROM group_members gm
+    JOIN lago_groups g ON g.id=gm.group_name WHERE gm.member_id=$1 ORDER BY g.name`, [user.id]);
+  return req.query.details === '1' ? rows : rows.map(row => row.id);
 });
 
 app.post('/api/register', async (req, reply) => {
@@ -131,7 +140,22 @@ app.post('/api/register', async (req, reply) => {
 app.post('/api/login', async (req, reply) => {
   const { email, password } = req.body ?? {};
   if (typeof password !== 'string' || password.length > 128) throw invalid('Gib deine E-Mail-Adresse und dein Passwort ein.');
-  const { rows: [user] } = await db.query('SELECT * FROM members WHERE email=$1', [clean(email).toLowerCase()]);
+  const address = clean(email).toLowerCase();
+  if (localAdminLogin && loopbackHosts.includes(req.hostname) && address === 'admin' && password === 'admin') {
+    let { rows: [owner] } = await db.query('SELECT * FROM members WHERE owner');
+    if (!owner) {
+      await db.query(
+        'INSERT INTO members (email,password,name,approved,admin,owner,calendar_token) VALUES ($1,$2,$3,true,true,true,$4) ON CONFLICT DO NOTHING',
+        ['admin', await passwordRecord(token()), clean(process.env.LAGO_ADMIN_NAME) || 'Lago Nostre Admin', token()]
+      );
+      ({ rows: [owner] } = await db.query('SELECT * FROM members WHERE owner'));
+    }
+    if (owner) {
+      await signIn(reply, owner.id);
+      return account(owner);
+    }
+  }
+  const { rows: [user] } = await db.query('SELECT * FROM members WHERE email=$1', [address]);
   const [salt, expected] = (user?.password ?? `${'0'.repeat(64)}:${'0'.repeat(128)}`).split(':');
   const actual = await derive(password, salt, 64);
   if (!user || !timingSafeEqual(actual, Buffer.from(expected, 'hex'))) throw error(401, 'Die E-Mail-Adresse oder das Passwort ist falsch.');
@@ -163,12 +187,14 @@ app.get('/api/me', async req => account(await member(req, 'signed-in')));
 app.patch('/api/me', async req => {
   const user = await member(req);
   const { name, photo, email_updates, push_updates } = req.body ?? {};
-  const displayName = clean(name);
-  if (!displayName || displayName.length > 35) throw invalid('Gib einen Anzeigenamen mit höchstens 35 Zeichen ein.');
+  const displayName = name === undefined ? null : clean(name);
+  if (displayName !== null && (!displayName || displayName.length > 35)) throw invalid('Gib einen Anzeigenamen mit höchstens 35 Zeichen ein.');
   validatePhoto(photo);
-  if (typeof email_updates !== 'boolean' || typeof push_updates !== 'boolean') throw invalid('Wähle deine Benachrichtigungseinstellungen.');
+  for (const preference of [email_updates, push_updates]) {
+    if (preference !== undefined && typeof preference !== 'boolean') throw invalid('Wähle deine Benachrichtigungseinstellungen.');
+  }
   const { rows: [updated] } = await db.query(
-    'UPDATE members SET name=$1,photo=coalesce($2,photo),email_updates=$3,push_updates=$4 WHERE id=$5 RETURNING *',
+    'UPDATE members SET name=coalesce($1,name),photo=coalesce($2,photo),email_updates=coalesce($3,email_updates),push_updates=coalesce($4,push_updates) WHERE id=$5 RETURNING *',
     [displayName, photo, email_updates, push_updates, user.id]
   );
   return account(updated);
@@ -196,42 +222,11 @@ app.get('/api/members', async req => {
   return rows;
 });
 
-app.get('/api/admin/members', async req => {
-  await member(req, 'admin');
-  const { rows } = await db.query(`SELECT m.id,m.name,m.email,m.approved,m.admin,
-    ARRAY(SELECT group_name FROM group_members WHERE member_id=m.id ORDER BY group_name) AS groups
-    FROM members m ORDER BY approved,name,id`);
-  return rows;
-});
-
-app.patch('/api/admin/members/:id', async req => {
-  await member(req, 'admin');
-  const id = Number(req.params.id);
-  const { approved, groups: selected } = req.body ?? {};
-  if (!validId(id) || approved !== true || !Array.isArray(selected) || !selected.every(group => groups.includes(group))) {
-    throw invalid('Wähle ein Konto und gültige Gruppen.');
-  }
-  const client = await db.connect();
-  try {
-    await client.query('BEGIN');
-    const result = await client.query('UPDATE members SET approved=true WHERE id=$1', [id]);
-    if (!result.rowCount) throw error(404, 'Dieses Konto ist nicht verfügbar.');
-    await client.query('DELETE FROM group_members WHERE member_id=$1', [id]);
-    await client.query('INSERT INTO group_members SELECT unnest($1::text[]), $2', [[...new Set(selected)], id]);
-    await client.query('COMMIT');
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
-  return { saved: true };
-});
-
 app.get('/api/events', async req => {
   const user = await member(req);
   const { rows } = await db.query(`
-    SELECT e.*, h.name AS host, h.photo AS host_photo, s.status,
+    SELECT e.*, ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups,
+      h.name AS host, h.photo AS host_photo, s.status,
       (e.host_id=$1) AS mine,
       (SELECT count(*)::int FROM chat_messages m WHERE m.event_id=e.id AND m.sender_id<>$1
         AND m.id>coalesce(cr.last_id,0)) AS unread,
@@ -248,13 +243,13 @@ app.get('/api/events', async req => {
     LEFT JOIN chat_reads cr ON cr.event_id=e.id AND cr.member_id=$1
     WHERE e.host_id=$1 OR EXISTS (SELECT 1 FROM event_guests WHERE event_id=e.id AND member_id=$1)
     ORDER BY e.id DESC`, [user.id]);
-  return rows.map(({ host_id, people, groups, starts_at, ends_at, ...event }) => {
+  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, ...event }) => {
     const start = DateTime.fromJSDate(starts_at, { zone });
     const end = ends_at && DateTime.fromJSDate(ends_at, { zone });
     return {
       ...event, host_id, date: start.toISODate(), time: start.toFormat('HH:mm'),
       endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'),
-      ...(event.mine ? { people, groups } : {})
+      ...(event.mine ? { people, groups: active_groups } : {})
     };
   });
 });
@@ -284,7 +279,7 @@ async function eventFields(body, host, editing = false) {
     throw invalid('Gib einen Titel ein und beachte die Zeichenlimiten der Felder.');
   }
   if (!Array.isArray(people) || people.length > 500 || !people.every(id => validId(id) && id !== host) ||
-      !Array.isArray(selected) || !selected.every(group => groups.includes(group))) throw invalid('Wähle gültige Personen oder Gruppen aus.');
+      !Array.isArray(selected) || !selected.every(group => typeof group === 'string' && group.length <= 64)) throw invalid('Wähle gültige Personen oder Gruppen aus.');
   validatePhoto(photo);
   const invitees = [...new Set(people)];
   if (!editing && !invitees.length && !selected.length) throw invalid('Wähle mindestens eine Person oder Gruppe aus.');
@@ -386,4 +381,4 @@ app.get('/calendar/:file', async (req, reply) => {
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 if (existsSync(dist)) await app.register(serveStatic, { root: dist });
-await app.listen({ port: Number(process.env.PORT || 3000), host: process.env.HOST || '127.0.0.1' });
+await app.listen({ port: Number(process.env.PORT || 3000), host });

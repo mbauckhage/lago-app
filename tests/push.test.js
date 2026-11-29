@@ -100,6 +100,19 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
     await db.query("UPDATE events SET people='{}', groups='{}' WHERE id=2");
     await deliver();
     assert.deepEqual(deliveries, []);
+    await db.query('UPDATE members SET admin=true,push_updates=true WHERE id IN (1,2)');
+    await db.query("INSERT INTO members(email,password,name,calendar_token) VALUES ('new@test','x','New','new')");
+    await deliver();
+    assert.deepEqual(deliveries.sort(), [1, 2].map(id => [
+      subscription.endpoint + id, 'Ein neues Mitglied hat sich registriert.', undefined
+    ]));
+    assert.deepEqual(links.slice(-2), ['/?view=members', '/?view=members']);
+    deliveries.length = 0;
+    await db.query("INSERT INTO members(email,password,name,calendar_token) VALUES ('second@test','x','Second','second')");
+    await db.query('UPDATE members SET admin=false WHERE id=1');
+    await db.query('UPDATE members SET push_updates=false WHERE id=2');
+    await deliver();
+    assert.deepEqual(deliveries, []);
     const stored = (await db.query('SELECT public_key FROM push_config')).rows[0].public_key;
     assert.equal(stored, config.publicKey);
   } finally {
