@@ -240,7 +240,7 @@ app.get('/api/events', async req => {
   const { rows } = await db.query(`
     SELECT e.*, ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
       EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) AS mine,
-      ARRAY(SELECT eh.member_id FROM event_hosts eh WHERE eh.event_id=e.id ORDER BY eh.member_id) AS host_ids,
+      ARRAY(SELECT eh.member_id FROM event_hosts eh WHERE eh.event_id=e.id ORDER BY (eh.member_id=e.host_id) DESC,eh.member_id) AS host_ids,
       COALESCE((SELECT json_agg(json_build_object('id',hm.id,'name',hm.name,'photo',hm.photo)
         ORDER BY CASE WHEN hm.id=e.host_id THEN 0 ELSE 1 END,hm.name,hm.id)
         FROM event_hosts eh JOIN members hm ON hm.id=eh.member_id WHERE eh.event_id=e.id), '[]'::json) AS hosts,
@@ -293,7 +293,7 @@ async function eventFields(body, host, editing = false, eventId = null) {
   let submittedHosts = body?.hosts;
   if (submittedHosts === undefined) {
     if (editing && validId(eventId)) {
-      const { rows } = await db.query('SELECT member_id FROM event_hosts WHERE event_id=$1 ORDER BY member_id', [eventId]);
+      const { rows } = await db.query('SELECT eh.member_id FROM event_hosts eh JOIN events e ON e.id=eh.event_id WHERE eh.event_id=$1 ORDER BY (eh.member_id=e.host_id) DESC,eh.member_id', [eventId]);
       submittedHosts = rows.map(row => row.member_id);
     } else submittedHosts = [host];
   }
@@ -341,9 +341,9 @@ app.post('/api/events', async (req, reply) => {
       [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, values.rsvpDeadline]);
     event = result.rows[0];
     if (!event) throw invalid('Wähle nur Gruppen, denen du angehörst.');
-    await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[])', [event.id, values.hostIds]);
+    await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[]) ON CONFLICT DO NOTHING', [event.id, values.hostIds]);
     await client.query("DELETE FROM push_jobs WHERE event_id=$1 AND member_id=ANY($2::int[]) AND kind='invitation'", [event.id, values.hostIds]);
-    await client.query("INSERT INTO push_jobs (event_id,member_id,kind) SELECT $1,unnest($2::int[]),'created'", [event.id, values.hostIds]);
+    await client.query("INSERT INTO push_jobs (event_id,member_id,kind) SELECT $1,unnest($2::int[]),'created'", [event.id, values.hostIds.slice(1)]);
     await client.query('COMMIT');
   } catch (err) { await client.query('ROLLBACK'); throw err; }
   finally { client.release(); }

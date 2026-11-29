@@ -167,8 +167,8 @@ BEGIN
       PERFORM pg_notify('lago_changes', recipient::text);
     END LOOP;
     IF TG_OP='INSERT' THEN
-      INSERT INTO push_jobs (event_id,member_id,kind)
-        SELECT NEW.id,member_id,'created' FROM event_hosts WHERE event_id=NEW.id;
+      INSERT INTO event_hosts (event_id,member_id) VALUES (NEW.id,NEW.host_id) ON CONFLICT DO NOTHING;
+      INSERT INTO push_jobs (event_id,member_id,kind) VALUES (NEW.id,NEW.host_id,'created');
     END IF;
     PERFORM pg_notify('lago_changes', 'push');
   END IF;
