@@ -19,6 +19,11 @@ const deadline = computed(() => props.event.rsvpDeadline
   ? DateTime.fromISO(props.event.rsvpDeadline, { zone: 'Europe/Zurich' })
   : null);
 const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLocaleString(DateTime.DATETIME_MED));
+const guestGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(status => ({
+  status,
+  label: props.responseLabel(status),
+  guests: props.event.guests.filter(guest => guest.status === status)
+})));
 </script>
 
 <template>
@@ -41,17 +46,25 @@ const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLo
     <Icon name="pin" /> {{ event.place }}
   </div>
   <p v-if="event.note" class="whitespace-pre-wrap wrap-anywhere">{{ event.note }}</p>
-  <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Gäste</h3>
+  <RsvpControls v-if="!event.mine && !event.cancelled" :event="event" @respond="$emit('respond', $event)" />
+  <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
   <p v-if="!event.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
-  <ul v-else class="mt-4 mb-[18px] list-none p-0 [&_li]:flex [&_li]:justify-between [&_li]:gap-2 [&_li]:border-b [&_li]:border-line [&_li]:py-2.5">
-    <li v-for="guest in event.guests" :key="guest.id">
-      <button type="button" class="min-h-11 text-left hover:underline" @click="$emit('profile', guest)">{{ guest.name }}</button>
-      <span class="text-[13px] leading-[1.4] text-muted">{{ responseLabel(guest.status) }}</span>
-    </li>
-  </ul>
+  <div v-else class="mb-[18px] grid gap-2 sm:grid-cols-2">
+    <div v-for="group in guestGroups" :key="group.label" class="min-w-0 rounded-xl border border-line px-3 py-2">
+      <h4 class="flex items-center justify-between gap-2 text-sm font-bold">
+        {{ group.label }}
+        <span class="rounded-full bg-wash px-2 py-1 text-xs tabular-nums text-on-wash">{{ group.guests.length }}</span>
+      </h4>
+      <ul v-if="group.guests.length" class="m-0 list-none p-0">
+        <li v-for="guest in group.guests" :key="guest.id">
+          <button type="button" class="min-h-11 text-left text-[13px] wrap-anywhere hover:underline"
+            @click="$emit('profile', guest)">{{ guest.name }}</button>
+        </li>
+      </ul>
+    </div>
+  </div>
   <div v-if="event.mine && !event.cancelled" class="flex flex-wrap items-center gap-2">
     <AppButton variant="primary" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
     <AppButton variant="danger-plain"  :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
   </div>
-  <RsvpControls v-else-if="!event.cancelled" :event="event" @respond="$emit('respond', $event)" />
 </template>
