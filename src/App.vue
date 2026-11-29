@@ -23,7 +23,7 @@ import FormField from './components/ui/FormField.vue';
 import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
-import RsvpControls from './components/events/RsvpControls.vue';
+import EventDetails from './components/events/EventDetails.vue';
 import Crew from './components/Crew.vue';
 
 const installApp = ref(null);
@@ -83,6 +83,10 @@ const signingUp = ref(false);
 const tab = ref('Feed');
 const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Crew', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
 const events = ref([]);
+const overviewEventId = ref(null);
+const overviewEvent = computed(() => events.value.find(event => event.id === overviewEventId.value));
+const overviewHeading = ref(null);
+let overviewScroll = 0;
 const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
 const chatId = ref(null);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
@@ -94,6 +98,24 @@ function openChat(event) {
   profileOrigins.length = 0;
   chatId.value = event.id;
   tab.value = 'Chat';
+}
+
+async function openOverviewEvent(event) {
+  overviewScroll = content.value.scrollTop;
+  overviewEventId.value = event.id;
+  await nextTick();
+  content.value.scrollTop = 0;
+  overviewHeading.value?.focus();
+}
+
+async function closeOverviewEvent() {
+  const id = overviewEventId.value;
+  overviewEventId.value = null;
+  memberProfile.value = null;
+  profileOrigins.length = 0;
+  await nextTick();
+  content.value.scrollTop = overviewScroll;
+  content.value.querySelector(`#overview-event-${id} h2 button`)?.focus({ preventScroll: true });
 }
 const memberProfile = ref(null);
 const profileTab = ref('all');
@@ -384,6 +406,7 @@ function signOut() {
     await subscription?.unsubscribe().catch(() => {});
     dialog.value?.close();
     me.value = null;
+    overviewEventId.value = null;
     events.value = [];
     members.value = [];
     profileError.value = '';
@@ -409,6 +432,7 @@ async function promptCalendarSubscription() {
 }
 
 watch(tab, () => {
+  overviewEventId.value = null;
   if (tab.value === 'Calendar') void promptCalendarSubscription();
   if (crewEnabled.value && ['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
     const account = me.value?.id;
@@ -444,6 +468,11 @@ function showEvent(event) {
     if (!current.value) throw new Error('Dieser Termin ist nicht mehr verfügbar.');
     await openSheet('details');
   });
+}
+
+function confirmCancel(event) {
+  eventId.value = event.id;
+  return openSheet('cancel');
 }
 
 function editEvent(event) {
@@ -652,8 +681,25 @@ function resetCalendar() {
           :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
 
         <template v-else-if="tab === 'Feed'">
-          <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
-          <EventCard v-for="event in events" :key="event.id" :event="event" :busy="busy" :label-date="labelDate" @open="openChat" @respond="rsvp" @profile="showHost" />
+          <template v-if="overviewEventId !== null">
+            <AppButton variant="plain" class="mb-2 !pl-0" @click="closeOverviewEvent"><Icon name="prev" /> Zurück</AppButton>
+            <article v-if="overviewEvent" class="rounded-2xl bg-panel p-4 shadow-[0_4px_16px_#0003]">
+              <header class="mb-3 flex items-start justify-between gap-3">
+                <h1 ref="overviewHeading" tabindex="-1" class="m-0 min-w-0 text-[23px] wrap-anywhere">{{ overviewEvent.title }}</h1>
+                <AppButton variant="soft" class="shrink-0" @click="openChat(overviewEvent)">
+                  <Icon name="chat" /> Chat <UnreadBadge :count="overviewEvent.unread" />
+                </AppButton>
+              </header>
+              <EventDetails :event="overviewEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
+                @profile="showMember" @edit="editEvent(overviewEvent)" @cancel="confirmCancel(overviewEvent)" @respond="rsvp(overviewEvent, $event)" />
+            </article>
+            <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
+          </template>
+          <template v-else>
+            <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
+            <EventCard v-for="event in events" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :busy="busy" :label-date="labelDate"
+              @open="openOverviewEvent" @respond="rsvp" @profile="showHost" />
+          </template>
         </template>
 
         <template v-else-if="tab === 'Chat'">
@@ -791,7 +837,7 @@ function resetCalendar() {
       <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
-          @click="tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
+          @click="if (name === 'Feed' && overviewEventId !== null) closeOverviewEvent(); tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
       </div>
     </nav>
 
@@ -800,24 +846,8 @@ function resetCalendar() {
           : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
-      <template v-if="sheet === 'details' && current">
-        <img v-if="current.photo" class="block h-[clamp(190px,52vw,305px)] w-full bg-wash object-cover" :src="current.photo" alt="">
-        <p class="flex flex-wrap items-center gap-x-1 text-[13px] leading-[1.4] text-muted">Organisiert von <template v-for="(host, index) in (current.hosts || [{ id: current.host_id, name: current.host }])" :key="host.id"><button type="button" class="min-h-11 underline underline-offset-2" :style="{ color: memberColor(host.id) }" @click="showMember(host)">{{ host.name }}</button><span v-if="index < (current.hosts?.length || 1) - 1">,</span></template><span v-if="current.cancelled" class="ml-auto inline-block rounded-lg bg-danger-wash px-2 py-[5px] text-xs font-bold text-danger">Abgesagt</span></p>
-        <div class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="calendar" /> {{ labelDate(current.date) }} · {{ current.time }}<template v-if="current.endTime"> – {{ current.endDate === current.date ? '' : labelDate(current.endDate) + ' · ' }}{{ current.endTime }}</template></div>
-        <p v-if="current.rsvpDeadline" class="mt-2 text-[13px] leading-[1.4] text-muted">Antwort erbeten bis {{ DateTime.fromISO(current.rsvpDeadline, { zone }).setLocale(locale).toLocaleString(DateTime.DATETIME_MED) }}<template v-if="DateTime.fromISO(current.rsvpDeadline, { zone }) <= today()"> · Antworten sind weiterhin möglich</template></p>
-        <div v-if="current.place" class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="pin" /> {{ current.place }}</div>
-        <p v-if="current.note" class="whitespace-pre-wrap wrap-anywhere">{{ current.note }}</p>
-        <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Gäste</h3>
-        <p v-if="!current.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
-        <ul v-else class="mt-4 mb-[18px] list-none p-0 [&_li]:flex [&_li]:justify-between [&_li]:gap-2 [&_li]:border-b [&_li]:border-line [&_li]:py-2.5">
-          <li v-for="guest in current.guests" :key="guest.id"><button type="button" class="min-h-11 text-left hover:underline" @click="showMember(guest)">{{ guest.name }}</button><span class="text-[13px] leading-[1.4] text-muted">{{ responseLabel(guest.status) }}</span></li>
-        </ul>
-        <div v-if="current.mine && !current.cancelled" class="flex flex-wrap items-center gap-2">
-          <AppButton variant="primary" :disabled="busy" @click="editEvent(current)">Termin bearbeiten</AppButton>
-          <AppButton variant="danger-plain"  :disabled="busy" @click="openSheet('cancel')">Termin absagen</AppButton>
-        </div>
-        <RsvpControls v-else-if="!current.cancelled" :event="current" :busy="busy" @respond="rsvp(current, $event)" />
-      </template>
+      <EventDetails v-if="sheet === 'details' && current" :event="current" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
+        @profile="showMember" @edit="editEvent(current)" @cancel="confirmCancel(current)" @respond="rsvp(current, $event)" />
 
       <form v-else-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">
         <FormField>Titel des Termins<input v-model="draft.title" maxlength="75" required placeholder="Abendessen am Samstag"></FormField>
@@ -875,7 +905,7 @@ function resetCalendar() {
       <template v-else-if="sheet === 'cancel'">
         <p>Die Gäste sehen, dass der Termin abgesagt wurde. In persönlichen Kalenderabos wird er entfernt.</p>
         <div class="flex flex-wrap items-center gap-2">
-          <AppButton variant="soft" :disabled="busy" @click="openSheet('details')">Termin beibehalten</AppButton>
+          <AppButton variant="soft" :disabled="busy" @click="overviewEvent?.id === eventId ? dialog.close() : openSheet('details')">Termin beibehalten</AppButton>
           <AppButton variant="danger"  :disabled="busy" @click="cancelEvent">Termin absagen</AppButton>
         </div>
       </template>
