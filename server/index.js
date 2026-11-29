@@ -24,7 +24,6 @@ const token = () => randomBytes(32).toString('hex');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const statuses = ['Going', 'Maybe', 'Declined'];
 const zone = 'Europe/Zurich';
-const crewEnabled = process.env.LAGO_CREW_ENABLED === 'true';
 const clean = value => typeof value === 'string' ? value.trim() : '';
 const error = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const invalid = message => error(400, message);
@@ -32,7 +31,9 @@ const missing = () => error(404, 'Dieser Termin ist nicht verfügbar.');
 const validId = value => Number.isInteger(value) && value > 0 && value <= 2147483647;
 const host = process.env.HOST || '127.0.0.1';
 const loopbackHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
-const localAdminLogin = (!process.env.NODE_ENV || process.env.NODE_ENV === 'development') && loopbackHosts.includes(host);
+const localDevelopment = (!process.env.NODE_ENV || process.env.NODE_ENV === 'development') && loopbackHosts.includes(host);
+const enableAllFeatures = localDevelopment && !process.env.RAILWAY_ENVIRONMENT_NAME;
+const crewEnabled = enableAllFeatures || process.env.LAGO_CREW_ENABLED === 'true';
 
 app.addHook('onClose', () => db.end());
 app.addHook('onRequest', async (req, reply) => {
@@ -90,7 +91,7 @@ async function localOwner(connection) {
 }
 
 const databaseUrl = new URL(process.env.DATABASE_URL);
-if (localAdminLogin && !process.env.RAILWAY_ENVIRONMENT_NAME && process.env.LAGO_DEV_SEED !== 'false' &&
+if (localDevelopment && !process.env.RAILWAY_ENVIRONMENT_NAME && process.env.LAGO_DEV_SEED !== 'false' &&
     loopbackHosts.includes(databaseUrl.hostname) && !databaseUrl.searchParams.has('host') &&
     !databaseUrl.searchParams.has('hostaddr')) {
   await seedDevelopment(db, localOwner, () => passwordRecord(token()), token);
@@ -162,7 +163,7 @@ app.post('/api/login', async (req, reply) => {
   const { email, password } = req.body ?? {};
   if (typeof password !== 'string' || password.length > 128) throw invalid('Gib deine E-Mail-Adresse und dein Passwort ein.');
   const address = clean(email).toLowerCase();
-  if (localAdminLogin && loopbackHosts.includes(req.hostname) && address === 'admin' && password === 'admin') {
+  if (localDevelopment && loopbackHosts.includes(req.hostname) && address === 'admin' && password === 'admin') {
     const owner = await localOwner(db);
     if (owner) {
       await signIn(reply, owner.id);
