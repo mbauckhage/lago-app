@@ -153,6 +153,19 @@ const profileTab = ref('all');
 const settingsPage = ref(null);
 const settingsOpen = computed(() => settingsPage.value !== null);
 const displayedProfile = computed(() => memberProfile.value ?? (tab.value === 'Profile' && !settingsOpen.value ? me.value : null));
+const memberPoints = ref(null);
+watch([() => displayedProfile.value?.id, () => me.value?.id, confirmedEvents], async ([id, account], previous, cleanup) => {
+  if (id !== previous?.[0] || account !== previous?.[1]) memberPoints.value = null;
+  if (!id || !me.value?.approved) return;
+  let currentRequest = true;
+  cleanup(() => { currentRequest = false; });
+  try {
+    const points = await api('/members/' + id + '/points');
+    if (currentRequest) memberPoints.value = points;
+  } catch {
+    if (currentRequest) memberPoints.value = null;
+  }
+});
 const profileOrigins = [];
 const settingsButton = ref(null);
 const settingsHeading = ref(null);
@@ -626,6 +639,27 @@ function cancelEvent() {
     'Termin abgesagt', 'Der Termin konnte nicht abgesagt werden.');
 }
 
+async function saveAttendance(event, selection) {
+  const session = eventSession;
+  let attendance;
+  try {
+    attendance = await api('/events/' + event.id + '/attendance', 'PUT', selection);
+  } catch (problem) {
+    if (session === eventSession) void updateFeed().catch(() => {});
+    throw problem;
+  }
+  if (session !== eventSession) return;
+  appliedFeed = requestedFeed + 1;
+  confirmedEvents.value = confirmedEvents.value.map(row => {
+    if (row.id !== event.id) return row;
+    const savedGuests = [...new Map([...(row.attendance?.savedGuests ?? []), ...row.guests]
+      .filter(guest => attendance.guestIds.includes(guest.id)).map(guest => [guest.id, guest])).values()];
+    return { ...row, attendance: { ...attendance, savedGuests } };
+  });
+  void updateFeed().catch(() => {});
+  announce('Anwesenheit gespeichert');
+}
+
 function rsvp(event, status) {
   if (event.mine || event.cancelled || event.status === status) return;
   error.value = '';
@@ -773,7 +807,8 @@ function resetCalendar() {
         </section>
 
         <MemberProfile v-else-if="displayedProfile" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
-          :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
+          :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" :points="memberPoints"
+          @back="closeMember" @open="openChat" />
 
         <template v-else-if="tab === 'Feed'">
           <template v-if="overviewEventId !== null">
@@ -786,6 +821,7 @@ function resetCalendar() {
                 </AppButton>
               </header>
               <EventDetails :event="overviewEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
+                :save-attendance="selection => saveAttendance(overviewEvent, selection)"
                 @profile="showMember" @edit="editEvent(overviewEvent)" @cancel="confirmCancel(overviewEvent)" @respond="rsvp(overviewEvent, $event)" />
             </article>
             <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
@@ -943,6 +979,7 @@ function resetCalendar() {
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
       <EventDetails v-if="sheet === 'details' && current" :event="current" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
+        :save-attendance="selection => saveAttendance(current, selection)"
         @profile="showMember" @edit="editEvent(current)" @cancel="confirmCancel(current)" @respond="rsvp(current, $event)" />
 
       <form v-else-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">

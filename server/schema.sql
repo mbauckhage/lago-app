@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS responses (
   PRIMARY KEY (event_id, member_id)
 );
 
+CREATE TABLE IF NOT EXISTS event_attendance (
+  event_id integer PRIMARY KEY REFERENCES events ON DELETE CASCADE,
+  host_ids integer[] NOT NULL,
+  guest_ids integer[] NOT NULL,
+  revision integer NOT NULL DEFAULT 1
+);
+
 CREATE OR REPLACE VIEW event_guests AS
 SELECT e.id AS event_id, m.id AS member_id
 FROM events e
@@ -163,6 +170,7 @@ BEGIN
       UNION SELECT member_id FROM event_hosts WHERE event_id=NEW.id
       UNION SELECT NEW.host_id
       UNION SELECT unnest(OLD.people)
+      UNION SELECT unnest(a.guest_ids || a.host_ids) FROM event_attendance a WHERE a.event_id=NEW.id
       UNION SELECT member_id FROM group_members WHERE group_name=ANY(OLD.groups) LOOP
       PERFORM pg_notify('lago_changes', recipient::text);
     END LOOP;

@@ -5,12 +5,14 @@ import { memberColor } from '../../member-color.js';
 import Icon from '../../Icon.vue';
 import AppButton from '../ui/AppButton.vue';
 import RsvpControls from './RsvpControls.vue';
+import EventAttendance from './EventAttendance.vue';
 
 const props = defineProps({
   event: { type: Object, required: true },
   busy: Boolean,
   labelDate: { type: Function, required: true },
-  responseLabel: { type: Function, required: true }
+  responseLabel: { type: Function, required: true },
+  saveAttendance: { type: Function, required: true }
 });
 defineEmits(['profile', 'edit', 'cancel', 'respond']);
 
@@ -41,6 +43,8 @@ const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLo
     <Icon name="pin" /> {{ event.place }}
   </div>
   <p v-if="event.note" class="whitespace-pre-wrap wrap-anywhere">{{ event.note }}</p>
+  <EventAttendance v-if="event.mine && !event.cancelled && event.attendanceEnd" :key="event.id"
+    :event="event" :save="saveAttendance" />
   <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Gäste</h3>
   <p v-if="!event.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
   <ul v-else class="mt-4 mb-[18px] list-none p-0 [&_li]:flex [&_li]:justify-between [&_li]:gap-2 [&_li]:border-b [&_li]:border-line [&_li]:py-2.5">
