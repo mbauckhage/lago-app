@@ -89,15 +89,28 @@ const overviewHeading = ref(null);
 let overviewScroll = 0;
 const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
 const chatId = ref(null);
+const chatOpenedFromOverview = ref(false);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
 const inbox = computed(() => [...events.value].sort((a, b) =>
   (b.latest_message?.id ?? 0) - (a.latest_message?.id ?? 0) || b.id - a.id));
 const modalOpen = ref(false);
-function openChat(event) {
+function openChat(event, fromOverview = false) {
   memberProfile.value = null;
   profileOrigins.length = 0;
+  chatOpenedFromOverview.value = fromOverview;
   chatId.value = event.id;
   tab.value = 'Chat';
+}
+
+async function closeChat() {
+  const returnEventId = chatOpenedFromOverview.value ? chatId.value : null;
+  chatId.value = null;
+  chatOpenedFromOverview.value = false;
+  if (returnEventId === null) return;
+  overviewEventId.value = returnEventId;
+  tab.value = 'Feed';
+  await nextTick();
+  overviewHeading.value?.focus({ preventScroll: true });
 }
 
 async function openOverviewEvent(event) {
@@ -432,7 +445,8 @@ async function promptCalendarSubscription() {
 }
 
 watch(tab, () => {
-  overviewEventId.value = null;
+  if (tab.value !== 'Feed') overviewEventId.value = null;
+  if (tab.value !== 'Chat') chatOpenedFromOverview.value = false;
   if (tab.value === 'Calendar') void promptCalendarSubscription();
   if (crewEnabled.value && ['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
     const account = me.value?.id;
@@ -686,7 +700,7 @@ function resetCalendar() {
             <article v-if="overviewEvent" class="rounded-2xl bg-panel p-4 shadow-[0_4px_16px_#0003]">
               <header class="mb-3 flex items-start justify-between gap-3">
                 <h1 ref="overviewHeading" tabindex="-1" class="m-0 min-w-0 text-[23px] wrap-anywhere">{{ overviewEvent.title }}</h1>
-                <AppButton variant="soft" class="shrink-0" @click="openChat(overviewEvent)">
+                <AppButton variant="soft" class="shrink-0" @click="openChat(overviewEvent, true)">
                   <Icon name="chat" /> Chat <UnreadBadge :count="overviewEvent.unread" />
                 </AppButton>
               </header>
@@ -704,7 +718,8 @@ function resetCalendar() {
 
         <template v-else-if="tab === 'Chat'">
           <EventChat v-if="chatEvent" :key="me.id + '-' + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="modalOpen"
-            @back="chatId = null" @details="showEvent(chatEvent)" />
+            :back-label="chatOpenedFromOverview ? 'Zurück zu den Termindetails' : 'Alle Chats'"
+            @back="closeChat" @details="showEvent(chatEvent)" />
           <section v-else>
             <p v-if="!inbox.length" class="text-sm text-muted">Sobald du zu einem Termin eingeladen bist oder selbst einen erstellst, erscheint hier der Chat.</p>
             <button v-for="event in inbox" :key="event.id" class="flex min-h-20 w-full items-center gap-3 border-b border-line py-3 text-left" @click="openChat(event)">
