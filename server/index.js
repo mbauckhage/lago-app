@@ -3,6 +3,7 @@ import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
+import { seedDevelopment } from './development-data.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
 import { DateTime } from 'luxon';
@@ -78,6 +79,23 @@ await db.query(`UPDATE members SET owner=true WHERE NOT owner AND id=(
   SELECT id FROM members WHERE approved AND admin AND ($1='' OR email=$1) ORDER BY id LIMIT 1
 ) AND NOT EXISTS (SELECT 1 FROM members WHERE owner)`, [adminEmail]);
 
+async function localOwner(connection) {
+  const { rows: [owner] } = await connection.query('SELECT * FROM members WHERE owner');
+  if (owner) return owner;
+  await connection.query(
+    'INSERT INTO members (email,password,name,approved,admin,owner,calendar_token) VALUES ($1,$2,$3,true,true,true,$4) ON CONFLICT DO NOTHING',
+    ['admin', await passwordRecord(token()), clean(process.env.LAGO_ADMIN_NAME) || 'Lago Nostre Admin', token()]
+  );
+  return (await connection.query('SELECT * FROM members WHERE owner')).rows[0];
+}
+
+const databaseUrl = new URL(process.env.DATABASE_URL);
+if (localAdminLogin && !process.env.RAILWAY_ENVIRONMENT_NAME && process.env.LAGO_DEV_SEED !== 'false' &&
+    loopbackHosts.includes(databaseUrl.hostname) && !databaseUrl.searchParams.has('host') &&
+    !databaseUrl.searchParams.has('hostaddr')) {
+  await seedDevelopment(db, localOwner, () => passwordRecord(token()), token);
+}
+
 function sessionCookie(value, seconds) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   return `lago_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${secure}`;
@@ -145,14 +163,7 @@ app.post('/api/login', async (req, reply) => {
   if (typeof password !== 'string' || password.length > 128) throw invalid('Gib deine E-Mail-Adresse und dein Passwort ein.');
   const address = clean(email).toLowerCase();
   if (localAdminLogin && loopbackHosts.includes(req.hostname) && address === 'admin' && password === 'admin') {
-    let { rows: [owner] } = await db.query('SELECT * FROM members WHERE owner');
-    if (!owner) {
-      await db.query(
-        'INSERT INTO members (email,password,name,approved,admin,owner,calendar_token) VALUES ($1,$2,$3,true,true,true,$4) ON CONFLICT DO NOTHING',
-        ['admin', await passwordRecord(token()), clean(process.env.LAGO_ADMIN_NAME) || 'Lago Nostre Admin', token()]
-      );
-      ({ rows: [owner] } = await db.query('SELECT * FROM members WHERE owner'));
-    }
+    const owner = await localOwner(db);
     if (owner) {
       await signIn(reply, owner.id);
       return account(owner);

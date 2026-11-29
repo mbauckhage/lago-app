@@ -20,7 +20,8 @@ test('live invitations, group permissions and access removal across sessions', {
     const url = new URL(process.env.DATABASE_URL);
     url.searchParams.set('options', '-c search_path=' + schema);
     server = spawn(process.execPath, ['server/index.js'], { env: {
-      ...process.env, DATABASE_URL: url.href, HOST: '127.0.0.1', PORT: '0', LAGO_ADMIN_EMAIL: '', LAGO_ADMIN_PASSWORD: ''
+      ...process.env, DATABASE_URL: url.href, HOST: '127.0.0.1', PORT: '0',
+      LAGO_ADMIN_EMAIL: '', LAGO_ADMIN_PASSWORD: '', LAGO_DEV_SEED: 'false'
     }, stdio: ['ignore', 'pipe', 'inherit'] });
     let origin;
     for await (const line of createInterface({ input: server.stdout })) {

@@ -13,7 +13,7 @@ The server prepares the database schema at startup. Local sign-in opens the exis
 
 For development, run `./start.sh` and open [Lago with live reload](http://127.0.0.1:5173). Press Ctrl+C to stop the API and frontend. For hosting behind HTTPS, set `NODE_ENV=production`, `HOST=0.0.0.0`, and the database and administrator settings through the host. The site uses the host-provided `PORT` if set.
 
-The initial database is empty. The original design exploration is available in [preview](preview/index.html).
+On first startup with a loopback PostgreSQL database, Lago adds sample events, guests, replies and chat history for the local owner. Your edits and read state persist across restarts. Set `LAGO_DEV_SEED=false` in `.env` before starting with a fresh database to start without sample data. The original design exploration is available in [preview](preview/index.html).
 
 ### Local database on the setup machine
 
