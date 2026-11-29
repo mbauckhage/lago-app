@@ -399,6 +399,18 @@ app.post('/api/events/:id/cancel', async req => {
   return { saved: true };
 });
 
+app.delete('/api/events/:id', async (req, reply) => {
+  const user = await member(req);
+  const id = Number(req.params.id);
+  if (!validId(id)) throw missing();
+  const { rowCount } = await db.query(`
+    DELETE FROM events e WHERE e.id=$1 AND e.cancelled
+      AND EXISTS (SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$2)
+  `, [id, user.id]);
+  if (!rowCount) throw missing();
+  return reply.code(204).send();
+});
+
 app.put('/api/events/:id/rsvp', async req => {
   const user = await member(req);
   const id = Number(req.params.id);

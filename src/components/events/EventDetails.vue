@@ -12,7 +12,7 @@ const props = defineProps({
   labelDate: { type: Function, required: true },
   responseLabel: { type: Function, required: true }
 });
-defineEmits(['profile', 'edit', 'cancel', 'respond']);
+defineEmits(['profile', 'edit', 'cancel', 'remove', 'respond']);
 
 const hosts = computed(() => props.event.hosts ?? [{ id: props.event.host_id, name: props.event.host }]);
 const deadline = computed(() => props.event.rsvpDeadline
@@ -53,5 +53,6 @@ const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLo
     <AppButton variant="primary" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
     <AppButton variant="danger-plain"  :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
   </div>
+  <AppButton v-else-if="event.mine" variant="danger-plain" :disabled="busy" @click="$emit('remove')">Termin löschen</AppButton>
   <RsvpControls v-else-if="!event.cancelled" :event="event" @respond="$emit('respond', $event)" />
 </template>

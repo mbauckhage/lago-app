@@ -521,6 +521,11 @@ function confirmCancel(event) {
   return openSheet('cancel');
 }
 
+function confirmEventDeletion(event) {
+  eventId.value = event.id;
+  return openSheet('delete-event');
+}
+
 function editEvent(event) {
   const date = tab.value === 'Calendar' && !displayedProfile.value && day.value ? day.value : today().toISODate();
   expandedGroup.value = null;
@@ -624,6 +629,26 @@ function cancelEvent() {
   dialog.value.close();
   queueEventChange(id, { cancelled: true }, () => api('/events/' + id + '/cancel', 'POST'),
     'Termin abgesagt', 'Der Termin konnte nicht abgesagt werden.');
+}
+
+function deleteCancelledEvent() {
+  const id = eventId.value;
+  const session = eventSession;
+  return run(async () => {
+    await eventWrites.get(id);
+    if (session !== eventSession) return;
+    if (!current.value?.mine || !current.value.cancelled) {
+      throw new Error('Nur bereits abgesagte Termine können gelöscht werden.');
+    }
+    await api('/events/' + id, 'DELETE');
+    if (session !== eventSession) return;
+    appliedFeed = requestedFeed + 1;
+    confirmedEvents.value = confirmedEvents.value.filter(event => event.id !== id);
+    if (chatId.value === id) chatId.value = null;
+    dialog.value.close();
+    if (overviewEventId.value === id) await closeOverviewEvent();
+    announce('Termin für alle Beteiligten gelöscht');
+  }, sheetError);
 }
 
 function rsvp(event, status) {
@@ -786,7 +811,8 @@ function resetCalendar() {
                 </AppButton>
               </header>
               <EventDetails :event="overviewEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
-                @profile="showMember" @edit="editEvent(overviewEvent)" @cancel="confirmCancel(overviewEvent)" @respond="rsvp(overviewEvent, $event)" />
+                @profile="showMember" @edit="editEvent(overviewEvent)" @cancel="confirmCancel(overviewEvent)"
+                @remove="confirmEventDeletion(overviewEvent)" @respond="rsvp(overviewEvent, $event)" />
             </article>
             <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
           </template>
@@ -938,12 +964,14 @@ function resetCalendar() {
     </nav>
 
     <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'">
-      <template #title>{{ sheet === 'details' ? current?.title : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
+      <template #title>{{ sheet === 'details' ? current?.title : sheet === 'delete-event' ? 'Für alle Beteiligten löschen?'
+          : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
           : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
       <EventDetails v-if="sheet === 'details' && current" :event="current" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
-        @profile="showMember" @edit="editEvent(current)" @cancel="confirmCancel(current)" @respond="rsvp(current, $event)" />
+        @profile="showMember" @edit="editEvent(current)" @cancel="confirmCancel(current)"
+        @remove="confirmEventDeletion(current)" @respond="rsvp(current, $event)" />
 
       <form v-else-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">
         <FormField>Titel des Termins<input v-model="draft.title" maxlength="75" required placeholder="Abendessen am Samstag"></FormField>
@@ -1005,6 +1033,14 @@ function resetCalendar() {
         <div class="flex flex-wrap items-center gap-2">
           <AppButton variant="soft" :disabled="busy" @click="overviewEvent?.id === eventId ? dialog.close() : openSheet('details')">Termin beibehalten</AppButton>
           <AppButton variant="danger"  :disabled="busy" @click="cancelEvent">Termin absagen</AppButton>
+        </div>
+      </template>
+
+      <template v-else-if="sheet === 'delete-event'">
+        <p>«{{ current?.title }}» wird zusammen mit dem Chat und allen Antworten endgültig für Gastgeber und Eingeladene gelöscht.</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <AppButton variant="soft" :disabled="busy" @click="overviewEvent?.id === eventId ? dialog.close() : openSheet('details')">Abbrechen</AppButton>
+          <AppButton variant="danger" :disabled="busy || !current?.cancelled" @click="deleteCancelledEvent">Für alle löschen</AppButton>
         </div>
       </template>
 

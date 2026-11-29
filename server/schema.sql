@@ -177,6 +177,21 @@ END;
 $$;
 DROP TRIGGER IF EXISTS event_change ON events;
 CREATE TRIGGER event_change AFTER INSERT OR UPDATE ON events FOR EACH ROW EXECUTE FUNCTION signal_event_change();
+
+CREATE OR REPLACE FUNCTION signal_event_deletion() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  recipient integer;
+BEGIN
+  FOR recipient IN SELECT member_id FROM event_guests WHERE event_id=OLD.id
+    UNION SELECT member_id FROM event_hosts WHERE event_id=OLD.id LOOP
+    PERFORM pg_notify('lago_changes', recipient::text);
+  END LOOP;
+  RETURN OLD;
+END;
+$$;
+DROP TRIGGER IF EXISTS event_deletion ON events;
+CREATE TRIGGER event_deletion BEFORE DELETE ON events FOR EACH ROW EXECUTE FUNCTION signal_event_deletion();
+
 CREATE OR REPLACE FUNCTION signal_event_host_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pg_notify('lago_changes', coalesce(NEW.member_id, OLD.member_id)::text);
