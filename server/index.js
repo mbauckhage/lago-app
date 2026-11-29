@@ -260,12 +260,13 @@ app.get('/api/events', async req => {
     WHERE EXISTS (SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1)
       OR EXISTS (SELECT 1 FROM event_guests WHERE event_id=e.id AND member_id=$1)
     ORDER BY e.id DESC`, [user.id]);
-  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, ...event }) => {
+  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, rsvp_deadline, ...event }) => {
     const start = DateTime.fromJSDate(starts_at, { zone });
     const end = ends_at && DateTime.fromJSDate(ends_at, { zone });
+    const rsvp = rsvp_deadline && DateTime.fromJSDate(rsvp_deadline, { zone });
     return {
       ...event, host_id, date: start.toISODate(), time: start.toFormat('HH:mm'),
-      endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'),
+      endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'), rsvpDeadline: rsvp?.toFormat("yyyy-MM-dd'T'HH:mm") ?? null,
       ...(event.mine ? { people, groups: active_groups } : {})
     };
   });
@@ -296,9 +297,19 @@ async function eventFields(body, host, editing = false, eventId = null) {
       submittedHosts = rows.map(row => row.member_id);
     } else submittedHosts = [host];
   }
+  const hasRsvpDeadline = Object.hasOwn(body ?? {}, 'rsvpDeadline');
+  let rsvpDeadline = null;
   const dateTime = eventDateTime(date, time);
   const end = endDate === undefined && endTime === undefined ? null : eventDateTime(endDate, endTime);
   if (end && end <= dateTime) throw invalid('Das Ende muss nach dem Start liegen.');
+  if (hasRsvpDeadline && body.rsvpDeadline != null && body.rsvpDeadline !== '') {
+    const value = body.rsvpDeadline;
+    const parsed = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? DateTime.fromISO(value, { zone }) : null;
+    if (!parsed?.isValid || parsed.toFormat("yyyy-MM-dd'T'HH:mm") !== value || parsed >= dateTime) {
+      throw invalid('Die Antwortfrist muss gültig sein und vor dem Terminstart liegen.');
+    }
+    rsvpDeadline = parsed.toJSDate();
+  }
   if (!clean(title) || clean(title).length > 75 || clean(place).length > 80 || clean(note).length > 350) {
     throw invalid('Gib einen Titel ein und beachte die Zeichenlimiten der Felder.');
   }
@@ -313,7 +324,7 @@ async function eventFields(body, host, editing = false, eventId = null) {
   const hostResult = await db.query('SELECT id FROM members WHERE approved AND id=ANY($1::int[])', [submittedHosts]);
   if (hostResult.rowCount !== submittedHosts.length) throw invalid('Ein Gastgeber ist nicht verfügbar. Lade die Seite neu und versuch es erneut.');
   return { title: clean(title), startsAt: dateTime.toJSDate(), place: clean(place), note: clean(note), people: invitees,
-    groups: [...new Set(selected)], hostIds: [...new Set(submittedHosts)], photo: photo ?? null, endsAt: end?.toJSDate() ?? null };
+    groups: [...new Set(selected)], hostIds: [...new Set(submittedHosts)], photo: photo ?? null, endsAt: end?.toJSDate() ?? null, rsvpDeadline, hasRsvpDeadline };
 }
 
 const hostGroups = 'ARRAY(SELECT group_name FROM group_members WHERE member_id=$7)';
@@ -325,9 +336,9 @@ app.post('/api/events', async (req, reply) => {
   let event;
   try {
     await client.query('BEGIN');
-    const result = await client.query(`INSERT INTO events (title,starts_at,place,note,people,groups,host_id,photo,ends_at)
-      SELECT $1,$2,$3,$4,$5,$6,$8,coalesce($9,''),$10 WHERE $6::text[] <@ ${hostGroups} RETURNING id`,
-      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt]);
+    const result = await client.query(`INSERT INTO events (title,starts_at,place,note,people,groups,host_id,photo,ends_at,rsvp_deadline)
+      SELECT $1,$2,$3,$4,$5,$6,$8,coalesce($9,''),$10,$11 WHERE $6::text[] <@ ${hostGroups} RETURNING id`,
+      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, values.rsvpDeadline]);
     event = result.rows[0];
     if (!event) throw invalid('Wähle nur Gruppen, denen du angehörst.');
     await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[])', [event.id, values.hostIds]);
@@ -349,10 +360,10 @@ app.patch('/api/events/:id', async req => {
     await client.query('BEGIN');
     const { rowCount } = await client.query(`UPDATE events SET title=$1,starts_at=$2,place=$3,note=$4,people=$5,
       groups=ARRAY(SELECT unnest($6::text[]) UNION SELECT g FROM unnest(events.groups) g WHERE NOT g=ANY(${hostGroups})),host_id=$8,photo=coalesce($9,photo),
-      ends_at=coalesce($10,ends_at), updated_at=clock_timestamp() WHERE id=$11 AND NOT cancelled
+      ends_at=coalesce($10,ends_at), rsvp_deadline=CASE WHEN $13 THEN $12::timestamptz ELSE rsvp_deadline END, updated_at=clock_timestamp() WHERE id=$11 AND NOT cancelled
       AND EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=events.id AND eh.member_id=$7) AND $6::text[] <@ ${hostGroups}
       AND (cardinality($5::int[]) + cardinality($6::text[]) > 0 OR NOT events.groups <@ ${hostGroups})`,
-      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, id]);
+      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, id, values.rsvpDeadline, values.hasRsvpDeadline]);
     if (!rowCount) throw missing();
     await client.query('DELETE FROM event_hosts WHERE event_id=$1', [id]);
     await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[])', [id, values.hostIds]);
