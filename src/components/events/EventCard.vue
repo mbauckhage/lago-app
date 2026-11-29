@@ -5,7 +5,7 @@ import UnreadBadge from '../UnreadBadge.vue';
 import Icon from '../../Icon.vue';
 import AppAvatar from '../ui/AppAvatar.vue';
 import RsvpControls from './RsvpControls.vue';
-const props = defineProps({ event: { type: Object, required: true }, busy: Boolean, labelDate: { type: Function, required: true } });
+const props = defineProps({ event: { type: Object, required: true }, labelDate: { type: Function, required: true } });
 defineEmits(['open', 'respond', 'profile']);
 const awaitingReply = computed(() => !props.event.mine && !props.event.cancelled && !props.event.status);
 </script>
@@ -23,7 +23,7 @@ const awaitingReply = computed(() => !props.event.mine && !props.event.cancelled
               <h2 class="flex items-center gap-2"><button :aria-label="event.title + ' – Termindetails öffnen'" class="active:scale-none after:absolute after:inset-0 block min-h-[35px] p-0 text-left text-[22px] font-[760] tracking-[-.035em] wrap-anywhere" @click="$emit('open', event)">{{ event.title }}</button><UnreadBadge :count="event.unread" /></h2>
               <div class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="calendar" /> {{ labelDate(event.date) }} · {{ event.time }}</div>
               <div v-if="event.place" class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="pin" /> {{ event.place }}</div>
-              <RsvpControls class="relative z-10" v-if="!event.mine && !event.cancelled" :event="event" :busy="busy" @respond="$emit('respond', event, $event)" />
+              <RsvpControls class="relative z-10" v-if="!event.mine && !event.cancelled" :event="event" @respond="$emit('respond', event, $event)" />
             </div>
           </article>
 </template>
