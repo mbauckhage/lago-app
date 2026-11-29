@@ -29,7 +29,10 @@
   html { touch-action: pan-x pan-y; }
   :root { @apply font-sans text-ink bg-surface accent-brand; font-synthesis: none; color-scheme: dark; }
   ::selection { @apply bg-wash text-on-wash; }
-  button { @apply cursor-pointer touch-manipulation active:scale-[.97] motion-reduce:active:scale-100 disabled:cursor-wait disabled:opacity-65; }
+  button {
+    @apply cursor-pointer touch-manipulation disabled:cursor-wait;
+    -webkit-tap-highlight-color: transparent;
+  }
   button, input, textarea { @apply focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3; }
   input, textarea { @apply placeholder:text-muted; }
   h1 { @apply mt-1 mb-1.5 text-4xl font-bold tracking-[-.04em] leading-[1.05]; }

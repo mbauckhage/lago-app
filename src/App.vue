@@ -422,7 +422,12 @@ watch(tab, () => {
   profileOrigins.length = 0;
   error.value = '';
   if (content.value) content.value.scrollTop = 0;
-  if (me.value?.approved) run(updateFeed);
+  const account = me.value;
+  if (account?.approved) {
+    void updateFeed().catch(problem => {
+      if (me.value?.id === account.id) error.value = problem.message;
+    });
+  }
 });
 watch(() => draft.value?.hosts, hosts => {
   if (hosts && draft.value) draft.value.people = draft.value.people.filter(id => !hosts.includes(id));
@@ -731,7 +736,7 @@ function resetCalendar() {
 
           <section v-else-if="settingsPage === 'profile'" class="rounded-2xl border border-line bg-panel px-4 pb-4">
             <div class="my-5 flex items-center gap-3.5">
-              <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default disabled:opacity-50" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
+              <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
                 <AppAvatar :name="me.name" :photo="me.photo" large />
               </button>
               <strong>{{ me.name }}</strong>

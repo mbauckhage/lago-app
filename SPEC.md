@@ -35,6 +35,8 @@ The header title follows the active tab. Übersicht and Chat show «Lago Nostre�
 
 All pages and scrollable areas, including chat histories and dialogs, use a thin, muted blue-grey scrollbar with a transparent track.
 
+Tab changes update the active tab immediately and refresh events in the background while controls stay available. Buttons keep a steady appearance when pressed or briefly locked during a request.
+
 In Übersicht, event cards progressively blur and fade into the surface color as they scroll beneath the fixed header.
 
 The header displays the lakeside GIF as a decorative backdrop at 30% opacity behind the title and event button. The GIF holds its final frame for an extra five seconds between loops. The backdrop is hidden when reduced motion is requested. The header reserves the device’s top safe area in addition to its 80px base height and padding. Installed standalone apps add another 16px of top clearance so the title and actions sit below the iOS system status-bar blur. The clearance stays within the app viewport, preserving the bottom navigation and scrollable content area.
