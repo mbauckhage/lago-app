@@ -1,6 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import PageHeader from './ui/PageHeader.vue';
+import Icon from '../Icon.vue';
 import SettingsRow from './SettingsRow.vue';
 import AppAvatar from './ui/AppAvatar.vue';
 
@@ -23,13 +23,13 @@ const visibleMembers = computed(() => canObserve ? players.value.slice(0, visibl
 const sentinel = ref(null);
 let observer;
 const menu = ref(null);
-const rosterHeader = ref(null);
+const backButton = ref(null);
 
 async function chooseCrew(id) {
   const previous = props.groupId;
   emit('select', id);
   await nextTick();
-  if (id) rosterHeader.value?.focus();
+  if (id) backButton.value?.focus();
   else menu.value?.querySelectorAll('button')[props.groups.findIndex(group => group.id === previous)]?.focus();
 }
 
@@ -57,17 +57,13 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
 </script>
 
 <template>
-  <section aria-label="Crew" :class="activeGroup && 'flex min-h-0 flex-1 flex-col'">
-    <PageHeader v-if="activeGroup" ref="rosterHeader" :title="activeGroup.name" wrap-title
-      back-label="Zurück zur Crew-Auswahl" class="mb-4 shrink-0" @back="chooseCrew(null)">
-      <template #subtitle>
-        <button type="button" class="underline decoration-current/50 underline-offset-2 hover:decoration-current"
-          :aria-pressed="showMembers" @click="showMembers = !showMembers">
-          {{ players.length }} {{ players.length === 1 ? 'Mitglied' : 'Mitglieder' }}
-        </button>
-      </template>
-      <AppAvatar :name="activeGroup.name" :photo="activeGroup.photo" class="!size-11" />
-    </PageHeader>
+  <section aria-label="Crew" :class="activeGroup && 'relative flex min-h-0 flex-1 flex-col'">
+    <button v-if="activeGroup" ref="backButton" type="button"
+      class="grid size-11 shrink-0 place-items-center rounded-full bg-panel"
+      :class="showMembers ? 'mb-4' : 'absolute start-5 top-4 z-10 max-[360px]:start-3.5'"
+      aria-label="Zurück zur Crew-Auswahl" @click="chooseCrew(null)">
+      <Icon name="prev" />
+    </button>
     <div v-else-if="groups.length" ref="menu" class="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
       <SettingsRow v-for="group in groups" :key="group.id" :label="group.name" @click="chooseCrew(group.id)">
         <AppAvatar :name="group.name" :photo="group.photo" class="!size-11" />

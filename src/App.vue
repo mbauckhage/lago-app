@@ -220,13 +220,12 @@ const crewRoster = ref(null);
 const selectedCrewId = ref(null);
 const crewShowingMembers = ref(false);
 watch(selectedCrewId, () => { crewShowingMembers.value = false; });
-const activeCrewId = computed(() => {
-  const groups = crewRoster.value?.groups ?? [];
-  return groups.find(group => group.id === selectedCrewId.value)?.id ?? null;
-});
+const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.id === selectedCrewId.value));
+const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
-const crewMapPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
+const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
+const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
 const crewMembers = computed(() => (crewRoster.value?.members ?? [])
   .filter(person => person.groups.includes(activeCrewId.value)));
 let crewRequest = 0;
@@ -781,9 +780,14 @@ function resetCalendar() {
         <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
       </div>
       <div v-else class="app-header-content mx-auto w-full px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
-        :class="crewMapPage ? 'max-w-[960px]' : 'max-w-[580px]'">
-        <span data-install-focus tabindex="-1" class="flex items-center gap-2 text-[25px] font-[780] tracking-[-.04em]">{{ headerTitle }}</span>
-        <template v-if="me?.approved && tab === 'Profile'">
+        :class="crewDetailPage ? 'max-w-[960px]' : 'max-w-[580px]'">
+        <span data-install-focus tabindex="-1" class="min-w-0 wrap-anywhere text-[25px] font-[780] tracking-[-.04em]">{{ crewDetailPage ? activeCrew.name : headerTitle }}</span>
+        <button v-if="crewDetailPage" type="button"
+          class="ms-3 min-h-11 shrink-0 text-sm text-muted underline decoration-current/50 underline-offset-2 hover:decoration-current"
+          :aria-pressed="crewShowingMembers" @click="crewShowingMembers = !crewShowingMembers">
+          {{ crewMembers.length }} {{ crewMembers.length === 1 ? 'Mitglied' : 'Mitglieder' }}
+        </button>
+        <template v-else-if="me?.approved && tab === 'Profile'">
           <AppButton v-if="!settingsOpen && !memberProfile" ref="settingsButton" variant="icon" class="justify-center"
             aria-label="Einstellungen" title="Einstellungen" @click="showSettings('overview')">
             <i class="fa-solid fa-bars" aria-hidden="true">
@@ -799,8 +803,13 @@ function resetCalendar() {
       </div>
     </header>
 
-    <main ref="content" class="overflow-auto overscroll-contain pt-[19px]" :class="crewMapPage ? 'pb-[env(safe-area-inset-bottom)]' : fullPage ? 'pb-[max(28px,env(safe-area-inset-bottom))]' : 'pb-7'">
-      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[crewMapPage && 'flex h-full flex-col', (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full', (crewMapPage || displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
+    <main ref="content" class="overflow-auto overscroll-contain"
+      :class="!crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')">
+      <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : [
+        'px-5 max-[360px]:px-3.5',
+        (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full',
+        (crewDetailPage || displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]'
+      ]">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 

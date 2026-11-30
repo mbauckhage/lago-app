@@ -176,7 +176,7 @@ async function showRacer(id) {
 
 <template>
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
-    <div v-show="!showMembers" class="relative min-h-24 flex-1 overflow-hidden rounded-2xl border border-line">
+    <div v-show="!showMembers" class="relative flex-1 overflow-hidden after:pointer-events-none after:absolute after:inset-x-0 after:top-0 after:h-20 after:bg-linear-to-b after:from-surface after:to-transparent">
       <canvas ref="canvas" tabindex="0" aria-label="Rennkarte. Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen."
         class="absolute inset-0 block size-full touch-none cursor-grab active:cursor-grabbing"
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
