@@ -92,7 +92,7 @@ for(const polygon of lakePolygons){
   g.strokeStyle='#518f9a';g.lineWidth=1.25;g.stroke();
 }
 ellipse(island[0],island[1],3,1.8,'#f2d59e');ellipse(island[0],island[1]-1,2.5,1.3,'#74a46c');
-g.font='italic 30px Georgia';g.textAlign='center';g.fillStyle='#8c9481';g.fillText('Jura',391,384);g.fillText('Alpen',639,690);
+g.font='italic 30px Georgia';g.textAlign='center';g.fillStyle='#8c9481';g.fillText('Alpen',639,690);
 const road=path.slice(dockIndex*32),water=path.slice(0,dockIndex*32+1);
 line(road,'#576d5b',15);line(road,'#f7e4b7',12);line(road,'#a35845',8);line(road,'#f9ae75',4);
 g.setLineDash([4,6]);line(water,'#146683',5);g.setLineDash([]);

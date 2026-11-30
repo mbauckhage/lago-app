@@ -1,8 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { DateTime } from 'luxon';
-import Icon from '../Icon.vue';
-import AppButton from './ui/AppButton.vue';
 import AppSheet from './ui/AppSheet.vue';
 import { createRaceMap } from '../crew-race/illustration.js';
 
@@ -31,6 +29,8 @@ const standings = computed(() => {
     return { ...racer, rank, progress: dayProgress.value * (leader > 0 ? Math.max(0, racer.points / leader) : Number(racer.points === leader)) };
   });
 });
+
+const tickerDuration = computed(() => 12 + standings.value.length * 3);
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const center = { x: 800, y: 500 };
@@ -194,10 +194,25 @@ function showRacer(id) {
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
         @pointercancel="pointers.delete($event.pointerId)" @lostpointercapture="pointers.delete($event.pointerId)"
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
-      <AppButton variant="soft" class="absolute end-5 top-4 inline-flex items-center gap-2 max-[360px]:end-3.5"
-        aria-haspopup="dialog" aria-controls="race-standings" @click="leaderboard.showModal()">
-        <Icon name="feed" class="!size-4" /> Crew Points
-      </AppButton>
+      <button type="button" class="race-ticker"
+        aria-label="Crew Points" aria-haspopup="dialog" aria-controls="race-standings"
+        @click="leaderboard.showModal()">
+        <span class="race-ticker-window" aria-hidden="true">
+          <span v-if="standings.length" class="race-ticker-track"
+            :class="{ 'race-ticker-moving': standings.length > 1 }"
+            :style="{ animationDuration: tickerDuration + 's' }">
+            <span v-for="copy in standings.length > 1 ? 2 : 1" :key="copy"
+              class="race-ticker-group" :class="{ 'race-ticker-repeat': copy === 2 }">
+              <span v-for="racer in standings" :key="racer.id" class="race-ticker-entry">
+                <span class="race-ticker-score">{{ racer.rank }}.</span>
+                <span :style="{ color: racer.color }">{{ racer.name }}</span>
+                <span class="race-ticker-score">{{ racer.points }} Pkt.</span>
+              </span>
+            </span>
+          </span>
+          <span v-else class="race-ticker-entry">Keine Wertung</span>
+        </span>
+      </button>
       <AppSheet id="race-standings" ref="leaderboard" @click.self="closeOnBackdrop">
         <template #title>Crew Points</template>
         <p class="mb-4 text-sm text-muted">Saison {{ date.year }}</p>
@@ -233,6 +248,79 @@ function showRacer(id) {
 </template>
 
 <style scoped>
+.race-ticker {
+  --race-ticker-radius: 0.375rem;
+  position: absolute;
+  inset-inline: clamp(0.875rem, 4vw, 1.25rem);
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  width: calc(100% - 2 * clamp(0.875rem, 4vw, 1.25rem));
+  max-width: 60rem;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  padding: 0.375rem;
+  border-radius: var(--race-ticker-radius);
+  background: #284b60;
+  box-shadow: 0 4px 14px #0b1e2a70;
+  text-align: left;
+}
+
+.race-ticker-window {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  border-radius: var(--race-ticker-radius);
+  background: radial-gradient(circle, #7ccaff26 0.6px, transparent 1px) 0 0 / 4px 4px, #102c3e;
+}
+
+.race-ticker-track,
+.race-ticker-group {
+  display: flex;
+  width: max-content;
+}
+
+.race-ticker-group {
+  min-width: 100cqi;
+}
+
+.race-ticker-moving {
+  animation: race-ticker-scroll linear infinite;
+}
+
+.race-ticker:focus-within .race-ticker-moving {
+  animation-play-state: paused;
+}
+
+.race-ticker-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.25rem;
+  padding-inline: 0.75rem;
+  white-space: nowrap;
+  font: 700 0.8125rem ui-monospace, monospace;
+  color: #a3dfff;
+}
+
+.race-ticker-score {
+  color: #d4efff;
+}
+
+@keyframes race-ticker-scroll {
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .race-ticker-moving {
+    animation: none;
+  }
+
+  .race-ticker-repeat {
+    display: none;
+  }
+}
+
 .standings-columns {
   display: grid;
   grid-template-columns: 2.5rem minmax(0, 1fr) 5.5rem;
