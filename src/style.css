@@ -117,3 +117,18 @@
 .settings-switch:disabled {
   opacity: .55;
 }
+
+[data-rsvp="Going"] {
+  --reply-fill: #295950;
+  --reply-ink: #b9efda;
+}
+
+[data-rsvp="Maybe"] {
+  --reply-fill: #605139;
+  --reply-ink: #ffe0a0;
+}
+
+[data-rsvp="Declined"] {
+  --reply-fill: #65424c;
+  --reply-ink: #ffc4cc;
+}

@@ -24,6 +24,7 @@ import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
 import EventDetails from './components/events/EventDetails.vue';
+import EventHeaderActions from './components/events/EventHeaderActions.vue';
 import Crew from './components/Crew.vue';
 
 const installApp = ref(null);
@@ -46,9 +47,9 @@ const availableTabs = computed(() => crewEnabled.value ? tabs : {
 const profilePhoto = ref(null);
 const ready = ref(false);
 const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const notificationParams = new URLSearchParams(location.search);
-const requestedEvent = Number(notificationParams.get('event'));
-let requestedMembers = notificationParams.get('view') === 'members';
+const linkParams = new URLSearchParams(location.search);
+const requestedEvent = Number(linkParams.get('event'));
+let requestedMembers = linkParams.get('view') === 'members';
 let firstOpening = true;
 try {
   firstOpening = !sessionStorage.getItem('lago.opened');
@@ -118,6 +119,11 @@ function openChat(event, fromOverview = false) {
   chatOpenedFromOverview.value = fromOverview;
   chatId.value = event.id;
   tab.value = 'Chat';
+}
+
+function openChatFromDetails(event) {
+  dialog.value.close();
+  if (tab.value !== 'Chat' || chatId.value !== event.id) openChat(event);
 }
 
 async function closeChat() {
@@ -400,10 +406,10 @@ onMounted(async () => {
   clearTimeout(loadingTimer);
   ready.value = true;
   if (error.value) finishIntro();
-  await openNotificationTarget();
+  await openLinkTarget();
 });
 
-async function openNotificationTarget() {
+async function openLinkTarget() {
   if (requestedMembers && me.value?.approved && me.value.admin) {
     tab.value = 'Profile';
     await nextTick();
@@ -415,8 +421,11 @@ async function openNotificationTarget() {
     return;
   }
   const event = events.value.find(row => row.id === requestedEvent);
+  if (linkParams.get('view') === 'event' && requestedEvent && me.value?.approved) {
+    return openOverviewEvent(event ?? { id: requestedEvent });
+  }
   if (!event) return;
-  if (notificationParams.get('view') === 'chat') return openChat(event);
+  if (linkParams.get('view') === 'chat') return openChat(event);
   eventId.value = event.id;
   await openSheet('details');
 }
@@ -427,7 +436,7 @@ function authenticate(form) {
     me.value = await api(signingUp.value ? '/register' : '/login', 'POST', fields);
     if (me.value.approved) {
       if (!(requestedMembers && me.value.admin)) await updateFeed();
-      await openNotificationTarget();
+      await openLinkTarget();
     }
   });
 }
@@ -767,7 +776,7 @@ function resetCalendar() {
           <h1>Freigabe ausstehend</h1>
           <p class="mt-0 mb-5 text-sm leading-[1.45] text-muted">Dein Konto ist erstellt, {{ me.name }}. Sobald die Administration es freigibt, kannst du die Termine sehen.</p>
           <div class="flex flex-wrap items-center gap-2">
-            <AppButton variant="primary" :disabled="busy" @click="run(loadAccount)">Freigabe prüfen</AppButton>
+            <AppButton variant="primary" :disabled="busy" @click="run(async () => { await loadAccount(); await openLinkTarget(); })">Freigabe prüfen</AppButton>
             <AppButton variant="plain" :disabled="busy" @click="signOut">Abmelden</AppButton>
           </div>
         </section>
@@ -778,15 +787,16 @@ function resetCalendar() {
         <template v-else-if="tab === 'Feed'">
           <template v-if="overviewEventId !== null">
             <AppButton variant="plain" class="mb-2 !pl-0" @click="closeOverviewEvent"><Icon name="prev" /> Zurück</AppButton>
-            <article v-if="overviewEvent" class="rounded-2xl bg-panel p-4 shadow-[0_4px_16px_#0003]">
-              <header class="mb-3 flex items-start justify-between gap-3">
-                <h1 ref="overviewHeading" tabindex="-1" class="m-0 min-w-0 text-[23px] wrap-anywhere">{{ overviewEvent.title }}</h1>
-                <AppButton variant="soft" class="shrink-0" @click="openChat(overviewEvent, true)">
-                  <Icon name="chat" /> Chat <UnreadBadge :count="overviewEvent.unread" />
-                </AppButton>
-              </header>
+            <article v-if="overviewEvent" class="min-w-0">
               <EventDetails :event="overviewEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
-                @profile="showMember" @edit="editEvent(overviewEvent)" @cancel="confirmCancel(overviewEvent)" @respond="rsvp(overviewEvent, $event)" />
+                @profile="showMember" @edit="editEvent(overviewEvent)" @cancel="confirmCancel(overviewEvent)" @respond="rsvp(overviewEvent, $event)">
+                <template #header>
+                  <header class="flex items-start justify-between gap-2">
+                    <h1 ref="overviewHeading" tabindex="-1" class="m-0 min-w-0 pt-1 text-[23px] wrap-anywhere">{{ overviewEvent.title }}</h1>
+                    <EventHeaderActions :key="overviewEvent.id" :event="overviewEvent" @chat="openChat(overviewEvent, true)" />
+                  </header>
+                </template>
+              </EventDetails>
             </article>
             <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
           </template>
@@ -940,6 +950,9 @@ function resetCalendar() {
     <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'">
       <template #title>{{ sheet === 'details' ? current?.title : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
           : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
+      <template #actions>
+        <EventHeaderActions v-if="sheet === 'details' && current && modalOpen" :key="current.id" :event="current" @chat="openChatFromDetails(current)" />
+      </template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
       <EventDetails v-if="sheet === 'details' && current" :event="current" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
