@@ -134,11 +134,11 @@ function account(user) {
 const deliver = await setupPush(app, db, member, invalid);
 await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
-setupAdmin(app, db, member, error, crewEnabled);
+setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
 
 app.get('/api/me/groups', async req => {
   const user = await member(req);
-  const { rows } = await db.query(`SELECT g.id,g.name FROM group_members gm
+  const { rows } = await db.query(`SELECT g.id,g.name${crewEnabled && req.query.details === '1' && req.query.crew === '1' ? ",coalesce(g.photo, '') AS photo" : ''} FROM group_members gm
     JOIN lago_groups g ON g.id=gm.group_name WHERE gm.member_id=$1 ORDER BY g.name`, [user.id]);
   return req.query.details === '1' ? rows : rows.map(row => row.id);
 });

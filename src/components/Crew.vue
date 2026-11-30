@@ -1,17 +1,35 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import PageHeader from './ui/PageHeader.vue';
+import SettingsRow from './SettingsRow.vue';
 import AppAvatar from './ui/AppAvatar.vue';
 
 const props = defineProps({
+  groups: { type: Array, default: () => [] },
+  groupId: { type: String, default: null },
   members: { type: Array, default: () => [] },
+  loading: Boolean,
+  unavailable: Boolean,
   scrollRoot: { type: Object, default: null }
 });
-const emit = defineEmits(['open']);
+const emit = defineEmits(['open', 'select']);
+const activeGroup = computed(() => props.groups.find(group => group.id === props.groupId));
 const players = computed(() => [...props.members].sort((a, b) => a.name.localeCompare(b.name, 'de-CH')));
 const visibleCount = ref(12);
-const visibleMembers = computed(() => players.value.slice(0, visibleCount.value));
+const canObserve = 'IntersectionObserver' in window;
+const visibleMembers = computed(() => canObserve ? players.value.slice(0, visibleCount.value) : players.value);
 const sentinel = ref(null);
 let observer;
+const menu = ref(null);
+const rosterHeader = ref(null);
+
+async function chooseCrew(id) {
+  const previous = props.groupId;
+  emit('select', id);
+  await nextTick();
+  if (id) rosterHeader.value?.focus();
+  else menu.value?.querySelectorAll('button')[props.groups.findIndex(group => group.id === previous)]?.focus();
+}
 
 function showMore() {
   visibleCount.value = Math.min(visibleCount.value + 12, players.value.length);
@@ -24,10 +42,7 @@ function watchSentinel(node, previous) {
 }
 
 onMounted(() => {
-  if (!('IntersectionObserver' in window)) {
-    visibleCount.value = players.value.length;
-    return;
-  }
+  if (!canObserve) return;
   observer = new IntersectionObserver(entries => {
     if (entries.some(entry => entry.isIntersecting)) showMore();
   }, { root: props.scrollRoot, rootMargin: '240px 0px' });
@@ -36,14 +51,20 @@ onMounted(() => {
 
 onUnmounted(() => observer?.disconnect());
 watch(sentinel, watchSentinel, { flush: 'post' });
-watch(() => props.members.length, () => { visibleCount.value = 12; });
+watch(() => props.groupId, () => { visibleCount.value = 12; });
 </script>
 
 <template>
   <section aria-label="Crew">
-    <div class="mb-4 flex items-end justify-between gap-3">
-      <h1 class="m-0">Crew</h1>
-      <span class="pb-1 text-sm text-muted">{{ players.length }} {{ players.length === 1 ? 'Mitglied' : 'Mitglieder' }}</span>
+    <PageHeader v-if="activeGroup" ref="rosterHeader" :title="activeGroup.name" wrap-title
+      back-label="Zurück zur Crew-Auswahl" class="mb-4" @back="chooseCrew(null)">
+      <template #subtitle>{{ players.length }} {{ players.length === 1 ? 'Mitglied' : 'Mitglieder' }}</template>
+      <AppAvatar :name="activeGroup.name" :photo="activeGroup.photo" class="!size-11" />
+    </PageHeader>
+    <div v-else-if="groups.length" ref="menu" class="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+      <SettingsRow v-for="group in groups" :key="group.id" :label="group.name" @click="chooseCrew(group.id)">
+        <AppAvatar :name="group.name" :photo="group.photo" class="!size-11" />
+      </SettingsRow>
     </div>
 
     <div v-if="players.length" class="grid grid-cols-2 gap-3 sm:gap-4">
@@ -64,10 +85,10 @@ watch(() => props.members.length, () => { visibleCount.value = 12; });
       </button>
     </div>
 
-    <div v-if="visibleCount < players.length" ref="sentinel" class="h-8" aria-hidden="true"></div>
+    <div v-if="canObserve && visibleCount < players.length" :key="groupId" ref="sentinel" class="h-8" aria-hidden="true"></div>
 
-    <p v-if="!players.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash" role="status">
-      Sobald Mitglieder freigegeben sind, erscheinen sie hier.
+    <p v-if="!unavailable && !players.length && (activeGroup || !groups.length)" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash" role="status">
+      {{ loading ? 'Crew wird geladen …' : activeGroup ? 'Diese Gruppe hat noch keine freigegebenen Mitglieder.' : 'Du bist noch keiner Gruppe zugeteilt.' }}
     </p>
   </section>
 </template>

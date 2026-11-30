@@ -216,6 +216,36 @@ async function closeMember() {
 }
 
 const members = ref([]);
+const crewRoster = ref(null);
+const selectedCrewId = ref(null);
+const activeCrewId = computed(() => {
+  const groups = crewRoster.value?.groups ?? [];
+  return groups.find(group => group.id === selectedCrewId.value)?.id ?? null;
+});
+const crewMembers = computed(() => (crewRoster.value?.members ?? [])
+  .filter(person => person.groups.includes(activeCrewId.value)));
+let crewRequest = 0;
+
+async function updateCrew() {
+  const account = me.value?.id;
+  const request = ++crewRequest;
+  const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members')]);
+  if (request !== crewRequest || account !== me.value?.id) return;
+  crewRoster.value = { groups, members: rows };
+  selectedCrewId.value = activeCrewId.value;
+}
+
+function selectCrew(id) {
+  selectedCrewId.value = id;
+  if (content.value) content.value.scrollTop = 0;
+}
+
+watch(() => me.value?.id, () => {
+  crewRequest++;
+  crewRoster.value = null;
+  selectedCrewId.value = null;
+});
+
 const individualInvitees = computed(() => members.value.filter(person => person.id !== me.value?.id && !draft.value?.hosts?.includes(person.id)));
 const expandedGroup = ref(null);
 const expandedMembers = computed(() => members.value.filter(person => person.groups.includes(expandedGroup.value)));
@@ -337,6 +367,7 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
     clearTimeout(retry);
     try {
       await updateFeed();
+      if (me.value?.id === account && crewEnabled.value && tab.value === 'Crew') await updateCrew();
       if (sheet.value === 'editor' && modalOpen.value && editorChoices.value === 'ready') await updateInviteGroups();
     } catch (err) {
       if (me.value?.id !== account) return;
@@ -478,9 +509,17 @@ async function promptCalendarSubscription() {
 }
 
 watch(tab, () => {
+  selectedCrewId.value = null;
   if (tab.value !== 'Chat') chatOpenedFromOverview.value = false;
   if (tab.value === 'Calendar') void promptCalendarSubscription();
-  if (crewEnabled.value && ['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
+  if (crewEnabled.value && tab.value === 'Crew' && me.value?.approved) {
+    crewRoster.value = null;
+    const account = me.value.id;
+    void updateCrew().catch(problem => {
+      if (me.value?.id === account && tab.value === 'Crew') error.value = problem.message;
+    });
+  }
+  if (crewEnabled.value && tab.value === 'Calendar' && me.value?.approved) {
     const account = me.value?.id;
     void api('/members').then(rows => {
       if (me.value?.id === account) members.value = rows;
@@ -846,7 +885,9 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew :members="members" :scroll-root="content" @open="showMember" />
+          <Crew :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+            :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
+            :scroll-root="content" @select="selectCrew" @open="showMember" />
         </template>
 
         <template v-else>

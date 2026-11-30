@@ -1,5 +1,7 @@
 <script setup>
 import { nextTick, onMounted, ref } from 'vue';
+import { readPhoto } from '../photos.js';
+import AppAvatar from './ui/AppAvatar.vue';
 import AppButton from './ui/AppButton.vue';
 import FormField from './ui/FormField.vue';
 
@@ -89,6 +91,15 @@ function renameGroup(group, input) {
   });
 }
 
+function updateGroupPhoto(group, file) {
+  return changeGroup(group.id, async () => {
+    const photo = file ? await readPhoto(file) : '';
+    if (photo === undefined) throw new Error('Wähle eine Bilddatei.');
+    const updated = await props.api(groupPath(group.id), 'PATCH', { photo });
+    group.photo = updated.photo;
+  });
+}
+
 async function confirmDelete(group, button) {
   const row = button.closest('section');
   deleting.value = group.id;
@@ -153,6 +164,18 @@ function deleteGroup(group) {
         </FormField>
         <AppButton v-if="deleting !== group.id" variant="plain" class="mb-3" :disabled="groupPending.has(group.id)"
           :aria-label="`Gruppe ${group.name} löschen`" @click="confirmDelete(group, $event.currentTarget)">Löschen</AppButton>
+      </div>
+      <div v-if="crewEnabled && deleting !== group.id" class="mb-2 flex flex-wrap items-center gap-2">
+        <AppAvatar :name="group.name" :photo="group.photo" class="!size-11" />
+        <input :id="'crew-photo-' + group.id" type="file" class="peer sr-only" accept="image/jpeg,image/png,image/webp"
+          :disabled="groupPending.has(group.id)" :aria-label="'Crew-Foto für ' + group.name"
+          @change="event => { const file = event.target.files[0]; event.target.value = ''; if (file) updateGroupPhoto(group, file); }">
+        <label :for="'crew-photo-' + group.id"
+          class="cursor-pointer rounded-xl px-3 py-2 text-sm font-semibold hover:bg-control peer-focus-visible:outline-2 peer-focus-visible:outline-brand peer-disabled:pointer-events-none peer-disabled:opacity-50">
+          {{ group.photo ? 'Crew-Foto ersetzen' : 'Crew-Foto hinzufügen' }}
+        </label>
+        <AppButton v-if="group.photo" variant="plain" :disabled="groupPending.has(group.id)"
+          @click="updateGroupPhoto(group)">Foto entfernen</AppButton>
       </div>
       <div v-if="deleting === group.id" class="pb-2">
         <p class="mt-0 mb-2 text-sm text-muted">Einladungen über diese Gruppe entfallen.</p>

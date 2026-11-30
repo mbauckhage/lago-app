@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS lago_groups (
   name text NOT NULL UNIQUE
 );
 
+ALTER TABLE lago_groups ADD COLUMN IF NOT EXISTS photo text;
+
 CREATE TABLE IF NOT EXISTS group_members (
   group_name text NOT NULL,
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
