@@ -1,15 +1,21 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { DateTime } from 'luxon';
+import Icon from '../Icon.vue';
+import AppButton from './ui/AppButton.vue';
+import AppSheet from './ui/AppSheet.vue';
 import { createRaceMap } from '../crew-race/illustration.js';
 
-const props = defineProps({ members: { type: Array, required: true } });
-const showMembers = defineModel('showMembers', { type: Boolean });
+const props = defineProps({
+  members: { type: Array, required: true },
+  showMembers: Boolean
+});
 const emit = defineEmits(['season-change']);
 const today = () => DateTime.now().setZone('Europe/Zurich');
 const date = ref(today());
 const dayProgress = computed(() => date.value.ordinal / date.value.daysInYear);
 const canvas = ref(null);
+const leaderboard = ref(null);
 const following = ref(null);
 const colors = ['#ff866a', '#ffd66d', '#87e3ad', '#91d7ff', '#e5b4fd'];
 const standings = computed(() => {
@@ -165,11 +171,17 @@ function onKey(event) {
   else return;
   event.preventDefault();
 }
-async function showRacer(id) {
+function closeOnBackdrop(event) {
+  const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+  if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) {
+    leaderboard.value.close();
+  }
+}
+
+function showRacer(id) {
   follow(id);
-  showMembers.value = false;
-  await nextTick();
-  canvas.value?.focus();
+  leaderboard.value.close();
+  canvas.value.focus({ preventScroll: true });
 }
 
 </script>
@@ -182,22 +194,54 @@ async function showRacer(id) {
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
         @pointercancel="pointers.delete($event.pointerId)" @lostpointercapture="pointers.delete($event.pointerId)"
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
+      <AppButton variant="soft" class="absolute end-5 top-4 inline-flex items-center gap-2 max-[360px]:end-3.5"
+        aria-haspopup="dialog" aria-controls="race-standings" @click="leaderboard.showModal()">
+        <Icon name="feed" class="!size-4" /> Crew Points
+      </AppButton>
+      <AppSheet id="race-standings" ref="leaderboard" @click.self="closeOnBackdrop">
+        <template #title>Crew Points</template>
+        <p class="mb-4 text-sm text-muted">Saison {{ date.year }}</p>
+        <template v-if="standings.length">
+          <div class="standings-columns mb-1 text-xs font-semibold text-muted" aria-hidden="true">
+            <span>Platz</span><span>Name</span><span class="text-right">Punkte</span>
+          </div>
+          <ol class="m-0 list-none divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel p-0"
+            aria-label="Rangliste">
+            <li v-for="racer in standings" :key="racer.id">
+              <button type="button" class="standings-columns w-full py-2 text-left text-sm hover:bg-control focus-visible:-outline-offset-2"
+                :aria-label="`Platz ${racer.rank}, ${racer.name}, ${racer.points} Punkte, auf der Karte zeigen`"
+                @click="showRacer(racer.id)">
+                <span class="tabular-nums text-muted">{{ racer.rank }}</span>
+                <span class="flex min-w-0 items-center gap-2">
+                  <span class="size-2.5 shrink-0 rounded-full" :style="{ backgroundColor: racer.color }" aria-hidden="true"></span>
+                  <strong class="wrap-anywhere">{{ racer.name }}</strong>
+                </span>
+                <strong class="text-right tabular-nums">{{ racer.points }}</strong>
+              </button>
+            </li>
+          </ol>
+        </template>
+        <p v-else class="rounded-xl bg-wash px-4 py-3.5 text-sm text-on-wash">
+          Diese Crew hat noch keine freigegebenen Mitglieder.
+        </p>
+      </AppSheet>
     </div>
     <div v-if="showMembers" class="pb-7">
-      <ol class="m-0 flex list-none flex-wrap gap-1.5 px-3 pt-3" aria-label="Rangliste">
-        <li v-for="racer in standings" :key="racer.id">
-          <button type="button" :aria-pressed="following === racer.id" @click="showRacer(racer.id)"
-            class="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-2 text-sm hover:bg-control aria-pressed:bg-control">
-            <span class="size-2.5 rounded-full border border-black/30" :style="{ backgroundColor: racer.color }"></span>
-            <span>{{ racer.rank }}. {{ racer.name }}</span>
-            <span class="text-muted">{{ racer.points }} P.</span>
-          </button>
-        </li>
-      </ol>
-      <p class="m-0 px-4 py-3 text-xs text-muted">
-        {{ standings.some(racer => racer.points !== 0) ? 'Mitglied auswählen, um ihm auf der Karte zu folgen.' : 'Für diese Saison wurden noch keine Punkte vergeben.' }}
-      </p>
       <slot name="members" />
     </div>
   </section>
 </template>
+
+<style scoped>
+.standings-columns {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 5.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+}
+
+button.standings-columns {
+  min-height: 44px;
+}
+</style>

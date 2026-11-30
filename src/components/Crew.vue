@@ -70,7 +70,7 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
       </SettingsRow>
     </div>
 
-    <CrewRace v-if="activeGroup" :key="groupId" v-model:show-members="showMembers" :members="players"
+    <CrewRace v-if="activeGroup" :key="groupId" :show-members="showMembers" :members="players"
       @season-change="emit('race-season-change')">
       <template #members>
         <div v-if="players.length" class="grid grid-cols-2 gap-3 sm:gap-4">
