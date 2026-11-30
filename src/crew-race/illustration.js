@@ -68,9 +68,8 @@ for(let i=0;i<corners.length;i++){let [a,b,c,d]=[-1,0,1,2].map(j=>corners[(i+j+c
 length+=Math.hypot(path[0][0]-path.at(-1)[0],path[0][1]-path.at(-1)[1]);path.push(path[0]);dist.push(length);
 function pose(progress){let s=Math.min(1,Math.max(0,progress))*length,l=0,r=dist.length-1;while(r-l>1){let m=(l+r)>>1;if(dist[m]<=s)l=m;else r=m}let [x,y]=path[l],dx=path[r][0]-x,dy=path[r][1]-y,t=(s-dist[l])/(dist[r]-dist[l]);return{x:x+t*dx,y:y+t*dy,a:Math.atan2(dy,dx)}}
 const waterEnd=dist[dockIndex*32]/length;
-const paper='#f0e5c9', meadow='#adc58c', ink='#344f49';
-rect(0,0,1600,1000,paper);
-for(let i=0;i<3500;i++){let x=rand()*1600,y=rand()*1000;rect(x,y,1+rand()*2,1,'#d8ceb6')}
+const meadow='#adc58c', ink='#344f49';
+for(let i=0;i<3500;i++){let x=rand()*1600,y=rand()*1000;rect(x,y,1+rand()*2,1,'rgba(255,255,255,.08)')}
 function traceRings(rings){
   g.beginPath();
   for(const ring of rings){
@@ -118,7 +117,7 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boa
   function draw(racers, camera, followed, time, reduced) {
     const { x, y, scale, width, height } = camera;
     g = ctx;
-    rect(0, 0, width, height, paper);
+    ctx.clearRect(0, 0, width, height);
     g.save();
     g.translate(width / 2, height / 2);
     g.scale(scale, scale);
