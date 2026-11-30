@@ -255,11 +255,10 @@ app.get('/api/members/:id/points', async req => {
   if (!validId(id)) throw missing();
   const { rows: [points] } = await db.query(`
     SELECT
-      count(*) FILTER (WHERE m.id=ANY(a.guest_ids))::int AS attendance,
-      count(*) FILTER (WHERE m.id=ANY(a.host_ids))::int AS hosting
+      coalesce(sum(p.amount) FILTER (WHERE p.category='attendance'), 0)::int AS attendance,
+      coalesce(sum(p.amount) FILTER (WHERE p.category='hosting'), 0)::int AS hosting
     FROM members m
-    LEFT JOIN (event_attendance a JOIN events e ON e.id=a.event_id AND a.confirmed AND NOT e.cancelled AND e.ends_at<=now())
-      ON m.id=ANY(a.guest_ids) OR m.id=ANY(a.host_ids)
+    LEFT JOIN active_member_points p ON p.member_id=m.id
     WHERE m.id=$1 AND m.approved GROUP BY m.id
   `, [id]);
   if (!points) throw missing();

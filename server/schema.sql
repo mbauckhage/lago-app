@@ -86,6 +86,68 @@ CREATE TABLE IF NOT EXISTS event_attendance (
 );
 ALTER TABLE event_attendance ADD COLUMN IF NOT EXISTS confirmed boolean NOT NULL DEFAULT true;
 
+CREATE TABLE IF NOT EXISTS member_points (
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  category text NOT NULL CHECK (category <> ''),
+  source_type text NOT NULL CHECK (source_type <> ''),
+  source_id text NOT NULL CHECK (source_id <> ''),
+  event_id integer REFERENCES events ON DELETE CASCADE,
+  amount integer NOT NULL CHECK (amount <> 0),
+  earned_at timestamptz NOT NULL,
+  PRIMARY KEY (source_type, source_id, category, member_id)
+);
+
+CREATE INDEX IF NOT EXISTS member_points_history ON member_points(member_id, earned_at);
+CREATE INDEX IF NOT EXISTS member_points_reporting ON member_points(earned_at, category, member_id);
+CREATE INDEX IF NOT EXISTS member_points_event ON member_points(event_id);
+
+CREATE OR REPLACE VIEW confirmed_event_point_awards AS
+SELECT a.event_id, m.id AS member_id, award.category, e.ends_at AS earned_at
+FROM event_attendance a
+JOIN events e ON e.id = a.event_id
+CROSS JOIN LATERAL (
+  SELECT unnest(a.guest_ids) AS member_id, 'attendance' AS category
+  UNION ALL
+  SELECT unnest(a.host_ids), 'hosting'
+) award
+JOIN members m ON m.id = award.member_id
+WHERE a.confirmed AND e.ends_at IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION sync_event_point_awards() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM member_points p
+  WHERE p.source_type = 'event_attendance' AND p.source_id = NEW.event_id::text
+    AND p.category IN ('attendance', 'hosting')
+    AND NOT EXISTS (
+      SELECT 1 FROM confirmed_event_point_awards a
+      WHERE a.event_id = NEW.event_id AND a.member_id = p.member_id AND a.category = p.category
+    );
+
+  INSERT INTO member_points (member_id, category, source_type, source_id, event_id, amount, earned_at)
+  SELECT member_id, category, 'event_attendance', event_id::text, event_id, 1, earned_at
+  FROM confirmed_event_point_awards
+  WHERE event_id = NEW.event_id
+  ON CONFLICT DO NOTHING;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS sync_event_point_awards ON event_attendance;
+CREATE TRIGGER sync_event_point_awards AFTER INSERT OR UPDATE ON event_attendance
+FOR EACH ROW EXECUTE FUNCTION sync_event_point_awards();
+
+INSERT INTO member_points (member_id, category, source_type, source_id, event_id, amount, earned_at)
+SELECT member_id, category, 'event_attendance', event_id::text, event_id, 1, earned_at
+FROM confirmed_event_point_awards
+ON CONFLICT DO NOTHING;
+
+CREATE OR REPLACE VIEW active_member_points AS
+SELECT p.*
+FROM member_points p
+LEFT JOIN events e ON e.id = p.event_id
+WHERE p.event_id IS NULL OR NOT e.cancelled;
+
 CREATE OR REPLACE VIEW event_guests AS
 SELECT e.id AS event_id, m.id AS member_id
 FROM events e
