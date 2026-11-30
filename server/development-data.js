@@ -112,6 +112,17 @@ export async function seedDevelopment(db, localOwner, mockPassword, token) {
       // Sample events and the pending account should never deliver push notifications.
       await client.query('DELETE FROM push_jobs WHERE event_id=ANY($1::int[]) OR registration_id=$2', [eventIds, pending]);
     }
+    const raceSeed = await client.query('INSERT INTO lago_development_seed VALUES (2) ON CONFLICT DO NOTHING');
+    if (raceSeed.rowCount) {
+      const season = DateTime.now().setZone('Europe/Zurich').year;
+      await client.query(`INSERT INTO crew_race_points (member_id,season,points)
+        SELECT m.id,$1,sample.points FROM members m
+        JOIN group_members gm ON gm.member_id=m.id AND gm.group_name='lago-development-sample'
+        JOIN (VALUES ('lea@demo.lago.invalid',86),('mila@demo.lago.invalid',79),
+          ('noah@demo.lago.invalid',33),('admin',58)) AS sample(email,points) ON m.email=sample.email
+        WHERE m.approved
+        ON CONFLICT (member_id,season) DO NOTHING`, [season]);
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

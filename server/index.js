@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { setupCrewScoring } from './crew-scoring.js';
 import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
@@ -135,6 +136,7 @@ const deliver = await setupPush(app, db, member, invalid);
 await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
+if (crewEnabled) setupCrewScoring(app, db, member, error);
 
 app.get('/api/me/groups', async req => {
   const user = await member(req);
@@ -241,7 +243,16 @@ app.post('/api/me/calendar', async req => {
 
 app.get('/api/members', async req => {
   const user = await member(req);
-  const { rows } = await db.query(`SELECT m.id,m.name,m.photo,${crewEnabled ? 'm.birthday,m.nicknames,m.category,' : ''}
+  const raceYear = DateTime.now().setZone(zone).year;
+  const racePoints = crewEnabled && req.query.crew === '1' ? `${raceYear} AS race_year, CASE WHEN EXISTS (
+    SELECT 1 FROM group_members gm JOIN group_members own ON own.group_name=gm.group_name AND own.member_id=$1
+    WHERE gm.member_id=m.id
+  ) THEN coalesce((SELECT points FROM crew_race_points
+    WHERE member_id=m.id AND season=${raceYear}),0) + coalesce((SELECT sum(result.points) FROM crew_event_results result
+      JOIN events e ON e.id=result.event_id
+      WHERE result.member_id=m.id AND NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)<=now()
+        AND extract(year FROM e.starts_at AT TIME ZONE 'Europe/Zurich')=${raceYear}),0)::numeric END::double precision AS race_points,` : '';
+  const { rows } = await db.query(`SELECT m.id,m.name,m.photo,${crewEnabled ? 'm.birthday,m.nicknames,m.category,' : ''}${racePoints}
     ARRAY(SELECT gm.group_name FROM group_members gm
       JOIN group_members own ON own.group_name=gm.group_name AND own.member_id=$1
       WHERE gm.member_id=m.id ORDER BY gm.group_name) AS groups
@@ -252,7 +263,9 @@ app.get('/api/members', async req => {
 app.get('/api/events', async req => {
   const user = await member(req);
   const { rows } = await db.query(`
-    SELECT e.*, ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
+    SELECT e.*, coalesce(e.ends_at,e.starts_at)<=now() AS finished,
+      ${crewEnabled ? '(SELECT points FROM crew_event_results WHERE event_id=e.id AND member_id=$1 AND NOT e.cancelled) AS race_award,' : ''}
+      ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
       EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) AS mine,
       ARRAY(SELECT eh.member_id FROM event_hosts eh WHERE eh.event_id=e.id ORDER BY (eh.member_id=e.host_id) DESC,eh.member_id) AS host_ids,
       COALESCE((SELECT json_agg(json_build_object('id',hm.id,'name',hm.name,'photo',hm.photo)
@@ -274,7 +287,7 @@ app.get('/api/events', async req => {
     WHERE EXISTS (SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1)
       OR EXISTS (SELECT 1 FROM event_guests WHERE event_id=e.id AND member_id=$1)
     ORDER BY e.id DESC`, [user.id]);
-  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, rsvp_deadline, ...event }) => {
+  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, rsvp_deadline, race_score_revision, ...event }) => {
     const start = DateTime.fromJSDate(starts_at, { zone });
     const end = ends_at && DateTime.fromJSDate(ends_at, { zone });
     const rsvp = rsvp_deadline && DateTime.fromJSDate(rsvp_deadline, { zone });

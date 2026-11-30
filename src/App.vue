@@ -24,6 +24,7 @@ import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
 import EventDetails from './components/events/EventDetails.vue';
+import EventScoring from './components/events/EventScoring.vue';
 import EventHeaderActions from './components/events/EventHeaderActions.vue';
 import Crew from './components/Crew.vue';
 
@@ -161,7 +162,6 @@ async function closeEventDetails() {
 const memberProfile = ref(null);
 const profileTab = ref('all');
 const settingsPage = ref(null);
-const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value));
 const settingsOpen = computed(() => settingsPage.value !== null);
 const displayedProfile = computed(() => memberProfile.value ?? (tab.value === 'Profile' && !settingsOpen.value ? me.value : null));
 const profileOrigins = [];
@@ -218,10 +218,15 @@ async function closeMember() {
 const members = ref([]);
 const crewRoster = ref(null);
 const selectedCrewId = ref(null);
+const crewShowingMembers = ref(false);
+watch(selectedCrewId, () => { crewShowingMembers.value = false; });
 const activeCrewId = computed(() => {
   const groups = crewRoster.value?.groups ?? [];
   return groups.find(group => group.id === selectedCrewId.value)?.id ?? null;
 });
+const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
+const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+const crewMapPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
 const crewMembers = computed(() => (crewRoster.value?.members ?? [])
   .filter(person => person.groups.includes(activeCrewId.value)));
 let crewRequest = 0;
@@ -229,10 +234,17 @@ let crewRequest = 0;
 async function updateCrew() {
   const account = me.value?.id;
   const request = ++crewRequest;
-  const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members')]);
+  const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
   if (request !== crewRequest || account !== me.value?.id) return;
   crewRoster.value = { groups, members: rows };
   selectedCrewId.value = activeCrewId.value;
+}
+
+function refreshCrewRace() {
+  const account = me.value?.id;
+  void updateCrew().catch(problem => {
+    if (me.value?.id === account && tab.value === 'Crew') error.value = problem.message;
+  });
 }
 
 function selectCrew(id) {
@@ -768,7 +780,8 @@ function resetCalendar() {
           @click="showSettings(settingsPage === 'overview' ? null : 'overview')"><Icon name="prev" /></AppButton>
         <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
       </div>
-      <div v-else class="app-header-content mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]">
+      <div v-else class="app-header-content mx-auto w-full px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
+        :class="crewMapPage ? 'max-w-[960px]' : 'max-w-[580px]'">
         <span data-install-focus tabindex="-1" class="flex items-center gap-2 text-[25px] font-[780] tracking-[-.04em]">{{ headerTitle }}</span>
         <template v-if="me?.approved && tab === 'Profile'">
           <AppButton v-if="!settingsOpen && !memberProfile" ref="settingsButton" variant="icon" class="justify-center"
@@ -786,8 +799,8 @@ function resetCalendar() {
       </div>
     </header>
 
-    <main ref="content" class="overflow-auto overscroll-contain pt-[19px]" :class="fullPage ? 'pb-[max(28px,env(safe-area-inset-bottom))]' : 'pb-7'">
-      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full', (displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
+    <main ref="content" class="overflow-auto overscroll-contain pt-[19px]" :class="crewMapPage ? 'pb-[env(safe-area-inset-bottom)]' : fullPage ? 'pb-[max(28px,env(safe-area-inset-bottom))]' : 'pb-7'">
+      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[crewMapPage && 'flex h-full flex-col', (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full', (crewMapPage || displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 
@@ -832,6 +845,11 @@ function resetCalendar() {
                 </header>
               </template>
             </EventDetails>
+            <p v-if="crewEnabled && !detailEvent.cancelled && detailEvent.finished && detailEvent.race_award != null" class="mt-3 text-sm text-muted">
+              Deine Crew-Punkte für diesen Termin: {{ detailEvent.race_award > 0 ? '+' : '' }}{{ detailEvent.race_award }}
+            </p>
+            <EventScoring v-if="crewEnabled && (detailEvent.mine || me.admin) && detailEvent.finished && !detailEvent.cancelled"
+              :key="detailEvent.id" :event-id="detailEvent.id" :api="api" />
           </article>
           <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
         </template>
@@ -885,9 +903,9 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+          <Crew v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
             :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
-            :scroll-root="content" @select="selectCrew" @open="showMember" />
+            :scroll-root="content" @select="selectCrew" @open="showMember" @race-season-change="refreshCrewRace" />
         </template>
 
         <template v-else>

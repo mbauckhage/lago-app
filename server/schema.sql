@@ -18,6 +18,13 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS birthday date;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS nicknames text[] NOT NULL DEFAULT '{}';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS category text CHECK (category IN ('core', 'ad_on', 'circle'));
 
+CREATE TABLE IF NOT EXISTS crew_race_points (
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  season integer NOT NULL,
+  points integer NOT NULL CHECK (points >= 0),
+  PRIMARY KEY (member_id, season)
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
   token text PRIMARY KEY,
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
@@ -211,3 +218,43 @@ CREATE TABLE IF NOT EXISTS chat_reads (
 );
 DROP TRIGGER IF EXISTS message_change ON chat_messages;
 CREATE TRIGGER message_change AFTER INSERT ON chat_messages FOR EACH ROW EXECUTE FUNCTION signal_event_change();
+
+-- RSVP history preserves the commitment at the scoring cutoff.
+CREATE TABLE IF NOT EXISTS race_rsvp_history (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  status text NOT NULL,
+  recorded_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS race_rsvp_history_lookup
+  ON race_rsvp_history(event_id,member_id,recorded_at DESC,id DESC);
+INSERT INTO race_rsvp_history (event_id,member_id,status,recorded_at)
+SELECT r.event_id,r.member_id,r.status,'-infinity'::timestamptz FROM responses r
+WHERE NOT EXISTS (SELECT 1 FROM race_rsvp_history h WHERE h.event_id=r.event_id AND h.member_id=r.member_id);
+
+CREATE OR REPLACE FUNCTION record_race_rsvp() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.status = NEW.status THEN RETURN NEW; END IF;
+  INSERT INTO race_rsvp_history (event_id,member_id,status,recorded_at)
+  VALUES (NEW.event_id,NEW.member_id,NEW.status,clock_timestamp());
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER race_rsvp_changed AFTER INSERT OR UPDATE ON responses
+FOR EACH ROW EXECUTE FUNCTION record_race_rsvp();
+
+ALTER TABLE events ADD COLUMN IF NOT EXISTS race_score_revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS crew_event_results (
+  event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  outcome text NOT NULL CHECK (outcome IN ('attended','organized','hosted','no_show')),
+  drove boolean NOT NULL CHECK (NOT drove OR outcome <> 'no_show'),
+  points integer GENERATED ALWAYS AS (
+    CASE outcome WHEN 'attended' THEN 5 WHEN 'organized' THEN 6 WHEN 'hosted' THEN 12 ELSE -4 END
+      + CASE WHEN drove THEN 2 ELSE 0 END
+  ) STORED,
+  PRIMARY KEY (event_id,member_id)
+);
+
+CREATE INDEX IF NOT EXISTS crew_event_results_member ON crew_event_results(member_id);

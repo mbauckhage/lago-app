@@ -52,6 +52,7 @@ async function changeMember(person, field, patch, input) {
     emit('member-change', person.id, patch.admin === undefined ? undefined : updated.admin);
   } catch (err) {
     if (field === 'category') input.value = person.category || '';
+    else if (field === 'race_points') input.value = person.race_points;
     else if (input) input.checked = patch.group ? person.groups.includes(patch.group.id) : person[field];
     problem.value = err.message;
   } finally {
@@ -133,6 +134,11 @@ function deleteGroup(group) {
           <option value="ad_on">Ad on · Blau</option>
           <option value="circle">circle · Grün</option>
         </select>
+      </FormField>
+      <FormField v-if="crewEnabled && person.approved">Manuelle Crew-Punkte der laufenden Saison
+        <input type="number" min="0" max="2147483647" step="1" required :value="person.race_points"
+          :disabled="pending.has(memberKey(person, 'race_points'))"
+          @change="changeMember(person, 'race_points', { racePoints: $event.target.valueAsNumber }, $event.target)">
       </FormField>
       <FormField v-for="group in groups" :key="group.id" checkbox>
         <input type="checkbox" :checked="person.groups.includes(group.id)"
