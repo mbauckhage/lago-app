@@ -983,8 +983,8 @@ function resetCalendar() {
           <div class="mb-2 flex items-center justify-between gap-2 [&_h2]:flex-1 [&_h2]:text-lg [&_h2]:font-bold">
             <h2 aria-live="polite">{{ month.setLocale(locale).toFormat('MMMM yyyy') }}</h2>
             <AppButton variant="soft" @click="selectToday">Heute</AppButton>
-            <AppButton variant="icon" aria-label="Vorheriger Monat" @click="moveMonth(-1)"><Icon name="prev" /></AppButton>
-            <AppButton variant="icon" aria-label="Nächster Monat" @click="moveMonth(1)"><Icon name="next" /></AppButton>
+            <AppButton variant="soft" class="w-11 shrink-0 px-0!" aria-label="Vorheriger Monat" @click="moveMonth(-1)"><Icon name="prev" /></AppButton>
+            <AppButton variant="soft" class="w-11 shrink-0 px-0!" aria-label="Nächster Monat" @click="moveMonth(1)"><Icon name="next" /></AppButton>
           </div>
           <div class="lago-month" aria-label="Tage des Monats">
             <span v-for="weekday in weekdays" :key="weekday" class="weekday">{{ weekday }}</span>
