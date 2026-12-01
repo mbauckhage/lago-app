@@ -33,6 +33,11 @@
     @apply cursor-pointer touch-manipulation disabled:cursor-wait;
     -webkit-tap-highlight-color: transparent;
   }
+  @media (any-pointer: coarse) {
+    :is(button, [role="button"], input[type="button"], input[type="submit"]):not(:disabled, [aria-disabled="true"]):active {
+      opacity: 0.8;
+    }
+  }
   button, input, textarea { @apply focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3; }
   input, textarea { @apply placeholder:text-muted; }
   h1 { @apply mt-1 mb-1.5 text-4xl font-bold tracking-[-.04em] leading-[1.05]; }
@@ -116,4 +121,19 @@
 }
 .settings-switch:disabled {
   opacity: .55;
+}
+
+[data-rsvp="Going"] {
+  --reply-fill: #295950;
+  --reply-ink: #b9efda;
+}
+
+[data-rsvp="Maybe"] {
+  --reply-fill: #605139;
+  --reply-ink: #ffe0a0;
+}
+
+[data-rsvp="Declined"] {
+  --reply-fill: #65424c;
+  --reply-ink: #ffc4cc;
 }

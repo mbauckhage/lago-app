@@ -398,7 +398,17 @@ app.patch('/api/events/:id', async req => {
       AND EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=events.id AND eh.member_id=$7) AND $6::text[] <@ ${hostGroups}
       AND (cardinality($5::int[]) + cardinality($6::text[]) > 0 OR NOT events.groups <@ ${hostGroups})`,
       [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, id, values.rsvpDeadline, values.hasRsvpDeadline]);
-    if (!rowCount) throw missing();
+    if (!rowCount) {
+      if (!values.people.length && !values.groups.length) {
+        const { rowCount: wouldRemoveLastInvite } = await client.query(`
+          SELECT 1 FROM events e WHERE e.id=$1 AND NOT e.cancelled
+            AND EXISTS (SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$2)
+            AND e.groups <@ ARRAY(SELECT group_name FROM group_members WHERE member_id=$2)
+        `, [id, user.id]);
+        if (wouldRemoveLastInvite) throw invalid('Wähle mindestens eine Person oder Gruppe aus.');
+      }
+      throw missing();
+    }
     await client.query(`
       UPDATE event_attendance a
       SET confirmed=false, host_ids='{}', guest_ids='{}', revision=a.revision+1
