@@ -21,8 +21,7 @@ async function copyLink() {
     <h2 v-if="settings" class="mb-2 mt-0 text-sm font-bold">Kalender abonnieren</h2>
     <p class="mt-0 mb-2 text-[13px] leading-[1.4] text-muted">Eigene Termine und Einladungen mit «Dabei» oder «Vielleicht».</p>
     <a :href="url.replace(/^https?:/, 'webcal:')"
-      class="inline-flex min-h-11 items-center rounded-xl px-[13px] text-[13px] font-bold focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3"
-      :class="settings ? 'bg-on-wash text-surface' : 'bg-brand text-on-brand'">In Kalender-App öffnen</a>
+      class="inline-flex min-h-11 items-center rounded-xl bg-brand px-[13px] text-[13px] font-bold text-on-brand focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3">In Kalender-App öffnen</a>
   </section>
 
   <section v-if="settings" class="mt-4 rounded-2xl border border-line bg-panel p-4">
