@@ -98,7 +98,7 @@ onUnmounted(() => { mounted = false; document.removeEventListener('visibilitycha
     <header class="flex items-center gap-3 border-b border-line pb-3">
       <button type="button" class="grid size-11 shrink-0 place-items-center rounded-full bg-panel" :aria-label="backLabel" @click="$emit('back')"><Icon name="prev" /></button>
       <div class="min-w-0 flex-1"><h1 class="m-0 truncate text-xl">{{ event.title }}</h1><small class="text-muted">{{ event.guests.length + 1 }} im Chat<span v-if="event.cancelled"> · Abgesagt</span></small></div>
-      <button type="button" class="min-h-11 text-sm font-semibold text-on-wash" @click="$emit('details')">Termindetails</button>
+      <button type="button" class="min-h-11 text-sm font-semibold text-on-wash" data-chat-details @click="$emit('details')">Termindetails</button>
     </header>
     <div ref="history" class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 [overflow-anchor:none]" aria-label="Nachrichten" @scroll="markRead">
       <button v-if="more" class="mx-auto mb-4 block min-h-10 text-sm text-on-wash" :disabled="paging" @click="earlier">Frühere Nachrichten laden</button>

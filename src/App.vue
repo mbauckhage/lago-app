@@ -24,6 +24,7 @@ import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
 import EventDetails from './components/events/EventDetails.vue';
+import EventHeaderActions from './components/events/EventHeaderActions.vue';
 import Crew from './components/Crew.vue';
 
 const installApp = ref(null);
@@ -46,9 +47,9 @@ const availableTabs = computed(() => crewEnabled.value ? tabs : {
 const profilePhoto = ref(null);
 const ready = ref(false);
 const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const notificationParams = new URLSearchParams(location.search);
-const requestedEvent = Number(notificationParams.get('event'));
-let requestedMembers = notificationParams.get('view') === 'members';
+const linkParams = new URLSearchParams(location.search);
+const requestedEvent = Number(linkParams.get('event'));
+let requestedMembers = linkParams.get('view') === 'members';
 let firstOpening = true;
 try {
   firstOpening = !sessionStorage.getItem('lago.opened');
@@ -101,10 +102,10 @@ const events = computed(() => confirmedEvents.value.map(event => {
   const change = pendingEventChanges.get(event.id);
   return change ? applyEventChange(event, change) : event;
 }));
-const overviewEventId = ref(null);
-const overviewEvent = computed(() => events.value.find(event => event.id === overviewEventId.value));
-const overviewHeading = ref(null);
-let overviewScroll = 0;
+const detailEventId = ref(null);
+const detailEvent = computed(() => events.value.find(event => event.id === detailEventId.value));
+const detailHeading = ref(null);
+let detailReturnScroll = 0;
 const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
 const chatId = ref(null);
 const chatOpenedFromOverview = ref(false);
@@ -115,9 +116,15 @@ const modalOpen = ref(false);
 function openChat(event, fromOverview = false) {
   memberProfile.value = null;
   profileOrigins.length = 0;
+  detailEventId.value = null;
   chatOpenedFromOverview.value = fromOverview;
   chatId.value = event.id;
   tab.value = 'Chat';
+}
+
+function openChatFromDetails(event) {
+  if (tab.value === 'Chat' && chatId.value === event.id) return closeEventDetails();
+  openChat(event, true);
 }
 
 async function closeChat() {
@@ -125,32 +132,36 @@ async function closeChat() {
   chatId.value = null;
   chatOpenedFromOverview.value = false;
   if (returnEventId === null) return;
-  overviewEventId.value = returnEventId;
+  detailEventId.value = returnEventId;
   tab.value = 'Feed';
   await nextTick();
-  overviewHeading.value?.focus({ preventScroll: true });
+  detailHeading.value?.focus({ preventScroll: true });
 }
 
-async function openOverviewEvent(event) {
-  overviewScroll = content.value.scrollTop;
-  overviewEventId.value = event.id;
+async function openEventDetails(event) {
+  detailReturnScroll = content.value.scrollTop;
+  detailEventId.value = event.id;
   await nextTick();
   content.value.scrollTop = 0;
-  overviewHeading.value?.focus();
+  detailHeading.value?.focus();
 }
 
-async function closeOverviewEvent() {
-  const id = overviewEventId.value;
-  overviewEventId.value = null;
+async function closeEventDetails() {
+  const id = detailEventId.value;
+  detailEventId.value = null;
   memberProfile.value = null;
   profileOrigins.length = 0;
   await nextTick();
-  content.value.scrollTop = overviewScroll;
-  content.value.querySelector(`#overview-event-${id} h2 button`)?.focus({ preventScroll: true });
+  content.value.scrollTop = detailReturnScroll;
+  const trigger = tab.value === 'Chat'
+    ? content.value.querySelector('[data-chat-details]')
+    : content.value.querySelector(`#overview-event-${id} h2 button`);
+  trigger?.focus({ preventScroll: true });
 }
 const memberProfile = ref(null);
 const profileTab = ref('all');
 const settingsPage = ref(null);
+const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value));
 const settingsOpen = computed(() => settingsPage.value !== null);
 const displayedProfile = computed(() => memberProfile.value ?? (tab.value === 'Profile' && !settingsOpen.value ? me.value : null));
 const profileOrigins = [];
@@ -183,7 +194,7 @@ async function showSettings(page) {
 }
 
 async function showMember(person) {
-  profileOrigins.push({ profile: memberProfile.value, tab: profileTab.value, scroll: content.value?.scrollTop ?? 0, eventId: eventId.value, details: dialog.value?.open && sheet.value === 'details' });
+  profileOrigins.push({ profile: memberProfile.value, tab: profileTab.value, scroll: content.value?.scrollTop ?? 0 });
   dialog.value?.close();
   memberProfile.value = person;
   profileTab.value = 'all';
@@ -200,10 +211,8 @@ async function closeMember() {
   const origin = profileOrigins.pop();
   memberProfile.value = origin?.profile ?? null;
   profileTab.value = origin?.tab ?? 'all';
-  eventId.value = origin?.eventId ?? null;
   await nextTick();
   content.value.scrollTop = origin?.scroll ?? 0;
-  if (origin?.details && current.value) await openSheet('details');
 }
 
 const members = ref([]);
@@ -220,6 +229,7 @@ const dialog = ref(null);
 const content = ref(null);
 const sheet = ref('');
 const eventId = ref(null);
+const sheetEvent = computed(() => events.value.find(event => event.id === eventId.value));
 const draft = ref(null);
 const editorChoices = ref(null);
 const month = ref(today().startOf('month'));
@@ -247,7 +257,6 @@ function selectToday() {
 }
 const calendarUrl = computed(() => me.value?.calendar_token
   ? new URL('/calendar/' + me.value.calendar_token + '.ics', location.origin).href : '');
-const current = computed(() => events.value.find(event => event.id === eventId.value));
 const birthdayEvents = computed(() => (crewEnabled.value ? members.value : []).flatMap(person => {
   if (!person.birthday) return [];
   const birthday = String(person.birthday).slice(0, 10);
@@ -311,7 +320,6 @@ async function updateFeed() {
   loadedAccount = account;
   confirmedEvents.value = rows;
   if (!chatEvent.value) chatId.value = null;
-  if (sheet.value === 'details' && dialog.value?.open && !current.value) dialog.value.close();
 }
 
 watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.status).length : 0,
@@ -400,10 +408,10 @@ onMounted(async () => {
   clearTimeout(loadingTimer);
   ready.value = true;
   if (error.value) finishIntro();
-  await openNotificationTarget();
+  await openLinkTarget();
 });
 
-async function openNotificationTarget() {
+async function openLinkTarget() {
   if (requestedMembers && me.value?.approved && me.value.admin) {
     tab.value = 'Profile';
     await nextTick();
@@ -415,10 +423,12 @@ async function openNotificationTarget() {
     return;
   }
   const event = events.value.find(row => row.id === requestedEvent);
+  if (linkParams.get('view') === 'event' && requestedEvent && me.value?.approved) {
+    return openEventDetails(event ?? { id: requestedEvent });
+  }
   if (!event) return;
-  if (notificationParams.get('view') === 'chat') return openChat(event);
-  eventId.value = event.id;
-  await openSheet('details');
+  if (linkParams.get('view') === 'chat') return openChat(event);
+  await openEventDetails(event);
 }
 
 function authenticate(form) {
@@ -427,7 +437,7 @@ function authenticate(form) {
     me.value = await api(signingUp.value ? '/register' : '/login', 'POST', fields);
     if (me.value.approved) {
       if (!(requestedMembers && me.value.admin)) await updateFeed();
-      await openNotificationTarget();
+      await openLinkTarget();
     }
   });
 }
@@ -443,7 +453,7 @@ function signOut() {
     await subscription?.unsubscribe().catch(() => {});
     dialog.value?.close();
     me.value = null;
-    overviewEventId.value = null;
+    detailEventId.value = null;
     confirmedEvents.value = [];
     members.value = [];
     profileError.value = '';
@@ -469,7 +479,6 @@ async function promptCalendarSubscription() {
 }
 
 watch(tab, () => {
-  if (tab.value !== 'Feed') overviewEventId.value = null;
   if (tab.value !== 'Chat') chatOpenedFromOverview.value = false;
   if (tab.value === 'Calendar') void promptCalendarSubscription();
   if (crewEnabled.value && ['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
@@ -505,12 +514,11 @@ async function openSheet(name) {
 }
 
 function showEvent(event) {
-  eventId.value = event.id;
-  const opened = openSheet('details');
+  const opened = openEventDetails(event);
   const session = eventSession;
   void updateFeed().catch(problem => {
-    if (session === eventSession && modalOpen.value && sheet.value === 'details' && eventId.value === event.id) {
-      sheetError.value = problem.message;
+    if (session === eventSession && detailEventId.value === event.id) {
+      error.value = problem.message;
     }
   });
   return opened;
@@ -608,8 +616,7 @@ function queueEventChange(id, patch, save, confirmation, failure) {
       if (isLatest()) announce(confirmation);
     } catch (problem) {
       if (session !== eventSession || me.value?.id !== change.account || !isLatest()) return;
-      const feedback = modalOpen.value && sheet.value === 'details' && eventId.value === id ? sheetError : error;
-      feedback.value = failure + ' ' + problem.message;
+      error.value = failure + ' ' + problem.message;
     } finally {
       if (isLatest()) {
         pendingEventChanges.delete(id);
@@ -637,16 +644,20 @@ function deleteCancelledEvent() {
   return run(async () => {
     await eventWrites.get(id);
     if (session !== eventSession) return;
-    if (!current.value?.mine || !current.value.cancelled) {
+    if (!sheetEvent.value?.mine || !sheetEvent.value.cancelled) {
       throw new Error('Nur bereits abgesagte Termine können gelöscht werden.');
     }
     await api('/events/' + id, 'DELETE');
     if (session !== eventSession) return;
     appliedFeed = requestedFeed + 1;
     confirmedEvents.value = confirmedEvents.value.filter(event => event.id !== id);
-    if (chatId.value === id) chatId.value = null;
+    if (chatId.value === id) {
+      chatId.value = null;
+      chatOpenedFromOverview.value = false;
+    }
     dialog.value.close();
-    if (overviewEventId.value === id) await closeOverviewEvent();
+    void updateFeed().catch(() => {});
+    if (detailEventId.value === id) await closeEventDetails();
     announce('Termin für alle Beteiligten gelöscht');
   }, sheetError);
 }
@@ -738,7 +749,7 @@ function resetCalendar() {
       @click="finishIntro">Überspringen</button>
   </main>
   <div v-else class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
-    :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !displayedProfile }">
+    :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
       <img v-if="!settingsOpen" :src="headerGif" alt="" width="880" height="328"
         class="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-[center_65%] opacity-30 motion-reduce:hidden">
@@ -762,12 +773,12 @@ function resetCalendar() {
             </i>
           </AppButton>
         </template>
-        <AppButton v-else-if="me?.approved" variant="primary" :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
+        <AppButton v-else-if="me?.approved && !fullPage" variant="primary" :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
       </div>
     </header>
 
-    <main ref="content" class="overflow-auto overscroll-contain pt-[19px] pb-7">
-      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent)) && 'h-full', (displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
+    <main ref="content" class="overflow-auto overscroll-contain pt-[19px]" :class="fullPage ? 'pb-[max(28px,env(safe-area-inset-bottom))]' : 'pb-7'">
+      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full', (displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 
@@ -792,42 +803,38 @@ function resetCalendar() {
           <h1>Freigabe ausstehend</h1>
           <p class="mt-0 mb-5 text-sm leading-[1.45] text-muted">Dein Konto ist erstellt, {{ me.name }}. Sobald die Administration es freigibt, kannst du die Termine sehen.</p>
           <div class="flex flex-wrap items-center gap-2">
-            <AppButton variant="primary" :disabled="busy" @click="run(loadAccount)">Freigabe prüfen</AppButton>
+            <AppButton variant="primary" :disabled="busy" @click="run(async () => { await loadAccount(); await openLinkTarget(); })">Freigabe prüfen</AppButton>
             <AppButton variant="plain" :disabled="busy" @click="signOut">Abmelden</AppButton>
           </div>
         </section>
 
-        <MemberProfile v-else-if="displayedProfile" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
+        <MemberProfile v-else-if="displayedProfile && (memberProfile || detailEventId === null)" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
           :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
 
+        <template v-else-if="detailEventId !== null">
+          <AppButton variant="plain" class="mb-2 !pl-0" @click="closeEventDetails"><Icon name="prev" /> Zurück</AppButton>
+          <article v-if="detailEvent" class="min-w-0">
+            <EventDetails :event="detailEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
+              @profile="showMember" @edit="editEvent(detailEvent)" @cancel="confirmCancel(detailEvent)"
+              @remove="confirmEventDeletion(detailEvent)" @respond="rsvp(detailEvent, $event)">
+              <template #header>
+                <header class="flex items-start justify-between gap-2">
+                  <h1 ref="detailHeading" tabindex="-1" class="m-0 min-w-0 pt-1 text-[23px] wrap-anywhere">{{ detailEvent.title }}</h1>
+                  <EventHeaderActions :key="detailEvent.id" :event="detailEvent" @chat="openChatFromDetails(detailEvent)" />
+                </header>
+              </template>
+            </EventDetails>
+          </article>
+          <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
+        </template>
         <template v-else-if="tab === 'Feed'">
-          <template v-if="overviewEventId !== null">
-            <AppButton variant="plain" class="mb-2 !pl-0" @click="closeOverviewEvent"><Icon name="prev" /> Zurück</AppButton>
-            <article v-if="overviewEvent" class="rounded-2xl bg-panel p-4 shadow-[0_4px_16px_#0003]">
-              <header class="mb-3 flex items-start justify-between gap-3">
-                <h1 ref="overviewHeading" tabindex="-1" class="m-0 min-w-0 text-[23px] wrap-anywhere">{{ overviewEvent.title }}</h1>
-                <AppButton variant="soft" class="shrink-0" @click="openChat(overviewEvent, true)">
-                  <Icon name="chat" /> Chat <UnreadBadge :count="overviewEvent.unread" />
-                </AppButton>
-              </header>
-              <EventDetails :event="overviewEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
-                @profile="showMember" @edit="editEvent(overviewEvent)" @cancel="confirmCancel(overviewEvent)"
-                @remove="confirmEventDeletion(overviewEvent)" @respond="rsvp(overviewEvent, $event)" />
-            </article>
-            <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
-          </template>
-          <template v-else>
-            <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
-            <EventCard v-for="event in events" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :label-date="labelDate"
-              @open="openOverviewEvent" @respond="rsvp" @profile="showHost" />
-          </template>
+          <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
+          <EventCard v-for="event in events" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :label-date="labelDate"
+            @open="openEventDetails" @respond="rsvp" @profile="showHost" />
         </template>
 
         <template v-else-if="tab === 'Chat'">
-          <EventChat v-if="chatEvent" :key="me.id + '-' + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="modalOpen"
-            :back-label="chatOpenedFromOverview ? 'Zurück zu den Termindetails' : 'Alle Chats'"
-            @back="closeChat" @details="showEvent(chatEvent)" />
-          <section v-else>
+          <section v-if="!chatEvent">
             <p v-if="!inbox.length" class="text-sm text-muted">Sobald du zu einem Termin eingeladen bist oder selbst einen erstellst, erscheint hier der Chat.</p>
             <button v-for="event in inbox" :key="event.id" class="flex min-h-20 w-full items-center gap-3 border-b border-line py-3 text-left" @click="openChat(event)">
               <img v-if="event.photo" :src="event.photo" alt="" class="size-12 shrink-0 rounded-xl object-cover">
@@ -952,28 +959,27 @@ function resetCalendar() {
             <AdminSettings :key="settingsPage" :view="settingsPage" :api="api" :crew-enabled="crewEnabled" @member-change="adminMemberChanged" />
           </section>
         </template>
+        <EventChat v-if="ready && me?.approved && tab === 'Chat' && chatEvent" v-show="!fullPage" :key="me.id + '-' + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="fullPage || modalOpen"
+          :back-label="chatOpenedFromOverview ? 'Zurück zu den Termindetails' : 'Alle Chats'"
+          @back="closeChat" @details="showEvent(chatEvent)" />
       </div>
     </main>
 
-    <nav v-if="me?.approved" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
+    <nav v-if="me?.approved && !fullPage" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
       <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
-          @click="if (name === 'Feed' && overviewEventId !== null) closeOverviewEvent(); tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
+          @click="tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
       </div>
     </nav>
 
     <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'">
-      <template #title>{{ sheet === 'details' ? current?.title : sheet === 'delete-event' ? 'Für alle Beteiligten löschen?'
+      <template #title>{{ sheet === 'delete-event' ? 'Für alle Beteiligten löschen?'
           : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
           : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
-      <EventDetails v-if="sheet === 'details' && current" :event="current" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
-        @profile="showMember" @edit="editEvent(current)" @cancel="confirmCancel(current)"
-        @remove="confirmEventDeletion(current)" @respond="rsvp(current, $event)" />
-
-      <form v-else-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">
+      <form v-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">
         <FormField>Titel des Termins<input v-model="draft.title" maxlength="75" required placeholder="Abendessen am Samstag"></FormField>
         <div class="my-3 grid grid-cols-2 gap-x-3 gap-y-3 [&>label]:m-0 [&>label]:min-w-0 [&_input]:appearance-none">
           <FormField>Startdatum<input :value="draft.date" type="date" required @input="changeStartDate($event.target.value)"></FormField>
@@ -1031,16 +1037,16 @@ function resetCalendar() {
       <template v-else-if="sheet === 'cancel'">
         <p>Die Gäste sehen, dass der Termin abgesagt wurde. In persönlichen Kalenderabos wird er entfernt.</p>
         <div class="flex flex-wrap items-center gap-2">
-          <AppButton variant="soft" :disabled="busy" @click="overviewEvent?.id === eventId ? dialog.close() : openSheet('details')">Termin beibehalten</AppButton>
+          <AppButton variant="soft" :disabled="busy" @click="dialog.close()">Termin beibehalten</AppButton>
           <AppButton variant="danger"  :disabled="busy" @click="cancelEvent">Termin absagen</AppButton>
         </div>
       </template>
 
       <template v-else-if="sheet === 'delete-event'">
-        <p>«{{ current?.title }}» wird zusammen mit dem Chat und allen Antworten endgültig für Gastgeber und Eingeladene gelöscht.</p>
+        <p>«{{ sheetEvent?.title }}» wird zusammen mit dem Chat und allen Antworten endgültig für Gastgeber und Eingeladene gelöscht.</p>
         <div class="flex flex-wrap items-center gap-2">
-          <AppButton variant="soft" :disabled="busy" @click="overviewEvent?.id === eventId ? dialog.close() : openSheet('details')">Abbrechen</AppButton>
-          <AppButton variant="danger" :disabled="busy || !current?.cancelled" @click="deleteCancelledEvent">Für alle löschen</AppButton>
+          <AppButton variant="soft" :disabled="busy" @click="dialog.close()">Abbrechen</AppButton>
+          <AppButton variant="danger" :disabled="busy || !sheetEvent?.mine || !sheetEvent.cancelled" @click="deleteCancelledEvent">Für alle löschen</AppButton>
         </div>
       </template>
 
