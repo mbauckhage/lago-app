@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-const groupsQuery = 'SELECT id,name FROM lago_groups ORDER BY name,id';
-export function setupAdmin(app, db, member, error, crewEnabled) {
-  const memberFields = `m.id,m.name,m.email,m.approved,m.admin,m.owner,${crewEnabled ? 'm.category,' : ''}
+export function setupAdmin(app, db, member, error, crewEnabled, validatePhoto) {
+  const season = "EXTRACT(YEAR FROM now() AT TIME ZONE 'Europe/Zurich')::integer";
+  const memberFieldsRace = crewEnabled ? `m.category, coalesce((SELECT points FROM crew_race_points
+    WHERE member_id=m.id AND season=${season}),0) AS race_points,` : '';
+  const groupFields = crewEnabled ? "id,name,coalesce(photo, '') AS photo" : 'id,name';
+  const memberFields = `m.id,m.name,m.email,m.approved,m.admin,m.owner,${memberFieldsRace}
     ARRAY(SELECT group_name FROM group_members WHERE member_id=m.id ORDER BY group_name) AS groups`;
   const invalid = message => error(400, message);
   const validGroupId = id => typeof id === 'string' && id.length > 0 && id.length <= 64;
@@ -40,13 +43,14 @@ export function setupAdmin(app, db, member, error, crewEnabled) {
 
   app.patch('/api/admin/members/:id', async req => {
     const id = Number(req.params.id);
-    const { approved, admin, groups, group, category } = req.body ?? {};
+    const { approved, admin, groups, group, category, racePoints } = req.body ?? {};
     if (!Number.isInteger(id) || id < 1 || id > 2147483647 ||
       (approved !== undefined && approved !== true) || (admin !== undefined && typeof admin !== 'boolean') ||
       (groups !== undefined && (!Array.isArray(groups) || !groups.every(validGroupId))) ||
       (group !== undefined && (!validGroupId(group?.id) || typeof group.selected !== 'boolean' || groups !== undefined)) ||
       (category !== undefined && (!crewEnabled || ![null, 'core', 'ad_on', 'circle'].includes(category))) ||
-      [approved, admin, groups, group, category].every(value => value === undefined)) {
+      (racePoints !== undefined && (!crewEnabled || !Number.isInteger(racePoints) || racePoints < 0 || racePoints > 2147483647)) ||
+      [approved, admin, groups, group, category, racePoints].every(value => value === undefined)) {
       throw invalid('Wähle ein Konto und eine gültige Änderung.');
     }
     return change(req, async client => {
@@ -64,6 +68,11 @@ export function setupAdmin(app, db, member, error, crewEnabled) {
         await client.query('UPDATE members SET approved=approved OR $2,admin=coalesce($3,admin) WHERE id=$1', [id, approved ?? false, admin]);
       }
       if (category !== undefined) await client.query('UPDATE members SET category=$2 WHERE id=$1', [id, category]);
+      if (racePoints !== undefined) {
+        if (!person.approved && !approved) throw invalid('Gib das Mitglied zuerst frei.');
+        await client.query(`INSERT INTO crew_race_points (member_id, season, points) VALUES ($1,${season},$2)
+          ON CONFLICT (member_id, season) DO UPDATE SET points=EXCLUDED.points`, [id, racePoints]);
+      }
       if (admin !== undefined && admin !== person.admin) {
         await client.query("SELECT pg_notify('lago_changes', 'role:' || $1::integer)", [id]);
       }
@@ -74,6 +83,10 @@ export function setupAdmin(app, db, member, error, crewEnabled) {
       }
       if (groups !== undefined || group?.selected) {
         await client.query('INSERT INTO group_members SELECT unnest($1::text[]),$2 ON CONFLICT DO NOTHING', [selected, id]);
+      }
+      if (racePoints !== undefined) {
+        await client.query(`SELECT pg_notify('lago_changes', peer.member_id::text)
+          FROM group_members own JOIN group_members peer USING (group_name) WHERE own.member_id=$1`, [id]);
       }
       if (approved && !person.approved) {
         await client.query(`SELECT pg_notify('lago_changes',recipient::text) FROM (
@@ -89,12 +102,12 @@ export function setupAdmin(app, db, member, error, crewEnabled) {
 
   app.get('/api/admin/groups', async req => {
     await member(req, 'admin');
-    return (await db.query(groupsQuery)).rows;
+    return (await db.query(`SELECT ${groupFields} FROM lago_groups ORDER BY name,id`)).rows;
   });
 
   app.post('/api/admin/groups', async (req, reply) => {
     const created = await change(req, async client => {
-      const { rows: [group] } = await client.query('INSERT INTO lago_groups VALUES ($1,$2) RETURNING *',
+      const { rows: [group] } = await client.query(`INSERT INTO lago_groups (id,name) VALUES ($1,$2) RETURNING ${groupFields}`,
         [randomUUID(), groupName(req.body)]);
       return group;
     });
@@ -102,8 +115,14 @@ export function setupAdmin(app, db, member, error, crewEnabled) {
   });
 
   app.patch('/api/admin/groups/:id', async req => change(req, async client => {
-    const { rows: [group] } = await client.query('UPDATE lago_groups SET name=$2 WHERE id=$1 RETURNING *',
-      [req.params.id, groupName(req.body)]);
+    const { name, photo } = req.body ?? {};
+    if ((photo !== undefined && !crewEnabled) || (name === undefined && photo === undefined)) {
+      throw invalid('Wähle eine gültige Änderung.');
+    }
+    validatePhoto(photo);
+    const { rows: [group] } = await client.query(
+      `UPDATE lago_groups SET name=coalesce($2,name),photo=coalesce($3,photo) WHERE id=$1 RETURNING ${groupFields}`,
+      [req.params.id, name === undefined ? null : groupName(req.body), photo]);
     if (!group) throw error(404, 'Diese Gruppe ist nicht mehr verfügbar.');
     await client.query("SELECT pg_notify('lago_changes',member_id::text) FROM group_members WHERE group_name=$1", [group.id]);
     return group;

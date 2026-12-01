@@ -25,6 +25,7 @@ import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
 import EventDetails from './components/events/EventDetails.vue';
+import EventScoring from './components/events/EventScoring.vue';
 import EventHeaderActions from './components/events/EventHeaderActions.vue';
 import Crew from './components/Crew.vue';
 
@@ -170,7 +171,6 @@ async function closeEventDetails() {
 const memberProfile = ref(null);
 const profileTab = ref('all');
 const settingsPage = ref(null);
-const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value));
 const settingsOpen = computed(() => settingsPage.value !== null);
 const displayedProfile = computed(() => memberProfile.value ?? (tab.value === 'Profile' && !settingsOpen.value ? me.value : null));
 const memberPoints = ref(null);
@@ -262,6 +262,47 @@ async function closeMember() {
 }
 
 const members = ref([]);
+const crewRoster = ref(null);
+const selectedCrewId = ref(null);
+const crewShowingMembers = ref(false);
+watch(selectedCrewId, () => { crewShowingMembers.value = false; });
+const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.id === selectedCrewId.value));
+const activeCrewId = computed(() => activeCrew.value?.id ?? null);
+const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
+const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
+const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
+const crewMembers = computed(() => (crewRoster.value?.members ?? [])
+  .filter(person => person.groups.includes(activeCrewId.value)));
+let crewRequest = 0;
+
+async function updateCrew() {
+  const account = me.value?.id;
+  const request = ++crewRequest;
+  const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
+  if (request !== crewRequest || account !== me.value?.id) return;
+  crewRoster.value = { groups, members: rows };
+  selectedCrewId.value = activeCrewId.value;
+}
+
+function refreshCrewRace() {
+  const account = me.value?.id;
+  void updateCrew().catch(problem => {
+    if (me.value?.id === account && tab.value === 'Crew') error.value = problem.message;
+  });
+}
+
+function selectCrew(id) {
+  selectedCrewId.value = id;
+  if (content.value) content.value.scrollTop = 0;
+}
+
+watch(() => me.value?.id, () => {
+  crewRequest++;
+  crewRoster.value = null;
+  selectedCrewId.value = null;
+});
+
 const individualInvitees = computed(() => members.value.filter(person => person.id !== me.value?.id && !draft.value?.hosts?.includes(person.id)));
 const expandedGroup = ref(null);
 const expandedMembers = computed(() => members.value.filter(person => person.groups.includes(expandedGroup.value)));
@@ -384,6 +425,7 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
     clearTimeout(retry);
     try {
       await updateFeed();
+      if (me.value?.id === account && crewEnabled.value && tab.value === 'Crew') await updateCrew();
       if (sheet.value === 'editor' && modalOpen.value && editorChoices.value === 'ready') await updateInviteGroups();
     } catch (err) {
       if (me.value?.id !== account) return;
@@ -525,9 +567,17 @@ async function promptCalendarSubscription() {
 }
 
 watch(tab, () => {
+  selectedCrewId.value = null;
   if (tab.value !== 'Chat') chatOpenedFromOverview.value = false;
   if (tab.value === 'Calendar') void promptCalendarSubscription();
-  if (crewEnabled.value && ['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
+  if (crewEnabled.value && tab.value === 'Crew' && me.value?.approved) {
+    crewRoster.value = null;
+    const account = me.value.id;
+    void updateCrew().catch(problem => {
+      if (me.value?.id === account && tab.value === 'Crew') error.value = problem.message;
+    });
+  }
+  if (crewEnabled.value && tab.value === 'Calendar' && me.value?.approved) {
     const account = me.value?.id;
     void api('/members').then(rows => {
       if (me.value?.id === account) members.value = rows;
@@ -826,9 +876,15 @@ function resetCalendar() {
           @click="backFromSettings"><Icon name="prev" /></AppButton>
         <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
       </div>
-      <div v-else class="app-header-content mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]">
-        <span data-install-focus tabindex="-1" class="flex items-center gap-2 text-[25px] font-[780] tracking-[-.04em]">{{ headerTitle }}</span>
-        <template v-if="me?.approved && tab === 'Profile'">
+      <div v-else class="app-header-content mx-auto w-full px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
+        :class="crewDetailPage ? 'max-w-[960px]' : 'max-w-[580px]'">
+        <span data-install-focus tabindex="-1" class="min-w-0 wrap-anywhere text-[25px] font-[780] tracking-[-.04em]">{{ crewDetailPage ? activeCrew.name : headerTitle }}</span>
+        <button v-if="crewDetailPage" type="button"
+          class="ms-3 min-h-11 shrink-0 text-sm text-muted underline decoration-current/50 underline-offset-2 hover:decoration-current"
+          :aria-pressed="crewShowingMembers" @click="crewShowingMembers = !crewShowingMembers">
+          {{ crewMembers.length }} {{ crewMembers.length === 1 ? 'Mitglied' : 'Mitglieder' }}
+        </button>
+        <template v-else-if="me?.approved && tab === 'Profile'">
           <AppButton v-if="!settingsOpen && !memberProfile" ref="settingsButton" variant="icon" class="justify-center"
             aria-label="Einstellungen" title="Einstellungen" @click="showSettings('overview')">
             <i class="fa-solid fa-bars" aria-hidden="true">
@@ -844,8 +900,13 @@ function resetCalendar() {
       </div>
     </header>
 
-    <main ref="content" v-horizontal-swipe="mainSwipe" class="overflow-auto overscroll-contain pt-[19px]" :class="[mainSwipe && '[touch-action:pan-y_pinch-zoom]', fullPage ? 'pb-[max(28px,env(safe-area-inset-bottom))]' : 'pb-7']">
-      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full', (displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
+    <main ref="content" v-horizontal-swipe="mainSwipe" class="overflow-auto overscroll-contain"
+      :class="[mainSwipe && '[touch-action:pan-y_pinch-zoom]', !crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')]">
+      <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : [
+        'px-5 max-[360px]:px-3.5',
+        (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full',
+        (crewDetailPage || displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]'
+      ]">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 
@@ -892,6 +953,11 @@ function resetCalendar() {
                 </header>
               </template>
             </EventDetails>
+            <p v-if="crewEnabled && !detailEvent.cancelled && detailEvent.finished && detailEvent.race_award != null" class="mt-3 text-sm text-muted">
+              Deine Crew-Punkte für diesen Termin: {{ detailEvent.race_award > 0 ? '+' : '' }}{{ detailEvent.race_award }}
+            </p>
+            <EventScoring v-if="crewEnabled && (detailEvent.mine || me.admin) && detailEvent.finished && !detailEvent.cancelled"
+              :key="detailEvent.id" :event-id="detailEvent.id" :api="api" />
           </article>
           <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
         </template>
@@ -945,7 +1011,9 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew :members="members" :scroll-root="content" @open="showMember" />
+          <Crew v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+            :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
+            :scroll-root="content" @select="selectCrew" @open="showMember" @race-season-change="refreshCrewRace" />
         </template>
 
         <template v-else>
