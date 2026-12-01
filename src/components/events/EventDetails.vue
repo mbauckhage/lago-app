@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { memberColor } from '../../member-color.js';
 import Icon from '../../Icon.vue';
@@ -26,6 +26,19 @@ const deadline = computed(() => props.event.rsvpDeadline
   : null);
 const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLocaleString(DateTime.DATETIME_MED));
 
+const guestGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(status => ({
+  label: status === null ? 'Offen' : props.responseLabel(status),
+  guests: props.event.guests.filter(guest => guest.status === status)
+})));
+const selectedGroupIndex = ref(null);
+const selectedGroup = computed(() => guestGroups.value[selectedGroupIndex.value]);
+const guestListId = useId();
+
+watch(() => props.event.id, () => { selectedGroupIndex.value = null; });
+
+function toggleGuestGroup(index) {
+  selectedGroupIndex.value = selectedGroupIndex.value === index ? null : index;
+}
 </script>
 
 <template>
@@ -59,14 +72,26 @@ const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLo
   </div>
   <EventAttendance v-if="event.mine && !event.cancelled && event.attendanceEnd" :key="event.id"
     :event="event" :save="saveAttendance" />
-  <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Gäste</h3>
+  <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
   <p v-if="!event.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
-  <ul v-else class="mt-4 mb-[18px] list-none p-0 [&_li]:flex [&_li]:justify-between [&_li]:items-center [&_li]:gap-2 [&_li]:border-b [&_li]:border-line [&_li]:py-1">
-    <li v-for="guest in event.guests" :key="guest.id">
-      <button type="button" class="min-h-11 text-left hover:underline" @click="$emit('profile', guest)">{{ guest.name }}</button>
-      <span class="text-[13px] leading-[1.4] text-muted">{{ responseLabel(guest.status) }}</span>
-    </li>
-  </ul>
+  <div v-else class="mb-[18px]">
+    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Antworten nach Status">
+      <button v-for="(group, index) in guestGroups" :key="group.label" type="button"
+        class="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-surface px-2.5 text-xs font-bold text-muted hover:bg-control aria-pressed:bg-control aria-pressed:text-ink"
+        :aria-pressed="selectedGroupIndex === index" :aria-controls="guestListId" @click="toggleGuestGroup(index)">
+        {{ group.label }} <span class="tabular-nums text-on-wash">{{ group.guests.length }}</span>
+      </button>
+    </div>
+    <div :id="guestListId" aria-live="polite">
+      <ul v-if="selectedGroup?.guests.length" :aria-label="selectedGroup.label" class="mt-1 flex list-none flex-wrap gap-x-4 p-0">
+        <li v-for="guest in selectedGroup.guests" :key="guest.id">
+          <button type="button" class="min-h-11 text-left text-[13px] wrap-anywhere hover:underline"
+            @click="$emit('profile', guest)">{{ guest.name }}</button>
+        </li>
+      </ul>
+      <p v-else-if="selectedGroup" class="mt-2 mb-0 text-[13px] text-muted">Keine Gäste in dieser Gruppe.</p>
+    </div>
+  </div>
   <div v-if="event.mine && !event.cancelled" class="flex flex-wrap items-center gap-2">
     <AppButton variant="primary" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
     <AppButton variant="danger-plain"  :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
