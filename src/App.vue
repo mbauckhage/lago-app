@@ -955,6 +955,7 @@ function resetCalendar() {
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
           <Crew v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+            :viewer-id="me?.id"
             :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
             :scroll-root="content" @select="selectCrew" @open="showMember" @race-season-change="refreshCrewRace" />
         </template>
