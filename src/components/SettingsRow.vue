@@ -12,8 +12,9 @@ defineProps({ label: String, description: String, icon: String });
     </slot>
     <span class="min-w-0 flex-1 wrap-anywhere">
       <strong class="block text-sm font-semibold text-ink">{{ label }}</strong>
-      <small class="block text-xs text-muted">{{ description }}</small>
+      <small v-if="description" class="block text-xs text-muted">{{ description }}</small>
     </span>
+    <slot name="trailing" />
     <Icon name="next" class="size-4! text-muted" />
   </button>
 </template>
