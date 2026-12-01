@@ -1,11 +1,12 @@
 <script setup>
+import vHorizontalSwipe from '../horizontal-swipe.js';
 import { memberColor } from '../member-color.js';
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../Icon.vue';
 import PageHeader from './ui/PageHeader.vue';
 
 const props = defineProps({ event: Object, me: Object, api: Function, detailsOpen: Boolean, backLabel: String });
-defineEmits(['back', 'details']);
+const emit = defineEmits(['back', 'details', 'swipe']);
 const path = '/events/' + props.event.id + '/chat';
 const messages = ref([]);
 const history = ref(null);
@@ -87,6 +88,10 @@ function enter(event) {
   event.preventDefault();
   send();
 }
+function swipe(direction) {
+  emit('swipe', direction);
+}
+
 function resume() { if (!document.hidden) refresh(); }
 watch(() => props.event.latest_message?.id, () => refresh(), { immediate: true });
 watch(() => [props.event.unread, props.detailsOpen], markRead);
@@ -95,12 +100,12 @@ onUnmounted(() => { mounted = false; document.removeEventListener('visibilitycha
 </script>
 
 <template>
-  <section class="flex h-full min-h-0 flex-col" aria-label="Unterhaltung">
+  <section v-horizontal-swipe="detailsOpen ? null : swipe" class="flex h-full min-h-0 [touch-action:pan-y_pinch-zoom] flex-col" aria-label="Unterhaltung">
     <PageHeader :title="event.title" :back-label="backLabel" @back="$emit('back')">
       <template #subtitle>{{ event.guests.length + 1 }} im Chat<span v-if="event.cancelled"> · Abgesagt</span></template>
       <button type="button" class="min-h-11 text-sm font-semibold text-on-wash" data-chat-details @click="$emit('details')">Termindetails</button>
     </PageHeader>
-    <div ref="history" class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 [overflow-anchor:none]" aria-label="Nachrichten" @scroll="markRead">
+    <div ref="history" class="min-h-0 flex-1 overflow-y-auto overscroll-contain [touch-action:pan-y_pinch-zoom] py-4 [overflow-anchor:none]" aria-label="Nachrichten" @scroll="markRead">
       <button v-if="more" class="mx-auto mb-4 block min-h-10 text-sm text-on-wash" :disabled="paging" @click="earlier">Frühere Nachrichten laden</button>
       <p v-if="!ready && !error" role="status" class="text-center text-sm text-muted">Nachrichten werden geladen…</p>
       <div v-if="ready && !messages.length" class="grid h-full place-content-center justify-items-center gap-2 text-center text-muted"><Icon name="chat" /><strong>Noch keine Nachrichten</strong><span class="text-sm">Schreib die erste Nachricht zu diesem Termin.</span></div>

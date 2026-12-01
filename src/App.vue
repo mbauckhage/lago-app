@@ -1,4 +1,5 @@
 <script setup>
+import vHorizontalSwipe from './horizontal-swipe.js';
 import { memberColor } from './member-color.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue';
 import { DateTime } from 'luxon';
@@ -128,10 +129,18 @@ function openChatFromDetails(event) {
   openChat(event, true);
 }
 
-async function closeChat() {
-  const returnEventId = chatOpenedFromOverview.value ? chatId.value : null;
+function showChatInbox() {
   chatId.value = null;
   chatOpenedFromOverview.value = false;
+}
+
+function swipeToChatInbox(direction) {
+  if (direction > 0) showChatInbox();
+}
+
+async function closeChat() {
+  const returnEventId = chatOpenedFromOverview.value ? chatId.value : null;
+  showChatInbox();
   if (returnEventId === null) return;
   detailEventId.value = returnEventId;
   tab.value = 'Feed';
@@ -191,6 +200,30 @@ async function showSettings(page) {
   } else {
     settingsButton.value?.$el.focus();
   }
+}
+
+function backFromSettings() {
+  return showSettings(settingsPage.value === 'overview' ? null : 'overview');
+}
+
+function swipeBackFromSettings(direction) {
+  if (direction > 0) backFromSettings();
+}
+
+function swipeBackFromEvent(direction) {
+  if (direction > 0) closeEventDetails();
+}
+
+const mainSwipe = computed(() => {
+  if (!me.value?.approved || modalOpen.value || memberProfile.value) return null;
+  if (detailEventId.value !== null) return swipeBackFromEvent;
+  if (tab.value === 'Profile' && settingsOpen.value) return swipeBackFromSettings;
+  if (tab.value === 'Calendar' && !fullPage.value) return swipeCalendar;
+  return null;
+});
+
+function swipeCalendar(direction) {
+  moveMonth(-direction);
 }
 
 async function showMember(person) {
@@ -776,7 +809,7 @@ function resetCalendar() {
       <div v-if="settingsOpen" class="app-header-content mx-auto grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-5 pb-2 max-[360px]:px-3.5"
         :class="settingsPage === 'overview' ? 'max-w-[960px]' : 'max-w-[580px]'">
         <AppButton variant="plain" class="!px-0" aria-label="Zurück"
-          @click="showSettings(settingsPage === 'overview' ? null : 'overview')"><Icon name="prev" /></AppButton>
+          @click="backFromSettings"><Icon name="prev" /></AppButton>
         <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
       </div>
       <div v-else class="app-header-content mx-auto w-full px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
@@ -803,8 +836,8 @@ function resetCalendar() {
       </div>
     </header>
 
-    <main ref="content" class="overflow-auto overscroll-contain"
-      :class="!crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')">
+    <main ref="content" v-horizontal-swipe="mainSwipe" class="overflow-auto overscroll-contain"
+      :class="[mainSwipe && '[touch-action:pan-y_pinch-zoom]', !crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')]">
       <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : [
         'px-5 max-[360px]:px-3.5',
         (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full',
@@ -998,7 +1031,7 @@ function resetCalendar() {
         </template>
         <EventChat v-if="ready && me?.approved && tab === 'Chat' && chatEvent" v-show="!fullPage" :key="me.id + '-' + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="fullPage || modalOpen"
           :back-label="chatOpenedFromOverview ? 'Zurück zu den Termindetails' : 'Alle Chats'"
-          @back="closeChat" @details="showEvent(chatEvent)" />
+          @back="closeChat" @swipe="swipeToChatInbox" @details="showEvent(chatEvent)" />
       </div>
     </main>
 
@@ -1006,7 +1039,7 @@ function resetCalendar() {
       <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
-          @click="tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
+          @click="tab = name; if (name === 'Chat') showChatInbox(); if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
       </div>
     </nav>
 
