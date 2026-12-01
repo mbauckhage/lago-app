@@ -176,9 +176,24 @@ CREATE TABLE IF NOT EXISTS push_jobs (
   available_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE push_jobs ALTER COLUMN event_id DROP NOT NULL;
-ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS registration_id integer REFERENCES members ON DELETE CASCADE
-  CHECK ((kind = 'registration' AND registration_id IS NOT NULL AND event_id IS NULL)
-    OR (kind <> 'registration' AND registration_id IS NULL AND event_id IS NOT NULL));
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS registration_id integer REFERENCES members ON DELETE CASCADE;
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS deleted_event_id integer;
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS deleted_event_title text;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='push_jobs'::regclass AND conname='push_jobs_target_check') THEN
+    ALTER TABLE push_jobs DROP CONSTRAINT IF EXISTS push_jobs_check;
+    ALTER TABLE push_jobs ADD CONSTRAINT push_jobs_target_check CHECK (
+      (deleted_event_id IS NULL AND deleted_event_title IS NULL AND (
+        (kind = 'registration' AND registration_id IS NOT NULL AND event_id IS NULL)
+        OR (kind <> 'registration' AND registration_id IS NULL AND event_id IS NOT NULL)
+      ))
+      OR (kind = 'cancelled' AND event_id IS NULL AND registration_id IS NULL
+        AND deleted_event_id IS NOT NULL AND deleted_event_title IS NOT NULL)
+    );
+  END IF;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION queue_registration_push() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -248,6 +263,28 @@ END;
 $$;
 DROP TRIGGER IF EXISTS event_change ON events;
 CREATE TRIGGER event_change AFTER INSERT OR UPDATE ON events FOR EACH ROW EXECUTE FUNCTION signal_event_change();
+
+CREATE OR REPLACE FUNCTION signal_event_deletion() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  recipient integer;
+BEGIN
+  FOR recipient IN SELECT member_id FROM event_guests WHERE event_id=OLD.id
+    UNION SELECT member_id FROM event_hosts WHERE event_id=OLD.id LOOP
+    PERFORM pg_notify('lago_changes', recipient::text);
+  END LOOP;
+  IF OLD.cancelled THEN
+    -- Detach pending cancellations before the event's foreign-key cascade.
+    UPDATE push_jobs j SET event_id=NULL,deleted_event_id=OLD.id,deleted_event_title=OLD.title
+      WHERE j.event_id=OLD.id AND j.kind='cancelled'
+        AND EXISTS (SELECT 1 FROM event_guests g WHERE g.event_id=OLD.id AND g.member_id=j.member_id);
+    IF FOUND THEN PERFORM pg_notify('lago_changes', 'push'); END IF;
+  END IF;
+  RETURN OLD;
+END;
+$$;
+DROP TRIGGER IF EXISTS event_deletion ON events;
+CREATE TRIGGER event_deletion BEFORE DELETE ON events FOR EACH ROW EXECUTE FUNCTION signal_event_deletion();
+
 CREATE OR REPLACE FUNCTION signal_event_host_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pg_notify('lago_changes', coalesce(NEW.member_id, OLD.member_id)::text);

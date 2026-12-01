@@ -275,6 +275,7 @@ const dialog = ref(null);
 const content = ref(null);
 const sheet = ref('');
 const eventId = ref(null);
+const sheetEvent = computed(() => events.value.find(event => event.id === eventId.value));
 const draft = ref(null);
 const editorChoices = ref(null);
 const month = ref(today().startOf('month'));
@@ -574,6 +575,11 @@ function confirmCancel(event) {
   return openSheet('cancel');
 }
 
+function confirmEventDeletion(event) {
+  eventId.value = event.id;
+  return openSheet('delete-event');
+}
+
 function editEvent(event) {
   const date = tab.value === 'Calendar' && !displayedProfile.value && day.value ? day.value : today().toISODate();
   expandedGroup.value = null;
@@ -697,6 +703,30 @@ async function saveAttendance(event, selection) {
   });
   void updateFeed().catch(() => {});
   announce('Anwesenheit gespeichert');
+}
+
+function deleteCancelledEvent() {
+  const id = eventId.value;
+  const session = eventSession;
+  return run(async () => {
+    await eventWrites.get(id);
+    if (session !== eventSession) return;
+    if (!sheetEvent.value?.mine || !sheetEvent.value.cancelled) {
+      throw new Error('Nur bereits abgesagte Termine können gelöscht werden.');
+    }
+    await api('/events/' + id, 'DELETE');
+    if (session !== eventSession) return;
+    appliedFeed = requestedFeed + 1;
+    confirmedEvents.value = confirmedEvents.value.filter(event => event.id !== id);
+    if (chatId.value === id) {
+      chatId.value = null;
+      chatOpenedFromOverview.value = false;
+    }
+    dialog.value.close();
+    void updateFeed().catch(() => {});
+    if (detailEventId.value === id) await closeEventDetails();
+    announce('Termin für alle Beteiligten gelöscht');
+  }, sheetError);
 }
 
 function rsvp(event, status) {
@@ -853,7 +883,8 @@ function resetCalendar() {
           <article v-if="detailEvent" class="min-w-0">
             <EventDetails :event="detailEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
               :save-attendance="selection => saveAttendance(detailEvent, selection)"
-              @profile="showMember" @edit="editEvent(detailEvent)" @cancel="confirmCancel(detailEvent)" @respond="rsvp(detailEvent, $event)">
+              @profile="showMember" @edit="editEvent(detailEvent)" @cancel="confirmCancel(detailEvent)"
+              @remove="confirmEventDeletion(detailEvent)" @respond="rsvp(detailEvent, $event)">
               <template #header>
                 <header class="flex items-start justify-between gap-2">
                   <h1 ref="detailHeading" tabindex="-1" class="m-0 min-w-0 pt-1 text-[23px] wrap-anywhere">{{ detailEvent.title }}</h1>
@@ -1011,7 +1042,8 @@ function resetCalendar() {
     </nav>
 
     <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'">
-      <template #title>{{ sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
+      <template #title>{{ sheet === 'delete-event' ? 'Für alle Beteiligten löschen?'
+          : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
           : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
@@ -1075,6 +1107,14 @@ function resetCalendar() {
         <div class="flex flex-wrap items-center gap-2">
           <AppButton variant="soft" :disabled="busy" @click="dialog.close()">Termin beibehalten</AppButton>
           <AppButton variant="danger"  :disabled="busy" @click="cancelEvent">Termin absagen</AppButton>
+        </div>
+      </template>
+
+      <template v-else-if="sheet === 'delete-event'">
+        <p>«{{ sheetEvent?.title }}» wird zusammen mit dem Chat und allen Antworten endgültig für Gastgeber und Eingeladene gelöscht.</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <AppButton variant="soft" :disabled="busy" @click="dialog.close()">Abbrechen</AppButton>
+          <AppButton variant="danger" :disabled="busy || !sheetEvent?.mine || !sheetEvent.cancelled" @click="deleteCancelledEvent">Für alle löschen</AppButton>
         </div>
       </template>
 

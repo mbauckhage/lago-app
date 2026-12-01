@@ -14,7 +14,7 @@ const props = defineProps({
   responseLabel: { type: Function, required: true },
   saveAttendance: { type: Function, required: true }
 });
-defineEmits(['profile', 'edit', 'cancel', 'respond']);
+defineEmits(['profile', 'edit', 'cancel', 'remove', 'respond']);
 
 const hosts = computed(() => props.event.hosts ?? [{ id: props.event.host_id, name: props.event.host }]);
 const personCount = computed(() => new Set([
@@ -96,5 +96,6 @@ function toggleGuestGroup(index) {
     <AppButton variant="primary" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
     <AppButton variant="danger-plain"  :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
   </div>
+  <AppButton v-else-if="event.mine" variant="danger-plain" :disabled="busy" @click="$emit('remove')">Termin löschen</AppButton>
   <RsvpControls v-else-if="!event.cancelled" :event="event" @respond="$emit('respond', $event)" />
 </template>
