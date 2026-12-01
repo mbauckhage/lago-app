@@ -61,6 +61,8 @@ try {
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !reducedMotion.matches);
 const slowStartup = ref(false);
+const openingImageLoaded = ref(false);
+const openingDuration = 16500;
 const showOpening = computed(() => playingIntro.value || (!ready.value && slowStartup.value));
 let playbackTimer;
 let loadingTimer;
@@ -71,7 +73,8 @@ function finishIntro() {
 }
 
 function startPlaybackTimer() {
-  if (playingIntro.value) playbackTimer = setTimeout(finishIntro, 16500);
+  openingImageLoaded.value = true;
+  if (playingIntro.value) playbackTimer = setTimeout(finishIntro, openingDuration);
 }
 
 function motionChanged() {
@@ -793,8 +796,14 @@ function resetCalendar() {
 <template>
   <main v-if="showOpening" class="grid h-dvh place-content-center justify-items-center bg-surface px-4 text-ink">
     <div role="status" class="grid justify-items-center">
-      <img :src="openingGif" alt="" width="880" height="328" class="w-[min(92vw,610px)] motion-reduce:hidden"
-        @load="startPlaybackTimer" @error="finishIntro">
+      <div class="relative w-[min(92vw,610px)] motion-reduce:hidden">
+        <img :src="openingGif" alt="" width="660" height="246" class="h-auto w-full"
+          @load="startPlaybackTimer" @error="finishIntro">
+        <div v-if="openingImageLoaded" aria-hidden="true" class="opening-track">
+          <div class="opening-fill" :class="{ 'opening-fill-ready': ready }"
+            :style="{ animationDuration: `${openingDuration - 500}ms` }"></div>
+        </div>
+      </div>
       <span class="mt-3 text-sm">Lago Nostre wird geöffnet…</span>
     </div>
     <button v-if="playingIntro && ready" type="button"
@@ -804,7 +813,7 @@ function resetCalendar() {
   <div v-else class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
     :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
-      <img v-if="!settingsOpen" :src="headerGif" alt="" width="880" height="328"
+      <img v-if="!settingsOpen" :src="headerGif" alt="" width="660" height="246"
         class="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-[center_65%] opacity-30 motion-reduce:hidden">
       <div v-if="settingsOpen" class="app-header-content mx-auto grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-5 pb-2 max-[360px]:px-3.5"
         :class="settingsPage === 'overview' ? 'max-w-[960px]' : 'max-w-[580px]'">
@@ -1133,3 +1142,32 @@ function resetCalendar() {
   <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
   <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
 </template>
+
+<style scoped>
+.opening-track {
+  /* Overlap the white border to cover the GIF’s antialiased inner edge. */
+  position: absolute;
+  left: calc(100% * 15 / 660);
+  top: calc(100% * 222 / 246);
+  width: calc(100% * 630 / 660);
+  height: calc(100% * 9 / 246);
+  overflow: hidden;
+}
+
+.opening-fill {
+  height: 100%;
+  max-width: 90%;
+  background: #faf8e9;
+  animation: opening-fill linear both;
+  transition: max-width 150ms ease-out;
+}
+
+.opening-fill-ready {
+  max-width: 100%;
+}
+
+@keyframes opening-fill {
+  from { width: 0; }
+  to { width: 100%; }
+}
+</style>
