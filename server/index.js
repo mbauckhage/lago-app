@@ -249,11 +249,31 @@ app.get('/api/members', async req => {
   return rows;
 });
 
+app.get('/api/members/:id/points', async req => {
+  await member(req);
+  const id = Number(req.params.id);
+  if (!validId(id)) throw missing();
+  const { rows: [points] } = await db.query(`
+    SELECT
+      coalesce(sum(p.amount) FILTER (WHERE p.category='attendance'), 0)::int AS attendance,
+      coalesce(sum(p.amount) FILTER (WHERE p.category='hosting'), 0)::int AS hosting
+    FROM members m
+    LEFT JOIN active_member_points p ON p.member_id=m.id
+    WHERE m.id=$1 AND m.approved GROUP BY m.id
+  `, [id]);
+  if (!points) throw missing();
+  return points;
+});
+
 app.get('/api/events', async req => {
   const user = await member(req);
   const { rows } = await db.query(`
     SELECT e.*, ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
       EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) AS mine,
+      (SELECT json_build_object('revision', a.revision, 'confirmed', a.confirmed, 'guestIds', a.guest_ids, 'hostIds', a.host_ids,
+        'savedGuests', (SELECT coalesce(json_agg(json_build_object('id', m.id, 'name', m.name) ORDER BY m.name,m.id), '[]'::json)
+          FROM members m WHERE m.id=ANY(a.guest_ids)))
+        FROM event_attendance a WHERE a.event_id=e.id) AS attendance,
       ARRAY(SELECT eh.member_id FROM event_hosts eh WHERE eh.event_id=e.id ORDER BY (eh.member_id=e.host_id) DESC,eh.member_id) AS host_ids,
       COALESCE((SELECT json_agg(json_build_object('id',hm.id,'name',hm.name,'photo',hm.photo)
         ORDER BY CASE WHEN hm.id=e.host_id THEN 0 ELSE 1 END,hm.name,hm.id)
@@ -274,14 +294,14 @@ app.get('/api/events', async req => {
     WHERE EXISTS (SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1)
       OR EXISTS (SELECT 1 FROM event_guests WHERE event_id=e.id AND member_id=$1)
     ORDER BY e.id DESC`, [user.id]);
-  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, rsvp_deadline, ...event }) => {
+  return rows.map(({ host_id, people, groups, active_groups, starts_at, ends_at, rsvp_deadline, attendance, ...event }) => {
     const start = DateTime.fromJSDate(starts_at, { zone });
     const end = ends_at && DateTime.fromJSDate(ends_at, { zone });
     const rsvp = rsvp_deadline && DateTime.fromJSDate(rsvp_deadline, { zone });
     return {
       ...event, host_id, date: start.toISODate(), time: start.toFormat('HH:mm'),
       endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'), rsvpDeadline: rsvp?.toFormat("yyyy-MM-dd'T'HH:mm") ?? null,
-      ...(event.mine ? { people, groups: active_groups } : {})
+      ...(event.mine ? { people, groups: active_groups, attendance, attendanceEnd: end?.toISO() } : {})
     };
   });
 });
@@ -389,6 +409,12 @@ app.patch('/api/events/:id', async req => {
       }
       throw missing();
     }
+    await client.query(`
+      UPDATE event_attendance a
+      SET confirmed=false, host_ids='{}', guest_ids='{}', revision=a.revision+1
+      FROM events e
+      WHERE a.event_id=e.id AND a.event_id=$1 AND a.confirmed AND e.ends_at>now()
+    `, [id]);
     await client.query('DELETE FROM event_hosts WHERE event_id=$1', [id]);
     await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[])', [id, values.hostIds]);
     await client.query("DELETE FROM push_jobs WHERE event_id=$1 AND member_id=ANY($2::int[]) AND kind='invitation'", [id, values.hostIds]);
@@ -407,6 +433,53 @@ app.post('/api/events/:id/cancel', async req => {
   );
   if (!rowCount) throw missing();
   return { saved: true };
+});
+
+app.put('/api/events/:id/attendance', async req => {
+  const user = await member(req);
+  const id = Number(req.params.id);
+  if (!validId(id)) throw missing();
+  const { guestIds, revision } = req.body ?? {};
+  if (!Array.isArray(guestIds) || !guestIds.every(validId) || new Set(guestIds).size !== guestIds.length ||
+      !(revision === 0 || validId(revision))) throw invalid('Wähle gültige Gäste aus.');
+
+  const client = await db.connect();
+  let attendance;
+  try {
+    await client.query('BEGIN');
+    const { rows: [event] } = await client.query(`
+      SELECT id, cancelled, ends_at <= now() AS ended FROM events WHERE id=$1 FOR UPDATE
+    `, [id]);
+    if (!event) throw missing();
+    const { rows: hosts } = await client.query('SELECT member_id FROM event_hosts WHERE event_id=$1', [id]);
+    if (!hosts.some(host => host.member_id === user.id)) throw missing();
+    if (event.cancelled || !event.ended) throw invalid('Die Anwesenheit kann erst nach dem Ende eines nicht abgesagten Termins bestätigt werden.');
+
+    const { rows: [saved] } = await client.query('SELECT * FROM event_attendance WHERE event_id=$1', [id]);
+    if ((saved?.revision ?? 0) !== revision) throw error(409, 'Die Anwesenheitsliste wurde inzwischen geändert. Öffne sie erneut.');
+    const hostIds = saved?.confirmed ? saved.host_ids : hosts.map(host => host.member_id);
+    const { rows: guests } = await client.query('SELECT member_id FROM event_guests WHERE event_id=$1', [id]);
+    const allowed = new Set([...guests.map(guest => guest.member_id), ...(saved?.guest_ids ?? [])]);
+    if (!guestIds.every(guestId => allowed.has(guestId) && !hostIds.includes(guestId))) {
+      throw invalid('Die Gästeliste hat sich geändert. Öffne die Anwesenheitsliste erneut.');
+    }
+    const { rows: [row] } = await client.query(`
+      INSERT INTO event_attendance (event_id, host_ids, guest_ids) VALUES ($1,$2,$3)
+      ON CONFLICT (event_id) DO UPDATE SET confirmed=true, host_ids=excluded.host_ids, guest_ids=excluded.guest_ids,
+        revision=event_attendance.revision+1
+      RETURNING revision, confirmed, guest_ids AS "guestIds", host_ids AS "hostIds"
+    `, [id, hostIds, guestIds]);
+    attendance = row;
+    const recipients = [...new Set([...hosts.map(host => host.member_id), ...hostIds, ...guestIds, ...(saved?.guest_ids ?? [])])];
+    await client.query("SELECT pg_notify('lago_changes', member_id::text) FROM unnest($1::int[]) AS member_id", [recipients]);
+    await client.query('COMMIT');
+  } catch (problem) {
+    await client.query('ROLLBACK');
+    throw problem;
+  } finally {
+    client.release();
+  }
+  return attendance;
 });
 
 app.put('/api/events/:id/rsvp', async req => {

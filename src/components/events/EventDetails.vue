@@ -5,12 +5,14 @@ import { memberColor } from '../../member-color.js';
 import Icon from '../../Icon.vue';
 import AppButton from '../ui/AppButton.vue';
 import RsvpControls from './RsvpControls.vue';
+import EventAttendance from './EventAttendance.vue';
 
 const props = defineProps({
   event: { type: Object, required: true },
   busy: Boolean,
   labelDate: { type: Function, required: true },
-  responseLabel: { type: Function, required: true }
+  responseLabel: { type: Function, required: true },
+  saveAttendance: { type: Function, required: true }
 });
 defineEmits(['profile', 'edit', 'cancel', 'respond']);
 
@@ -68,6 +70,8 @@ function toggleGuestGroup(index) {
       Deine Antwort <strong :data-rsvp="event.status" class="rounded-lg bg-[var(--reply-fill,var(--color-wash))] px-2 py-1 text-xs text-[var(--reply-ink,var(--color-on-wash))]">{{ responseLabel(event.status) }}</strong>
     </p>
   </div>
+  <EventAttendance v-if="event.mine && !event.cancelled && event.attendanceEnd" :key="event.id"
+    :event="event" :save="saveAttendance" />
   <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
   <p v-if="!event.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
   <div v-else class="mb-[18px]">
