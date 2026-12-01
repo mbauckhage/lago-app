@@ -8,6 +8,7 @@ const props = defineProps({
   groups: { type: Array, default: () => [] },
   groupId: { type: String, default: null },
   members: { type: Array, default: () => [] },
+  viewerId: Number,
   loading: Boolean,
   unavailable: Boolean,
   scrollRoot: { type: Object, default: null }
@@ -71,6 +72,7 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
     </div>
 
     <CrewRace v-if="activeGroup" :key="groupId" :show-members="showMembers" :members="players"
+      :viewer-id="viewerId"
       @season-change="emit('race-season-change')">
       <template #members>
         <div v-if="players.length" class="grid grid-cols-2 gap-3 sm:gap-4">

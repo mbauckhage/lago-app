@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { DateTime } from 'luxon';
+import Icon from '../Icon.vue';
 import AppSheet from './ui/AppSheet.vue';
 import { createRaceMap } from '../crew-race/illustration.js';
 
 const props = defineProps({
   members: { type: Array, required: true },
+  viewerId: Number,
   showMembers: Boolean
 });
 const emit = defineEmits(['season-change']);
@@ -16,10 +18,18 @@ const canvas = ref(null);
 const leaderboard = ref(null);
 const following = ref(null);
 const colors = ['#ff866a', '#ffd66d', '#87e3ad', '#91d7ff', '#e5b4fd'];
+const pointColumns = [
+  { key: 'attendance', label: 'Teilnahme', icon: 'check' },
+  { key: 'hosting', label: 'Gastgeben', icon: 'home' },
+  { key: 'driving', label: 'Fahrdienst', icon: 'car' },
+  { key: 'no_show', label: 'Nichterscheinen', icon: 'close' }
+];
 const standings = computed(() => {
   const sorted = props.members.map(member => ({
     id: member.id, name: member.name,
     points: member.race_year === date.value.year ? member.race_points ?? 0 : 0,
+    breakdown: pointColumns.map(({ key }) =>
+      member.race_year === date.value.year ? member[`race_${key}_points`] ?? 0 : 0),
     color: colors[member.id % colors.length]
   })).sort((a, b) => b.points - a.points || a.name.localeCompare(b.name, 'de-CH') || a.id - b.id);
   const leader = sorted[0]?.points ?? 0;
@@ -37,6 +47,9 @@ const center = { x: 800, y: 500 };
 let zoom = 1, width = 0, height = 0;
 let map, observer, timer, frame;
 let racers = [];
+let openingPending = true;
+let openingStart;
+const focusZoom = 3;
 const pointers = new Map();
 let dragged = false;
 
@@ -46,6 +59,12 @@ function scale() {
 
 function draw(time) {
   frame = undefined;
+  if (props.showMembers) return;
+  if (openingPending && racers.some(racer => racer.id === props.viewerId)) {
+    openingPending = false;
+    following.value = props.viewerId;
+    openingStart = time;
+  }
   let animating = false;
   for (const racer of racers) {
     const elapsed = reduced.matches ? 1 : Math.max(0, Math.min(1, (time - racer.start) / 650));
@@ -53,7 +72,22 @@ function draw(time) {
     animating ||= elapsed < 1 && racer.from !== racer.progress;
   }
   const followed = racers.find(racer => racer.id === following.value);
-  if (followed) Object.assign(center, map.kart(followed));
+  if (followed) {
+    const target = map.kart(followed);
+    if (openingStart === undefined) {
+      Object.assign(center, target);
+    } else {
+      const elapsed = reduced.matches ? 1 : Math.min(1, (time - openingStart) / 650);
+      const eased = 1 - (1 - elapsed) ** 3;
+      center.x = 800 + (target.x - 800) * eased;
+      center.y = 500 + (target.y - 500) * eased;
+      zoom = 1 + (focusZoom - 1) * eased;
+      if (elapsed === 1) openingStart = undefined;
+      else animating = true;
+    }
+  } else {
+    openingStart = undefined;
+  }
   map.draw(racers, { ...center, scale: scale(), width, height }, followed, time, reduced.matches);
   if (animating) redraw();
 }
@@ -111,19 +145,29 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', refreshDate);
 });
 
+function cancelOpening() {
+  openingPending = false;
+  openingStart = undefined;
+}
+
 function pan(dx, dy) {
+  cancelOpening();
   following.value = null;
   center.x = Math.max(0, Math.min(1600, center.x - dx / scale()));
   center.y = Math.max(0, Math.min(1000, center.y - dy / scale()));
   redraw();
 }
 function zoomBy(factor) {
+  const opening = openingStart !== undefined;
+  cancelOpening();
+  if (opening) following.value = null;
   zoom = Math.max(1, Math.min(8, zoom * factor));
   redraw();
 }
 function follow(id) {
+  cancelOpening();
   following.value = id;
-  zoom = Math.max(zoom, 3);
+  zoom = Math.max(zoom, focusZoom);
   redraw();
 }
 function pointerDown(event) {
@@ -213,29 +257,35 @@ function showRacer(id) {
           <span v-else class="race-ticker-entry">Keine Wertung</span>
         </span>
       </button>
-      <AppSheet id="race-standings" ref="leaderboard" @click.self="closeOnBackdrop">
+      <AppSheet id="race-standings" ref="leaderboard" class="race-standings" @click.self="closeOnBackdrop">
         <template #title>Crew Points</template>
         <p class="mb-4 text-sm text-muted">Saison {{ date.year }}</p>
-        <template v-if="standings.length">
-          <div class="standings-columns mb-1 text-xs font-semibold text-muted" aria-hidden="true">
-            <span>Platz</span><span>Name</span><span class="text-right">Punkte</span>
+        <div v-if="standings.length">
+          <div class="standings-columns mx-px mb-1 text-xs font-semibold text-muted" aria-hidden="true">
+            <span>Platz</span><span class="ps-4">Name</span>
+            <span v-for="column in pointColumns" :key="column.key" :title="column.label" class="text-center">
+              <Icon :name="column.icon" class="size-4" />
+            </span>
+            <span class="text-right">Total</span>
           </div>
           <ol class="m-0 list-none divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel p-0"
             aria-label="Rangliste">
             <li v-for="racer in standings" :key="racer.id">
               <button type="button" class="standings-columns w-full py-2 text-left text-sm hover:bg-control focus-visible:-outline-offset-2"
-                :aria-label="`Platz ${racer.rank}, ${racer.name}, ${racer.points} Punkte, auf der Karte zeigen`"
+                :aria-label="`Platz ${racer.rank}, ${racer.name}, ${pointColumns.map((column, i) => column.label + ' ' + racer.breakdown[i]).join(', ')}, Total ${racer.points} Punkte, auf der Karte zeigen`"
                 @click="showRacer(racer.id)">
                 <span class="tabular-nums text-muted">{{ racer.rank }}</span>
-                <span class="flex min-w-0 items-center gap-2">
+                <span class="flex min-w-0 items-center gap-1.5">
                   <span class="size-2.5 shrink-0 rounded-full" :style="{ backgroundColor: racer.color }" aria-hidden="true"></span>
                   <strong class="wrap-anywhere">{{ racer.name }}</strong>
                 </span>
-                <strong class="text-right tabular-nums">{{ racer.points }}</strong>
+                <span v-for="(value, i) in racer.breakdown" :key="pointColumns[i].key"
+                  class="text-center tabular-nums wrap-anywhere">{{ value }}</span>
+                <strong class="text-right tabular-nums wrap-anywhere">{{ racer.points }}</strong>
               </button>
             </li>
           </ol>
-        </template>
+        </div>
         <p v-else class="rounded-xl bg-wash px-4 py-3.5 text-sm text-on-wash">
           Diese Crew hat noch keine freigegebenen Mitglieder.
         </p>
@@ -321,12 +371,18 @@ function showRacer(id) {
   }
 }
 
+@media (min-width: 601px) {
+  .race-standings {
+    width: min(calc(100% - 32px), 620px);
+  }
+}
+
 .standings-columns {
   display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr) 5.5rem;
+  grid-template-columns: 1.875rem minmax(0, 1fr) repeat(4, minmax(1.25rem, 0.32fr)) minmax(2rem, 0.45fr);
   align-items: center;
-  gap: 0.5rem;
-  padding-inline: 0.75rem;
+  gap: clamp(0.25rem, 1vw, 0.5rem);
+  padding-inline: 0.5rem;
 }
 
 button.standings-columns {
