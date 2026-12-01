@@ -244,19 +244,33 @@ app.post('/api/me/calendar', async req => {
 app.get('/api/members', async req => {
   const user = await member(req);
   const raceYear = DateTime.now().setZone(zone).year;
-  const racePoints = crewEnabled && req.query.crew === '1' ? `${raceYear} AS race_year, CASE WHEN EXISTS (
+  const includeRace = crewEnabled && req.query.crew === '1';
+  const raceFields = includeRace ? `${raceYear} AS race_year,
+    race.attendance AS race_attendance_points, race.hosting AS race_hosting_points,
+    race.driving AS race_driving_points, race.no_show AS race_no_show_points,
+    (race.manual + race.event_total)::double precision AS race_points,` : '';
+  const raceJoin = includeRace ? `LEFT JOIN LATERAL (
+    SELECT coalesce(sum(result.points - CASE WHEN result.drove THEN 2 ELSE 0 END)
+        FILTER (WHERE result.outcome='attended'),0)::double precision AS attendance,
+      coalesce(sum(result.points - CASE WHEN result.drove THEN 2 ELSE 0 END)
+        FILTER (WHERE result.outcome IN ('organized','hosted')),0)::double precision AS hosting,
+      (2 * count(*) FILTER (WHERE result.drove))::double precision AS driving,
+      coalesce(sum(result.points) FILTER (WHERE result.outcome='no_show'),0)::double precision AS no_show,
+      coalesce((SELECT points FROM crew_race_points WHERE member_id=m.id AND season=${raceYear}),0)::double precision AS manual,
+      coalesce(sum(result.points),0) AS event_total
+    FROM crew_event_results result
+    JOIN events e ON e.id=result.event_id
+    WHERE result.member_id=m.id AND NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)<=now()
+      AND extract(year FROM e.starts_at AT TIME ZONE 'Europe/Zurich')=${raceYear}
+  ) race ON EXISTS (
     SELECT 1 FROM group_members gm JOIN group_members own ON own.group_name=gm.group_name AND own.member_id=$1
     WHERE gm.member_id=m.id
-  ) THEN coalesce((SELECT points FROM crew_race_points
-    WHERE member_id=m.id AND season=${raceYear}),0) + coalesce((SELECT sum(result.points) FROM crew_event_results result
-      JOIN events e ON e.id=result.event_id
-      WHERE result.member_id=m.id AND NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)<=now()
-        AND extract(year FROM e.starts_at AT TIME ZONE 'Europe/Zurich')=${raceYear}),0)::numeric END::double precision AS race_points,` : '';
-  const { rows } = await db.query(`SELECT m.id,m.name,m.photo,${crewEnabled ? 'm.birthday,m.nicknames,m.category,' : ''}${racePoints}
+  )` : '';
+  const { rows } = await db.query(`SELECT m.id,m.name,m.photo,${crewEnabled ? 'm.birthday,m.nicknames,m.category,' : ''}${raceFields}
     ARRAY(SELECT gm.group_name FROM group_members gm
       JOIN group_members own ON own.group_name=gm.group_name AND own.member_id=$1
       WHERE gm.member_id=m.id ORDER BY gm.group_name) AS groups
-    FROM members m WHERE m.approved ORDER BY m.name,m.id`, [user.id]);
+    FROM members m ${raceJoin} WHERE m.approved ORDER BY m.name,m.id`, [user.id]);
   return rows;
 });
 
