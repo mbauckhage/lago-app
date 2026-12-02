@@ -297,6 +297,7 @@ app.get('/api/events', async req => {
   const { rows } = await db.query(`
     SELECT e.*, coalesce(e.ends_at,e.starts_at)<=now() AS finished,
       e.starts_at>now() AS "carpoolsOpen",
+      (SELECT meeting_point FROM event_carpool_departures WHERE event_id=e.id) AS "carpoolDeparture",
       CASE WHEN NOT e.cancelled THEN event_carpool_overview(e.id) ELSE '[]'::json END AS carpools,
       ${crewEnabled ? '(SELECT points FROM crew_event_results WHERE event_id=e.id AND member_id=$1 AND NOT e.cancelled) AS race_award,' : ''}
       ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,

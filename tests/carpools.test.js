@@ -18,7 +18,7 @@ test('concurrent joins cannot overbook and an RSVP change releases the whole car
     await db.query(readFileSync(new URL('../server/schema.sql', import.meta.url), 'utf8'));
     await db.query(`
       INSERT INTO members (email,password,name,approved,calendar_token)
-        SELECT person,'fixture',person,true,person FROM unnest(ARRAY['Host','Driver','Guest A','Guest B']) AS person;
+        SELECT person,'fixture',person,true,person FROM unnest(ARRAY['Host','Driver','Guest A','Guest B','Co-host']) AS person;
       INSERT INTO events (host_id,title,starts_at,place,note,people,groups)
         VALUES (1,'Carpool fixture',now()+interval '1 day','','',ARRAY[2,3,4],'{}');
       INSERT INTO responses VALUES (1,2,'Going'),(1,3,'Going'),(1,4,'Going');
@@ -31,12 +31,22 @@ test('concurrent joins cannot overbook and an RSVP change releases the whole car
     const change = (id, payload) => app.inject({
       method: 'PUT', url: '/api/events/1/carpool', headers: { 'x-member': String(id) }, payload
     });
-    assert.equal((await change(2, { action: 'offer', meetingPoint: 'Bahnhof', departure: '09:00', seats: 1 })).statusCode, 200);
+    const ownOffer = { action: 'offer', meetingPoint: 'Anderer Ort', departure: '09:00', seats: 1 };
+    assert.equal((await change(2, ownOffer)).statusCode, 409);
+    assert.equal((await change(2, { action: 'set-departure', meetingPoint: 'Anderer Ort' })).statusCode, 403);
+    assert.equal((await change(1, { action: 'set-departure', meetingPoint: 'Bahnhof' })).statusCode, 200);
+    assert.equal((await change(2, ownOffer)).statusCode, 200);
     const joins = await Promise.all([3, 4].map(id => change(id, { action: 'join', driverId: 2 })));
     assert.deepEqual(joins.map(result => result.statusCode).sort(), [200, 409]);
     const overview = async () => (await db.query('SELECT event_carpool_overview(1) AS cars')).rows[0].cars;
     const [car] = await overview();
     assert.equal(car.departure, '09:00');
+    assert.equal(car.meetingPoint, 'Bahnhof');
+    await db.query('INSERT INTO event_hosts VALUES (1,5)');
+    assert.equal((await change(5, { action: 'set-departure', meetingPoint: 'Bahnhof Nord' })).statusCode, 200);
+    const [updated] = await overview();
+    assert.equal(updated.meetingPoint, 'Bahnhof Nord');
+    assert.deepEqual(updated.passengers, car.passengers);
     assert.equal(car.passengers.length, 1);
     await db.query("UPDATE responses SET status='Maybe' WHERE event_id=1 AND member_id=2");
     assert.deepEqual(await overview(), []);

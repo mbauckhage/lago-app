@@ -166,6 +166,11 @@ JOIN members m ON m.approved AND m.id <> e.host_id
     SELECT 1 FROM group_members g WHERE g.member_id = m.id AND g.group_name = ANY(e.groups)
   ));
 
+CREATE TABLE IF NOT EXISTS event_carpool_departures (
+  event_id integer PRIMARY KEY REFERENCES events ON DELETE CASCADE,
+  meeting_point text NOT NULL CHECK (length(meeting_point) BETWEEN 1 AND 80)
+);
+
 CREATE TABLE IF NOT EXISTS event_carpools (
   event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
@@ -191,7 +196,7 @@ CREATE OR REPLACE VIEW event_carpool_members AS
 
 CREATE OR REPLACE FUNCTION event_carpool_overview(termin integer) RETURNS json LANGUAGE sql STABLE AS $$
   SELECT coalesce(json_agg(json_build_object(
-    'id', car.member_id, 'driver', driver.name, 'meetingPoint', car.meeting_point,
+    'id', car.member_id, 'driver', driver.name, 'meetingPoint', coalesce(departure.meeting_point, car.meeting_point),
     'departure', to_char(car.departure, 'HH24:MI'), 'seats', car.seats,
     'passengers', (SELECT coalesce(json_agg(json_build_object('id', passenger.member_id, 'name', passenger.name)
         ORDER BY passenger.name, passenger.member_id), '[]'::json)
@@ -199,6 +204,7 @@ CREATE OR REPLACE FUNCTION event_carpool_overview(termin integer) RETURNS json L
       WHERE seat.event_id=car.event_id AND seat.driver_id=car.member_id AND seat.member_id<>car.member_id)
   ) ORDER BY driver.name, driver.member_id), '[]'::json)
   FROM event_carpools car JOIN event_carpool_members driver USING (event_id, member_id)
+  LEFT JOIN event_carpool_departures departure USING (event_id)
   WHERE car.event_id=termin AND car.member_id=car.driver_id;
 $$;
 
