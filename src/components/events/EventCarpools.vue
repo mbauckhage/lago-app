@@ -254,7 +254,7 @@ async function change(values, message) {
   position: absolute;
   top: 7px;
   left: 25%;
-  width: 19px;
+  width: 24px;
   height: 5px;
   border-radius: 6px;
   transform: translateX(-50%);
