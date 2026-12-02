@@ -10,6 +10,7 @@ const props = defineProps({
   save: { type: Function, required: true }
 });
 
+const seatRows = [[0, 1], [2, 3, 4]];
 const cars = computed(() => props.event.carpools ?? []);
 const available = car => car.seats - car.passengers.length;
 const freeSeats = computed(() => cars.value.reduce((sum, car) => sum + available(car), 0));
@@ -27,7 +28,7 @@ async function openOffer(car = null) {
   problem.value = '';
   draft.value = car
     ? { meetingPoint: car.meetingPoint, departure: car.departure, seats: car.seats }
-    : { meetingPoint: '', departure: '', seats: 2 };
+    : { meetingPoint: '', departure: '', seats: 4 };
   await nextTick();
   meetingInput.value?.focus();
 }
@@ -75,13 +76,26 @@ async function change(values, message) {
             </span>
           </div>
 
-          <div class="grid grid-cols-2 gap-1.5 rounded-t-2xl rounded-b-xl border border-line p-2 text-center text-xs" aria-label="Sitzplan" role="group">
-            <div class="min-w-0 rounded-lg bg-wash px-1 py-1.5 text-on-wash wrap-anywhere">
-              <span class="block">Fahrer</span><strong>{{ car.driver }}</strong>
-            </div>
-            <div v-for="seat in car.seats" :key="seat" class="min-w-0 place-content-center rounded-lg border border-dashed border-line px-1 py-1.5 wrap-anywhere"
-              :class="car.passengers[seat - 1] ? 'bg-control' : 'text-muted'">
-              {{ car.passengers[seat - 1]?.name ?? 'Frei' }}
+          <div class="car-seat-plan" role="group" aria-label="Sitzplan">
+            <div class="car-lights" aria-hidden="true"></div>
+            <div class="car-cabin">
+              <div v-for="(row, index) in seatRows" :key="index"
+                :class="index === 0 ? 'grid-cols-2' : 'grid-cols-3'"
+                class="grid gap-1.5" role="group" :aria-label="index === 0 ? 'Vordersitze' : 'Rückbank'">
+                <div v-for="seat in row" :key="seat"
+                  class="grid min-h-11 min-w-0 place-content-center rounded-lg border px-1 py-1 text-center text-xs wrap-anywhere"
+                  :class="seat === 0 ? 'border-brand bg-brand text-on-brand'
+                    : car.passengers[seat - 1] ? 'border-control bg-control text-ink'
+                    : seat <= car.seats ? 'border-dashed border-line text-muted' : 'border-transparent text-muted/70'">
+                  <template v-if="seat === 0">
+                    <span>Fahrer</span><strong>{{ car.driver }}</strong>
+                  </template>
+                  <template v-else-if="seat > car.seats">
+                    <span aria-hidden="true">–</span><span class="sr-only">Nicht angeboten</span>
+                  </template>
+                  <template v-else>{{ car.passengers[seat - 1]?.name ?? 'Frei' }}</template>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -128,3 +142,57 @@ async function change(values, message) {
     </div>
   </details>
 </template>
+
+<style scoped>
+.car-seat-plan {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  gap: 4px;
+  width: calc(100% - 16px);
+  max-width: 248px;
+  margin-inline: auto;
+  padding: 13px 11px 11px;
+  border: 2px solid var(--color-line);
+  border-radius: 38px 38px 23px 23px;
+  background: var(--color-wash);
+}
+
+.car-seat-plan::before,
+.car-seat-plan::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 23px;
+  bottom: 19px;
+  width: 7px;
+  border-radius: 5px;
+  background: var(--color-control);
+}
+
+.car-seat-plan::before { left: -7px; }
+.car-seat-plan::after { right: -7px; }
+
+.car-lights {
+  display: flex;
+  justify-content: space-between;
+  margin-inline: 13px;
+}
+
+.car-lights::before,
+.car-lights::after {
+  content: '';
+  width: 17px;
+  height: 4px;
+  border-radius: 6px;
+  background: var(--color-on-wash);
+}
+
+.car-cabin {
+  display: grid;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 21px 21px 13px 13px;
+  background: var(--color-surface);
+}
+</style>
