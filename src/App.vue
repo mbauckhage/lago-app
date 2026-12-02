@@ -737,6 +737,17 @@ function cancelEvent() {
     'Termin abgesagt', 'Der Termin konnte nicht abgesagt werden.');
 }
 
+async function saveCarpool(id, selection) {
+  const session = eventSession;
+  await eventWrites.get(id);
+  if (session !== eventSession) throw new Error('Melde dich erneut an.');
+  try {
+    await api('/events/' + id + '/carpool', 'PUT', selection);
+  } finally {
+    if (session === eventSession) await updateFeed().catch(() => {});
+  }
+}
+
 async function saveAttendance(event, selection) {
   const session = eventSession;
   let attendance;
@@ -952,6 +963,7 @@ function resetCalendar() {
           <AppButton variant="plain" class="mb-2 !pl-0" @click="closeEventDetails"><Icon name="prev" /> Zurück</AppButton>
           <article v-if="detailEvent" class="min-w-0">
             <EventDetails :event="detailEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
+              :member-id="me.id" :save-carpool="selection => saveCarpool(detailEvent.id, selection)"
               :save-attendance="selection => saveAttendance(detailEvent, selection)"
               @profile="showMember" @edit="editEvent(detailEvent)" @cancel="confirmCancel(detailEvent)"
               @remove="confirmEventDeletion(detailEvent)" @respond="rsvp(detailEvent, $event)">
