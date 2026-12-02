@@ -195,7 +195,7 @@ async function change(values, message) {
   position: absolute;
   display: flex;
   justify-content: space-between;
-  inset-inline: -8px;
+  inset-inline: -12px;
   pointer-events: none;
   z-index: -1;
 }
@@ -206,7 +206,7 @@ async function change(values, message) {
 .car-wheels::before,
 .car-wheels::after {
   content: '';
-  width: 10px;
+  width: 14px;
   height: 27px;
   border-radius: 4px;
   background: var(--color-control);
