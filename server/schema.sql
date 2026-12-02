@@ -186,6 +186,8 @@ CREATE TABLE IF NOT EXISTS event_carpools (
     OR (member_id <> driver_id AND meeting_point IS NULL AND departure IS NULL AND seats IS NULL)
   )
 );
+ALTER TABLE event_carpools ADD COLUMN IF NOT EXISTS car_nickname text
+  CHECK (car_nickname IS NULL OR (member_id=driver_id AND length(car_nickname) BETWEEN 1 AND 35));
 CREATE INDEX IF NOT EXISTS event_carpools_driver ON event_carpools (event_id, driver_id);
 
 CREATE OR REPLACE VIEW event_carpool_members AS
@@ -197,7 +199,7 @@ CREATE OR REPLACE VIEW event_carpool_members AS
 CREATE OR REPLACE FUNCTION event_carpool_overview(termin integer) RETURNS json LANGUAGE sql STABLE AS $$
   SELECT coalesce(json_agg(json_build_object(
     'id', car.member_id, 'driver', driver.name, 'meetingPoint', coalesce(departure.meeting_point, car.meeting_point),
-    'departure', to_char(car.departure, 'HH24:MI'), 'seats', car.seats,
+    'departure', to_char(car.departure, 'HH24:MI'), 'seats', car.seats, 'nickname', car.car_nickname,
     'passengers', (SELECT coalesce(json_agg(json_build_object('id', passenger.member_id, 'name', passenger.name)
         ORDER BY passenger.name, passenger.member_id), '[]'::json)
       FROM event_carpools seat JOIN event_carpool_members passenger USING (event_id, member_id)

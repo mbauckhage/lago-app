@@ -20,7 +20,7 @@ const eligible = computed(() => props.event.mine || props.event.status === 'Goin
 const canChange = computed(() => props.event.carpoolsOpen && eligible.value);
 const canOffer = computed(() => canChange.value && Boolean(props.event.carpoolDeparture));
 const draft = ref(null);
-const departureInput = ref(null);
+const nicknameInput = ref(null);
 const departureDraft = ref(null);
 const meetingInput = ref(null);
 const busy = ref(false);
@@ -30,10 +30,10 @@ const feedback = ref('');
 async function openOffer(car = null) {
   problem.value = '';
   draft.value = car
-    ? { departure: car.departure, seats: car.seats }
-    : { departure: '', seats: 4 };
+    ? { nickname: car.nickname ?? '', departure: car.departure, seats: car.seats }
+    : { nickname: '', departure: '', seats: 4 };
   await nextTick();
-  departureInput.value?.focus();
+  nicknameInput.value?.focus();
 }
 
 async function editDeparture() {
@@ -95,7 +95,8 @@ async function change(values, message) {
         <li v-for="car in cars" :key="car.id" class="grid min-w-0 content-start gap-2 rounded-xl bg-surface p-3">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0 wrap-anywhere">
-              <strong>{{ car.driver }}{{ car.id === memberId ? ' (du)' : '' }}</strong>
+              <strong v-if="car.nickname" class="block">{{ car.nickname }}</strong>
+              <span :class="car.nickname ? 'text-sm text-muted' : 'font-bold'">{{ car.driver }}{{ car.id === memberId ? ' (du)' : '' }}</span>
               <p class="m-0 text-xs text-muted"><template v-if="!event.carpoolDeparture">{{ car.meetingPoint }} · </template>{{ car.departure }} Uhr</p>
             </div>
             <span class="shrink-0 rounded-lg bg-control px-2 py-1 text-xs text-muted">
@@ -156,8 +157,9 @@ async function change(values, message) {
       <form v-if="draft && canOffer" class="mt-3 grid gap-2 rounded-xl bg-surface p-3"
         @submit.prevent="change({ action: 'offer', ...draft }, ownCar ? 'Dein Auto wurde aktualisiert.' : 'Dein Auto wurde hinzugefügt.')">
         <h4 class="m-0 flex items-center gap-2 text-sm"><Icon name="car" /> {{ ownCar ? 'Auto bearbeiten' : 'Als Fahrer anbieten' }}</h4>
+        <FormField class="!my-0">Auto-Spitzname (optional)<input ref="nicknameInput" v-model="draft.nickname" maxlength="35" placeholder="z. B. Seeflitzer"></FormField>
         <div class="grid grid-cols-2 gap-2 [&>label]:min-w-0">
-          <FormField>Abfahrt am Termintag<input ref="departureInput" v-model="draft.departure" type="time" required></FormField>
+          <FormField>Abfahrt am Termintag<input v-model="draft.departure" type="time" required></FormField>
           <FormField>Mitfahrplätze
             <select v-model.number="draft.seats" class="min-h-11 rounded-xl border border-line bg-panel px-2 text-base">
               <option v-for="count in 4" :key="count" :value="count">{{ count }}</option>
