@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { setupCarpools } from './carpools.js';
 import { setupCrewScoring } from './crew-scoring.js';
 import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
@@ -135,6 +136,7 @@ function account(user) {
 const deliver = await setupPush(app, db, member, invalid);
 await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
+setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
 if (crewEnabled) setupCrewScoring(app, db, member, error);
 
@@ -294,6 +296,9 @@ app.get('/api/events', async req => {
   const user = await member(req);
   const { rows } = await db.query(`
     SELECT e.*, coalesce(e.ends_at,e.starts_at)<=now() AS finished,
+      e.starts_at>now() AS "carpoolsOpen",
+      (SELECT meeting_point FROM event_carpool_departures WHERE event_id=e.id) AS "carpoolDeparture",
+      CASE WHEN NOT e.cancelled THEN event_carpool_overview(e.id) ELSE '[]'::json END AS carpools,
       ${crewEnabled ? '(SELECT points FROM crew_event_results WHERE event_id=e.id AND member_id=$1 AND NOT e.cancelled) AS race_award,' : ''}
       ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
       EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) AS mine,
@@ -444,6 +449,7 @@ app.patch('/api/events/:id', async req => {
     `, [id]);
     await client.query('DELETE FROM event_hosts WHERE event_id=$1', [id]);
     await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[])', [id, values.hostIds]);
+    await client.query('SELECT prune_event_carpools($1)', [id]);
     await client.query("DELETE FROM push_jobs WHERE event_id=$1 AND member_id=ANY($2::int[]) AND kind='invitation'", [id, values.hostIds]);
     await client.query('COMMIT');
   } catch (err) { await client.query('ROLLBACK'); throw err; }

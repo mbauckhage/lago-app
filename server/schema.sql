@@ -166,6 +166,80 @@ JOIN members m ON m.approved AND m.id <> e.host_id
     SELECT 1 FROM group_members g WHERE g.member_id = m.id AND g.group_name = ANY(e.groups)
   ));
 
+CREATE TABLE IF NOT EXISTS event_carpool_departures (
+  event_id integer PRIMARY KEY REFERENCES events ON DELETE CASCADE,
+  meeting_point text NOT NULL CHECK (length(meeting_point) BETWEEN 1 AND 80)
+);
+
+CREATE TABLE IF NOT EXISTS event_carpools (
+  event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  driver_id integer NOT NULL,
+  meeting_point text,
+  departure time,
+  seats integer,
+  PRIMARY KEY (event_id, member_id),
+  FOREIGN KEY (event_id, driver_id) REFERENCES event_carpools (event_id, member_id) ON DELETE CASCADE,
+  CHECK (
+    (member_id = driver_id AND meeting_point IS NOT NULL AND length(meeting_point) BETWEEN 1 AND 80
+      AND departure IS NOT NULL AND seats IS NOT NULL AND seats BETWEEN 1 AND 4)
+    OR (member_id <> driver_id AND meeting_point IS NULL AND departure IS NULL AND seats IS NULL)
+  )
+);
+ALTER TABLE event_carpools ADD COLUMN IF NOT EXISTS car_nickname text
+  CHECK (car_nickname IS NULL OR (member_id=driver_id AND length(car_nickname) BETWEEN 1 AND 35));
+CREATE INDEX IF NOT EXISTS event_carpools_driver ON event_carpools (event_id, driver_id);
+
+CREATE OR REPLACE VIEW event_carpool_members AS
+  SELECT eh.event_id, m.id AS member_id, m.name FROM event_hosts eh JOIN members m ON m.id=eh.member_id WHERE m.approved
+  UNION ALL
+  SELECT eg.event_id, m.id, m.name FROM event_guests eg
+  JOIN responses r USING (event_id, member_id) JOIN members m ON m.id=eg.member_id WHERE r.status='Going';
+
+CREATE OR REPLACE FUNCTION event_carpool_overview(termin integer) RETURNS json LANGUAGE sql STABLE AS $$
+  SELECT coalesce(json_agg(json_build_object(
+    'id', car.member_id, 'driver', driver.name, 'meetingPoint', coalesce(departure.meeting_point, car.meeting_point),
+    'departure', to_char(car.departure, 'HH24:MI'), 'seats', car.seats, 'nickname', car.car_nickname,
+    'passengers', (SELECT coalesce(json_agg(json_build_object('id', passenger.member_id, 'name', passenger.name)
+        ORDER BY passenger.name, passenger.member_id), '[]'::json)
+      FROM event_carpools seat JOIN event_carpool_members passenger USING (event_id, member_id)
+      WHERE seat.event_id=car.event_id AND seat.driver_id=car.member_id AND seat.member_id<>car.member_id)
+  ) ORDER BY driver.name, driver.member_id), '[]'::json)
+  FROM event_carpools car JOIN event_carpool_members driver USING (event_id, member_id)
+  LEFT JOIN event_carpool_departures departure USING (event_id)
+  WHERE car.event_id=termin AND car.member_id=car.driver_id;
+$$;
+
+CREATE OR REPLACE FUNCTION prune_event_carpools(termin integer) RETURNS void LANGUAGE sql AS $$
+  DELETE FROM event_carpools c WHERE c.event_id=termin AND NOT EXISTS (
+    SELECT 1 FROM event_carpool_members m WHERE m.event_id=c.event_id AND m.member_id=c.member_id
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION remove_ineligible_carpools() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  event_id_to_prune integer;
+BEGIN
+  IF TG_TABLE_NAME='responses' THEN
+    DELETE FROM event_carpools WHERE event_id=NEW.event_id AND member_id=NEW.member_id;
+  ELSE
+    FOR event_id_to_prune IN
+      SELECT e.id FROM events e WHERE OLD.group_name=ANY(e.groups)
+      ORDER BY e.id FOR UPDATE OF e
+    LOOP
+      PERFORM prune_event_carpools(event_id_to_prune);
+    END LOOP;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS carpool_response ON responses;
+CREATE TRIGGER carpool_response AFTER INSERT OR UPDATE ON responses FOR EACH ROW
+  WHEN (NEW.status <> 'Going') EXECUTE FUNCTION remove_ineligible_carpools();
+DROP TRIGGER IF EXISTS carpool_group_membership ON group_members;
+CREATE CONSTRAINT TRIGGER carpool_group_membership AFTER DELETE ON group_members
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION remove_ineligible_carpools();
+
 CREATE TABLE IF NOT EXISTS push_config (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   public_key text NOT NULL,
