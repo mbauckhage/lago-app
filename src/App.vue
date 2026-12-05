@@ -21,6 +21,7 @@ import AppSheet from './components/ui/AppSheet.vue';
 import AppTab from './components/ui/AppTab.vue';
 import AppAvatar from './components/ui/AppAvatar.vue';
 import FormField from './components/ui/FormField.vue';
+import TimeField from './components/ui/TimeField.vue';
 import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
@@ -1141,9 +1142,9 @@ function resetCalendar() {
         <FormField>Titel des Termins<input v-model="draft.title" maxlength="75" required placeholder="Abendessen am Samstag"></FormField>
         <div class="my-3 grid grid-cols-2 gap-x-3 gap-y-3 [&>label]:m-0 [&>label]:min-w-0 [&_input]:appearance-none">
           <FormField>Startdatum<input :value="draft.date" type="date" required @input="changeStartDate($event.target.value)"></FormField>
-          <FormField>Startzeit<input v-model="draft.time" type="time" required></FormField>
+          <TimeField v-model="draft.time" label="Startzeit" required />
           <FormField>Enddatum<input v-model="draft.endDate" :min="draft.date" type="date" required></FormField>
-          <FormField>Endzeit<input v-model="draft.endTime" type="time" required></FormField>
+          <TimeField v-model="draft.endTime" label="Endzeit" required />
         </div>
         <details v-if="editorChoices === 'ready'" class="my-2.5">
           <summary class="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-[13px] font-bold">
@@ -1157,7 +1158,7 @@ function resetCalendar() {
         <FormField checkbox class="my-2.5"><input :checked="draft.rsvpDeadlineEnabled" type="checkbox" @change="toggleRsvpDeadline($event.target.checked)"> Antwort erbeten</FormField>
         <div v-if="draft.rsvpDeadlineEnabled" class="my-3 grid grid-cols-2 gap-x-3 gap-y-3 [&>label]:m-0 [&>label]:min-w-0 [&_input]:appearance-none">
           <FormField>Datum<input v-model="draft.rsvpDeadlineDate" type="date" required :max="draft.date"></FormField>
-          <FormField>Uhrzeit<input v-model="draft.rsvpDeadlineTime" type="time" required :max="draft.rsvpDeadlineDate === draft.date ? draft.time : undefined"></FormField>
+          <TimeField v-model="draft.rsvpDeadlineTime" label="Uhrzeit" required :max="draft.rsvpDeadlineDate === draft.date ? draft.time : undefined" />
         </div>
         <p v-if="draft.rsvpDeadlineEnabled" class="-mt-1 text-[13px] leading-[1.4] text-muted">Auch nach diesem Zeitpunkt können Gäste noch antworten.</p>
         <FormField>Ort <input v-model="draft.place" maxlength="80" placeholder="Ort hinzufügen"></FormField>

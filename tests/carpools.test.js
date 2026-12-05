@@ -33,6 +33,8 @@ test('concurrent joins cannot overbook and an RSVP change releases the whole car
     });
     const ownOffer = { action: 'offer', meetingPoint: 'Anderer Ort', departure: '09:00', seats: 1 };
     assert.equal((await change(2, ownOffer)).statusCode, 409);
+    assert.equal((await change(2, { action: 'offer', seats: 1 })).statusCode, 200);
+    assert.equal((await change(2, { action: 'withdraw' })).statusCode, 200);
     assert.equal((await change(2, { action: 'set-departure', meetingPoint: 'Anderer Ort' })).statusCode, 403);
     assert.equal((await change(1, { action: 'set-departure', meetingPoint: 'Bahnhof' })).statusCode, 200);
     assert.equal((await change(2, { ...ownOffer, nickname: 'a'.repeat(36) })).statusCode, 400);
@@ -59,6 +61,24 @@ test('concurrent joins cannot overbook and an RSVP change releases the whole car
     await db.query("UPDATE responses SET status='Maybe' WHERE event_id=1 AND member_id=2");
     assert.deepEqual(await overview(), []);
     assert.equal((await db.query('SELECT 1 FROM event_carpools')).rowCount, 0);
+    assert.equal((await change(1, { action: 'offer', seats: 1 })).statusCode, 200);
+    assert.equal((await change(5, { action: 'offer', seats: 1 })).statusCode, 200);
+    assert.equal((await change(3, { action: 'request', driverId: 1, pickupPlace: 'Jona' })).statusCode, 200);
+    assert.equal((await change(4, { action: 'request', driverId: null, pickupPlace: '' })).statusCode, 200);
+    assert.equal((await change(5, { action: 'take', passengerId: 3 })).statusCode, 409);
+    const takes = await Promise.all([3, 4].map(passengerId => change(1, {
+      action: 'take', passengerId, pickupPlace: 'Bahnhof', pickupTime: '09:15'
+    })));
+    assert.deepEqual(takes.map(result => result.statusCode).sort(), [200, 409]);
+    const planned = (await overview()).find(ride => ride.id === 1);
+    assert.equal(planned.meetingPoint, null);
+    assert.equal(planned.departure, null);
+    const [passenger] = planned.passengers;
+    assert.equal(passenger.pickupTime, '09:15');
+    assert.equal((await change(1, { action: 'take', passengerId: passenger.id, pickupPlace: 'Jona' })).statusCode, 200);
+    assert.equal((await change(1, { action: 'withdraw' })).statusCode, 200);
+    const { rows } = await db.query('SELECT driver_id,pickup_place FROM event_carpool_requests WHERE member_id=$1', [passenger.id]);
+    assert.deepEqual(rows, [{ driver_id: null, pickup_place: 'Jona' }]);
   } finally {
     await app.close();
     await pool.end();

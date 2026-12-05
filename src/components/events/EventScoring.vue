@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import AppButton from '../ui/AppButton.vue';
+import AppDropdown from '../ui/AppDropdown.vue';
 
 const props = defineProps({ eventId: Number, api: Function });
 const open = ref(false);
@@ -11,6 +12,19 @@ const people = ref(null);
 let revision;
 const path = '/events/' + props.eventId + '/crew-scoring';
 const scores = { attended: 5, organized: 6, hosted: 12, no_show: -4 };
+
+const outcomes = [
+  { value: '', label: 'Abwesend oder entschuldigt · 0' },
+  { value: 'attended', label: 'Teilgenommen · +5' },
+  { value: 'organized', label: 'Organisiert · +6' },
+  { value: 'hosted', label: 'Gastgegeben · +12' }
+];
+const committedOutcomes = [...outcomes, { value: 'no_show', label: 'Zugesagt und unentschuldigt gefehlt · −4' }];
+
+function selectOutcome(person, value) {
+  person.outcome = value;
+  person.drove = scores[value] > 0 && person.drove;
+}
 
 async function load() {
   open.value = true;
@@ -61,15 +75,9 @@ async function save() {
         class="my-2 min-w-0 rounded-lg border border-line p-2">
         <legend class="px-1 text-sm font-semibold">{{ person.name }}</legend>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <select v-model="person.outcome" :aria-label="'Teilnahme von ' + person.name"
-            class="min-h-10 max-w-full rounded-lg border border-line bg-control px-2 text-sm"
-            @change="person.drove = scores[person.outcome] > 0 && person.drove">
-            <option value="">Abwesend oder entschuldigt · 0</option>
-            <option value="attended">Teilgenommen · +5</option>
-            <option value="organized">Organisiert · +6</option>
-            <option value="hosted">Gastgegeben · +12</option>
-            <option v-if="person.committed" value="no_show">Zugesagt und unentschuldigt gefehlt · −4</option>
-          </select>
+          <AppDropdown label="Teilnahme" :model-value="person.outcome" :disabled="busy"
+            :options="person.committed ? committedOutcomes : outcomes"
+            @update:model-value="value => selectOutcome(person, value)" />
           <label v-if="scores[person.outcome] > 0" class="flex items-center gap-1.5 text-sm">
             <input v-model="person.drove" type="checkbox"> Fahrdienst · +2
           </label>

@@ -180,12 +180,33 @@ CREATE TABLE IF NOT EXISTS event_carpools (
   seats integer,
   PRIMARY KEY (event_id, member_id),
   FOREIGN KEY (event_id, driver_id) REFERENCES event_carpools (event_id, member_id) ON DELETE CASCADE,
-  CHECK (
-    (member_id = driver_id AND meeting_point IS NOT NULL AND length(meeting_point) BETWEEN 1 AND 80
-      AND departure IS NOT NULL AND seats IS NOT NULL AND seats BETWEEN 1 AND 4)
-    OR (member_id <> driver_id AND meeting_point IS NULL AND departure IS NULL AND seats IS NULL)
+  CONSTRAINT event_carpools_role_check CHECK (
+    (member_id=driver_id AND seats IS NOT NULL AND seats BETWEEN 1 AND 4
+      AND (meeting_point IS NULL OR length(meeting_point) BETWEEN 1 AND 80))
+    OR (member_id<>driver_id AND meeting_point IS NULL AND departure IS NULL AND seats IS NULL)
   )
 );
+ALTER TABLE event_carpools DROP CONSTRAINT IF EXISTS event_carpools_check;
+ALTER TABLE event_carpools DROP CONSTRAINT IF EXISTS event_carpools_role_check;
+ALTER TABLE event_carpools ADD CONSTRAINT event_carpools_role_check CHECK (
+  (member_id=driver_id AND seats IS NOT NULL AND seats BETWEEN 1 AND 4
+    AND (meeting_point IS NULL OR length(meeting_point) BETWEEN 1 AND 80))
+  OR (member_id<>driver_id AND meeting_point IS NULL AND departure IS NULL AND seats IS NULL)
+);
+ALTER TABLE event_carpools ADD COLUMN IF NOT EXISTS pickup_place text
+  CHECK (pickup_place IS NULL OR (member_id<>driver_id AND length(pickup_place) BETWEEN 1 AND 100));
+ALTER TABLE event_carpools ADD COLUMN IF NOT EXISTS pickup_time time
+  CHECK (pickup_time IS NULL OR member_id<>driver_id);
+
+CREATE TABLE IF NOT EXISTS event_carpool_requests (
+  event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  driver_id integer REFERENCES members ON DELETE SET NULL,
+  pickup_place text CHECK (length(pickup_place) BETWEEN 1 AND 100),
+  PRIMARY KEY (event_id, member_id),
+  CHECK (driver_id IS DISTINCT FROM member_id)
+);
+
 ALTER TABLE event_carpools ADD COLUMN IF NOT EXISTS car_nickname text
   CHECK (car_nickname IS NULL OR (member_id=driver_id AND length(car_nickname) BETWEEN 1 AND 35));
 CREATE INDEX IF NOT EXISTS event_carpools_driver ON event_carpools (event_id, driver_id);
@@ -198,9 +219,11 @@ CREATE OR REPLACE VIEW event_carpool_members AS
 
 CREATE OR REPLACE FUNCTION event_carpool_overview(termin integer) RETURNS json LANGUAGE sql STABLE AS $$
   SELECT coalesce(json_agg(json_build_object(
-    'id', car.member_id, 'driver', driver.name, 'meetingPoint', coalesce(departure.meeting_point, car.meeting_point),
+    'id', car.member_id, 'driver', driver.name,
+    'meetingPoint', CASE WHEN car.departure IS NOT NULL THEN coalesce(departure.meeting_point, car.meeting_point) END,
     'departure', to_char(car.departure, 'HH24:MI'), 'seats', car.seats, 'nickname', car.car_nickname,
-    'passengers', (SELECT coalesce(json_agg(json_build_object('id', passenger.member_id, 'name', passenger.name)
+    'passengers', (SELECT coalesce(json_agg(json_build_object('id', passenger.member_id, 'name', passenger.name,
+        'pickupPlace', seat.pickup_place, 'pickupTime', to_char(seat.pickup_time, 'HH24:MI'))
         ORDER BY passenger.name, passenger.member_id), '[]'::json)
       FROM event_carpools seat JOIN event_carpool_members passenger USING (event_id, member_id)
       WHERE seat.event_id=car.event_id AND seat.driver_id=car.member_id AND seat.member_id<>car.member_id)
@@ -214,6 +237,13 @@ CREATE OR REPLACE FUNCTION prune_event_carpools(termin integer) RETURNS void LAN
   DELETE FROM event_carpools c WHERE c.event_id=termin AND NOT EXISTS (
     SELECT 1 FROM event_carpool_members m WHERE m.event_id=c.event_id AND m.member_id=c.member_id
   );
+  DELETE FROM event_carpool_requests r WHERE r.event_id=termin AND NOT EXISTS (
+    SELECT 1 FROM event_carpool_members m WHERE m.event_id=r.event_id AND m.member_id=r.member_id
+  );
+  UPDATE event_carpool_requests r SET driver_id=NULL
+  WHERE r.event_id=termin AND r.driver_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM event_carpools c WHERE c.event_id=r.event_id AND c.member_id=r.driver_id AND c.driver_id=c.member_id
+  );
 $$;
 
 CREATE OR REPLACE FUNCTION remove_ineligible_carpools() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -221,7 +251,7 @@ DECLARE
   event_id_to_prune integer;
 BEGIN
   IF TG_TABLE_NAME='responses' THEN
-    DELETE FROM event_carpools WHERE event_id=NEW.event_id AND member_id=NEW.member_id;
+    PERFORM prune_event_carpools(NEW.event_id);
   ELSE
     FOR event_id_to_prune IN
       SELECT e.id FROM events e WHERE OLD.group_name=ANY(e.groups)
