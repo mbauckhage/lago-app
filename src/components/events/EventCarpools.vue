@@ -274,7 +274,10 @@ function submit() {
                 </div>
               </div>
               <span v-else><strong>{{ person.name }}</strong><span v-if="pickupDetails(person) || !legacyTrip(car)" class="text-muted"> · {{ pickupDetails(person) || 'Abholort offen' }}</span></span>
-              <AppButton v-if="visibleView === 'drive'" variant="plain" class="whitespace-nowrap" :disabled="busy" @click="openStop(person, true)">Stopp ändern</AppButton>
+              <AppButton v-if="visibleView === 'drive'" variant="plain" class="grid w-11 place-items-center px-0!" :disabled="busy"
+                :aria-label="'Stopp ändern für ' + person.name" title="Stopp ändern" @click="openStop(person, true)">
+                <Icon name="edit" class="size-4!" />
+              </AppButton>
             </li>
           </ul>
           <p v-else-if="!legacyTrip(car)" class="my-1 text-sm text-muted">Noch keine Stopps</p>
