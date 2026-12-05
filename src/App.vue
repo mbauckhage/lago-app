@@ -12,6 +12,7 @@ import ImageSelector from './components/ImageSelector.vue';
 import ProfilePhoto from './components/ProfilePhoto.vue';
 import AdminSettings from './components/AdminSettings.vue';
 import InstallApp from './components/InstallApp.vue';
+import WhatsNew from './components/WhatsNew.vue';
 import InstallSettings from './components/InstallSettings.vue';
 import SettingsRow from './components/SettingsRow.vue';
 import PushSettings from './components/PushSettings.vue';
@@ -274,6 +275,9 @@ const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.i
 const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+const whatsNewEligible = computed(() => ready.value && !showOpening.value && !busy.value
+  && !error.value && !pushOccupied.value && !modalOpen.value && !fullPage.value
+  && !requestedMembers && tab.value === 'Feed');
 const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
 const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
 const crewMembers = computed(() => (crewRoster.value?.members ?? [])
@@ -1229,6 +1233,7 @@ function resetCalendar() {
     <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
   </div>
   <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
+  <WhatsNew v-if="me?.approved" :key="me.id" :account-id="me.id" :eligible="whatsNewEligible" />
   <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
 </template>
 
