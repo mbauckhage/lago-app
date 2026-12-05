@@ -262,9 +262,19 @@ function submit() {
             <span class="rounded-lg bg-control px-2 py-1 text-xs text-muted">{{ free(car) ? free(car) + ' frei' : 'Voll' }}</span>
           </div>
           <ul v-if="car.passengers.length" class="mt-2 list-none space-y-1 border-l-2 border-line pl-2">
-            <li v-for="person in sortedPassengers(car)" :key="person.id" class="flex flex-wrap items-center justify-between gap-x-2 text-sm wrap-anywhere">
-              <span><strong>{{ person.name }}</strong><span v-if="pickupDetails(person) || !legacyTrip(car)" class="text-muted"> · {{ pickupDetails(person) || 'Abholort offen' }}</span></span>
-              <AppButton v-if="visibleView === 'drive'" variant="plain" :disabled="busy" @click="openStop(person, true)">Stopp ändern</AppButton>
+            <li v-for="person in sortedPassengers(car)" :key="person.id" class="text-sm wrap-anywhere"
+              :class="visibleView === 'drive' ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2' : ''">
+              <div v-if="visibleView === 'drive'" class="min-w-0 py-1">
+                <strong>{{ person.name }}</strong>
+                <div v-if="person.pickupPlace || person.pickupTime || !legacyTrip(car)" class="text-xs text-muted">
+                  <span v-if="person.pickupPlace || !legacyTrip(car)">{{ person.pickupPlace || 'Abholort offen' }}</span>
+                  <time v-if="person.pickupTime" :datetime="person.pickupTime" class="whitespace-nowrap tabular-nums">
+                    {{ person.pickupPlace || !legacyTrip(car) ? ' · ' : '' }}{{ person.pickupTime }} Uhr
+                  </time>
+                </div>
+              </div>
+              <span v-else><strong>{{ person.name }}</strong><span v-if="pickupDetails(person) || !legacyTrip(car)" class="text-muted"> · {{ pickupDetails(person) || 'Abholort offen' }}</span></span>
+              <AppButton v-if="visibleView === 'drive'" variant="plain" class="whitespace-nowrap" :disabled="busy" @click="openStop(person, true)">Stopp ändern</AppButton>
             </li>
           </ul>
           <p v-else-if="!legacyTrip(car)" class="my-1 text-sm text-muted">Noch keine Stopps</p>
