@@ -123,6 +123,60 @@ export async function seedDevelopment(db, localOwner, mockPassword, token) {
         WHERE m.approved
         ON CONFLICT (member_id,season) DO NOTHING`, [season]);
     }
+    const carpoolSeed = await client.query('INSERT INTO lago_development_seed VALUES (3) ON CONFLICT DO NOTHING');
+    if (carpoolSeed.rowCount) {
+      const owner = await localOwner(client);
+      const { rows: members } = await client.query(
+        'SELECT id, email FROM members WHERE email=ANY($1::text[])',
+        [['lea@demo.lago.invalid', 'mila@demo.lago.invalid', 'noah@demo.lago.invalid']]
+      );
+      const ids = new Map(members.map(({ email, id }) => [email, id]));
+      const lea = ids.get('lea@demo.lago.invalid');
+      const mila = ids.get('mila@demo.lago.invalid');
+      const noah = ids.get('noah@demo.lago.invalid');
+      const me = owner?.id;
+      const carpools = [
+        { title: 'Brunch am See', host: mila, driver: mila, seats: 2,
+          requests: [[lea, mila, 'Bahnhof Seebach']] },
+        { title: 'Pizzaabend', host: me, driver: me, seats: 3, nickname: 'Blauer Kombi',
+          passengers: [[lea, 'Bahnhof Oerlikon', '18:35']] },
+        { title: 'Ausflug auf den Uetliberg', host: lea, driver: lea, seats: 3,
+          requests: [[me, null, null]] },
+        { title: 'Kaffee am Markt', host: me, driver: me, seats: 2, nickname: 'Blauer Kombi',
+          passengers: [[lea, 'Schiffsteg', '10:30'], [noah, 'Bahnhof', '10:45']] }
+      ];
+
+      for (const scenario of carpools) {
+        if (!scenario.host) continue;
+        const { rows: [event] } = await client.query(
+          `SELECT e.id, ARRAY(SELECT member_id FROM event_carpool_members WHERE event_id=e.id) AS eligible
+           FROM events e WHERE e.title=$1 AND e.host_id=$2 AND NOT e.cancelled
+             AND NOT EXISTS (SELECT 1 FROM event_carpools WHERE event_id=e.id)
+             AND NOT EXISTS (SELECT 1 FROM event_carpool_requests WHERE event_id=e.id)
+           ORDER BY e.id LIMIT 1`,
+          [scenario.title, scenario.host]
+        );
+        if (!event?.eligible.includes(scenario.driver)) continue;
+        await client.query(
+          'INSERT INTO event_carpools (event_id,member_id,driver_id,seats,car_nickname) VALUES ($1,$2,$2,$3,$4)',
+          [event.id, scenario.driver, scenario.seats, scenario.nickname ?? null]
+        );
+        for (const [member, place, time] of scenario.passengers ?? []) {
+          if (!event.eligible.includes(member)) continue;
+          await client.query(
+            'INSERT INTO event_carpools (event_id,member_id,driver_id,pickup_place,pickup_time) VALUES ($1,$2,$3,$4,$5)',
+            [event.id, member, scenario.driver, place, time]
+          );
+        }
+        for (const [member, driver, place] of scenario.requests ?? []) {
+          if (!event.eligible.includes(member)) continue;
+          await client.query(
+            'INSERT INTO event_carpool_requests (event_id,member_id,driver_id,pickup_place) VALUES ($1,$2,$3,$4)',
+            [event.id, member, driver, place]
+          );
+        }
+      }
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

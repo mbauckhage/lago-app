@@ -3,6 +3,7 @@ import { nextTick, onMounted, ref } from 'vue';
 import { readPhoto } from '../photos.js';
 import AppAvatar from './ui/AppAvatar.vue';
 import AppButton from './ui/AppButton.vue';
+import AppDropdown from './ui/AppDropdown.vue';
 import FormField from './ui/FormField.vue';
 
 const props = defineProps({ api: Function, view: String, crewEnabled: Boolean });
@@ -16,6 +17,12 @@ const groupPending = ref(new Set());
 const pending = ref(new Set());
 const newName = ref('');
 const deleting = ref(null);
+const categories = [
+  { value: '', label: 'Nicht zugewiesen' },
+  { value: 'core', label: 'core · Rot' },
+  { value: 'ad_on', label: 'Ad on · Blau' },
+  { value: 'circle', label: 'circle · Grün' }
+];
 const groupPath = id => '/admin/groups/' + encodeURIComponent(id);
 
 async function load() {
@@ -51,8 +58,7 @@ async function changeMember(person, field, patch, input) {
     }
     emit('member-change', person.id, patch.admin === undefined ? undefined : updated.admin);
   } catch (err) {
-    if (field === 'category') input.value = person.category || '';
-    else if (field === 'race_points') input.value = person.race_points;
+    if (field === 'race_points') input.value = person.race_points;
     else if (input) input.checked = patch.group ? person.groups.includes(patch.group.id) : person[field];
     problem.value = err.message;
   } finally {
@@ -126,15 +132,9 @@ function deleteGroup(group) {
     <fieldset v-for="person in members" :key="person.id" class="m-0 min-w-0 rounded-none border-0 border-b border-line px-0 pt-1 pb-3 wrap-anywhere">
       <legend class="pt-4 text-base">{{ person.name }}</legend>
       <p class="mt-0 mb-1 text-sm text-muted">{{ person.email }} · {{ person.approved ? 'Freigegeben' : 'Freigabe ausstehend' }}</p>
-      <FormField v-if="crewEnabled">Kategorie
-        <select :value="person.category || ''" :disabled="pending.has(memberKey(person, 'category'))"
-          @change="changeMember(person, 'category', { category: $event.target.value || null }, $event.target)">
-          <option value="">Nicht zugewiesen</option>
-          <option value="core">core · Rot</option>
-          <option value="ad_on">Ad on · Blau</option>
-          <option value="circle">circle · Grün</option>
-        </select>
-      </FormField>
+      <AppDropdown v-if="crewEnabled" class="my-3" label="Kategorie" :options="categories"
+        :model-value="person.category || ''" :disabled="pending.has(memberKey(person, 'category'))"
+        @update:model-value="value => changeMember(person, 'category', { category: value || null })" />
       <FormField v-if="crewEnabled && person.approved">Manuelle Crew-Punkte der laufenden Saison
         <input type="number" min="0" max="2147483647" step="1" required :value="person.race_points"
           :disabled="pending.has(memberKey(person, 'race_points'))"

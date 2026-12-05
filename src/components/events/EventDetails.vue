@@ -97,8 +97,8 @@ function toggleGuestGroup(index) {
   </div>
   <EventCarpools v-if="!event.cancelled" :key="event.id" :event="event" :member-id="memberId" :save="saveCarpool" />
   <div v-if="event.mine && !event.cancelled" class="mt-4 flex flex-wrap items-center gap-2">
-    <AppButton variant="primary" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
-    <AppButton variant="danger-plain"  :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
+    <AppButton variant="link" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
+    <AppButton variant="link" :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
   </div>
   <AppButton v-else-if="event.mine" variant="danger-plain" :disabled="busy" @click="$emit('remove')">Termin löschen</AppButton>
   <RsvpControls v-else-if="!event.cancelled" :event="event" @respond="$emit('respond', $event)" />

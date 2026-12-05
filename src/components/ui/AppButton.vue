@@ -4,6 +4,7 @@ const variants = {
   primary: 'bg-brand text-on-brand',
   soft: 'bg-control text-ink',
   plain: 'text-muted',
+  link: 'text-on-wash hover:underline',
   icon: 'w-11 shrink-0 bg-wash text-on-wash !px-0',
   danger: 'bg-danger text-on-brand',
   'danger-plain': 'text-danger'
