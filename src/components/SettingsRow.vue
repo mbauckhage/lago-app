@@ -6,7 +6,7 @@ defineProps({ label: String, description: String, icon: String });
 
 <template>
   <button type="button"
-    class="flex min-h-16 w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left hover:bg-control focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand">
+    class="flex min-h-16 w-full cursor-pointer items-center gap-3 panel-inset py-2.5 text-left hover:bg-control focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand">
     <slot>
       <span class="grid size-9 shrink-0 place-items-center rounded-[10px] bg-wash text-on-wash"><Icon :name="icon" /></span>
     </slot>

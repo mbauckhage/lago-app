@@ -50,11 +50,11 @@ async function confirm() {
 </script>
 
 <template>
-  <section v-if="ended" class="my-5 rounded-xl bg-surface p-3" aria-label="Anwesenheit">
+  <section v-if="ended" class="rounded-xl bg-surface py-4" aria-label="Anwesenheit">
     <h3 class="text-[17px] font-bold">{{ attendance && !editing ? 'Anwesenheit bestätigt' : 'Wer war tatsächlich dabei?' }}</h3>
     <template v-if="!editing">
       <p v-if="attendance" class="mt-1 mb-2 text-[13px] text-muted">{{ attendance.guestIds.length }} Gäste bestätigt</p>
-      <AppButton variant="soft" class="mt-2" @click="openList">{{ attendance ? 'Anwesenheit korrigieren' : 'Anwesenheit prüfen' }}</AppButton>
+      <AppButton variant="soft" class="mt-2" :shimmer="!attendance" @click="openList">{{ attendance ? 'Anwesenheit korrigieren' : 'Anwesenheit prüfen' }}</AppButton>
     </template>
     <form v-else @submit.prevent="confirm">
       <p class="mt-2 mb-2 text-[13px] text-muted">
@@ -73,7 +73,7 @@ async function confirm() {
       </p>
       <div class="flex flex-wrap gap-2">
         <AppButton v-if="stale" variant="soft" :disabled="saving" @click="openList">Aktuelle Auswahl laden</AppButton>
-        <AppButton v-else type="submit" :disabled="saving">{{ attendance ? 'Korrektur speichern' : 'Teilnahme bestätigen' }}</AppButton>
+        <AppButton v-else type="submit" :disabled="saving">Anwesenheit speichern</AppButton>
         <AppButton variant="plain" :disabled="saving" @click="editing = false">Abbrechen</AppButton>
       </div>
     </form>

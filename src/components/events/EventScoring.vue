@@ -63,11 +63,11 @@ async function save() {
 </script>
 
 <template>
-  <section class="mt-4 rounded-xl border border-line bg-panel p-3" aria-label="Crew-Punkte erfassen">
-    <AppButton v-if="!open" variant="soft" @click="load">{{ saved ? 'Teilnahme bearbeiten' : 'Teilnahme bestätigen' }}</AppButton>
-    <p v-if="saved" role="status" class="mt-2 text-sm text-muted">Crew-Punkte gespeichert.</p>
+  <section class="rounded-xl bg-surface py-4" aria-label="Anwesenheit">
+    <h3 class="text-[17px] font-bold">Wer war tatsächlich dabei?</h3>
+    <AppButton v-if="!open" variant="soft" class="mt-2" shimmer @click="load">Anwesenheit prüfen</AppButton>
+    <p v-if="saved" role="status" class="mt-2 text-sm text-muted">Anwesenheit gespeichert.</p>
     <template v-if="open">
-      <h3 class="m-0 text-base font-bold">Teilnahme bestätigen</h3>
       <p class="my-2 text-sm text-muted">Gastgeben gilt für einen Anlass zu Hause oder eine selbst ausgerichtete Feier. Fahrdienst gilt bei mindestens einer mitfahrenden Person.</p>
       <p v-if="error" role="alert" class="text-sm text-danger">{{ error }}</p>
       <p v-if="busy && !people" role="status" class="text-sm text-muted">Teilnahme wird geladen …</p>
@@ -84,7 +84,7 @@ async function save() {
         </div>
       </fieldset>
       <div class="mt-3 flex flex-wrap gap-2">
-        <AppButton v-if="people" variant="primary" :disabled="busy" @click="save">Punkte speichern</AppButton>
+        <AppButton v-if="people" variant="primary" :disabled="busy" @click="save">Anwesenheit speichern</AppButton>
         <AppButton v-if="error" variant="soft" :disabled="busy" @click="load">Neu laden</AppButton>
         <AppButton variant="plain" :disabled="busy" @click="open = false">Schliessen</AppButton>
       </div>

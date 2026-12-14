@@ -162,9 +162,9 @@ function submit() {
 </script>
 
 <template>
-  <section v-if="event.carpoolsOpen || plannedCars.length" class="mt-6 rounded-2xl bg-panel p-3" aria-label="Fahrgemeinschaften">
+  <section v-if="event.carpoolsOpen || plannedCars.length" class="rounded-2xl bg-panel panel-inset py-4" aria-label="Fahrgemeinschaften">
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h3 class="m-0 flex items-center gap-2 font-bold"><Icon name="car" /> Fahrgemeinschaften</h3>
+      <h3 class="m-0 font-bold">Fahrgemeinschaften</h3>
       <span v-if="cars.length" class="text-xs text-muted">{{ cars.length }} {{ cars.length === 1 ? 'Auto' : 'Autos' }} · {{ freeSeats }} frei</span>
     </div>
 
