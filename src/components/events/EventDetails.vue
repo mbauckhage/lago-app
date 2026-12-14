@@ -30,14 +30,15 @@ const deadline = computed(() => props.event.rsvpDeadline
 const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLocaleString(DateTime.DATETIME_MED));
 
 const guestGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(status => ({
+  color: ({ Going: '#93e6c2', Maybe: '#ffd18a', Declined: '#ffa9b3' })[status] ?? '#bdd4e3',
   label: status === null ? 'Offen' : props.responseLabel(status),
   guests: props.event.guests.filter(guest => guest.status === status)
 })));
-const selectedGroupIndex = ref(null);
+const selectedGroupIndex = ref(0);
 const selectedGroup = computed(() => guestGroups.value[selectedGroupIndex.value]);
 const guestListId = useId();
 
-watch(() => props.event.id, () => { selectedGroupIndex.value = null; });
+watch(() => props.event.id, () => { selectedGroupIndex.value = 0; });
 
 function toggleGuestGroup(index) {
   selectedGroupIndex.value = selectedGroupIndex.value === index ? null : index;
@@ -45,10 +46,10 @@ function toggleGuestGroup(index) {
 </script>
 
 <template>
-  <div :class="$slots.header ? 'grid gap-2 rounded-2xl bg-panel p-4' : 'grid gap-2'">
+  <div :class="$slots.header ? 'grid gap-2 rounded-2xl bg-panel panel-inset py-4' : 'grid gap-2'">
     <slot name="header" />
     <img v-if="event.photo" class="block rounded-xl h-[clamp(190px,52vw,305px)] w-full bg-wash object-cover" :src="event.photo" alt="">
-    <p class="flex flex-wrap items-center gap-x-1 text-[13px] leading-[1.4] text-muted">
+    <p class="m-0 flex flex-wrap items-center gap-x-1 text-[13px] leading-[1.4] text-muted">
       Organisiert von
       <template v-for="(host, index) in hosts" :key="host.id">
         <button type="button" class="min-h-8" :style="{ color: memberColor(host.id) }"
@@ -59,7 +60,7 @@ function toggleGuestGroup(index) {
     <div class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]">
       <Icon name="calendar" /> {{ labelDate(event.date) }} · {{ event.time }}<template v-if="event.endTime"> – {{ event.endDate === event.date ? '' : labelDate(event.endDate) + ' · ' }}{{ event.endTime }}</template>
     </div>
-    <p v-if="deadline" class="mt-2 text-[13px] leading-[1.4] text-muted">
+    <p v-if="deadline && !event.finished" class="m-0 text-[13px] leading-[1.4] text-muted">
       Antwort erbeten bis {{ formattedDeadline }}<template v-if="deadline <= DateTime.now()"> · Antworten sind weiterhin möglich</template>
     </p>
     <div v-if="event.place" class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]">
@@ -68,38 +69,55 @@ function toggleGuestGroup(index) {
     <div class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]">
       <Icon name="members" /> {{ personCount }} {{ personCount === 1 ? 'Person' : 'Personen' }}
     </div>
-    <p v-if="event.note" class="whitespace-pre-wrap wrap-anywhere">{{ event.note }}</p>
-    <p v-if="!event.mine && !event.cancelled" class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-[1.4] text-muted">
+    <p v-if="event.note" class="m-0 whitespace-pre-wrap wrap-anywhere">{{ event.note }}</p>
+    <p v-if="!event.mine && !event.cancelled && !event.finished" class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-[1.4] text-muted">
       Deine Antwort <strong :data-rsvp="event.status" class="rounded-lg bg-[var(--reply-fill,var(--color-wash))] px-2 py-1 text-xs text-[var(--reply-ink,var(--color-on-wash))]">{{ responseLabel(event.status) }}</strong>
     </p>
   </div>
-  <EventAttendance v-if="event.mine && !event.cancelled && event.attendanceEnd" :key="event.id"
+  <slot v-if="$slots.attendance" name="attendance" />
+  <EventAttendance v-else-if="event.mine && !event.cancelled && event.attendanceEnd" :key="event.id"
     :event="event" :save="saveAttendance" />
-  <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
-  <p v-if="!event.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
-  <div v-else class="mb-[18px]">
-    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Antworten nach Status">
-      <button v-for="(group, index) in guestGroups" :key="group.label" type="button"
-        class="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-surface px-2.5 text-xs font-bold text-muted hover:bg-control aria-pressed:bg-control aria-pressed:text-ink"
-        :aria-pressed="selectedGroupIndex === index" :aria-controls="guestListId" @click="toggleGuestGroup(index)">
-        {{ group.label }} <span class="tabular-nums text-on-wash">{{ group.guests.length }}</span>
-      </button>
+  <section class="rounded-2xl bg-panel panel-inset py-4" aria-label="Antwortübersicht">
+    <div class="mb-2 flex items-center justify-between gap-2">
+      <h3 class="text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
+      <span class="text-[13px] text-muted">{{ event.guests.length }} {{ event.guests.length === 1 ? 'Gast' : 'Gäste' }}</span>
     </div>
-    <div :id="guestListId" aria-live="polite">
-      <ul v-if="selectedGroup?.guests.length" :aria-label="selectedGroup.label" class="mt-1 flex list-none flex-wrap gap-x-4 p-0">
-        <li v-for="guest in selectedGroup.guests" :key="guest.id">
-          <button type="button" class="min-h-11 text-left text-[13px] wrap-anywhere hover:underline"
-            @click="$emit('profile', guest)">{{ guest.name }}</button>
-        </li>
-      </ul>
-      <p v-else-if="selectedGroup" class="mt-2 mb-0 text-[13px] text-muted">Keine Gäste in dieser Gruppe.</p>
+    <p v-if="!event.guests.length" class="m-0 text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
+    <div v-else>
+      <div aria-hidden="true" class="mt-5 mb-2 flex h-3 gap-[3px] overflow-hidden rounded-full">
+        <span v-for="group in guestGroups" v-show="group.guests.length" :key="group.label"
+          :style="{ flex: group.guests.length, backgroundColor: group.color }" />
+      </div>
+      <div class="grid grid-cols-4 gap-1" role="group" aria-label="Antworten nach Status">
+        <button v-for="(group, index) in guestGroups" :key="group.label" type="button"
+          class="flex flex-col items-center gap-1 border-b-2 border-transparent py-2 text-[13px] hover:bg-control aria-pressed:border-current aria-pressed:text-(--accent)"
+          :style="{ '--accent': group.color }" :aria-pressed="selectedGroupIndex === index"
+          :aria-controls="guestListId" @click="toggleGuestGroup(index)">
+          <strong class="text-2xl text-(--accent) tabular-nums">{{ group.guests.length }}</strong>
+          {{ group.label }}
+        </button>
+      </div>
+      <div :id="guestListId" aria-live="polite">
+        <ul v-if="selectedGroup?.guests.length" :aria-label="selectedGroup.label" class="mt-3 flex list-none flex-wrap gap-x-4 p-0">
+          <li v-for="guest in selectedGroup.guests" :key="guest.id">
+            <button type="button" class="flex min-h-11 items-center gap-2 text-left text-sm wrap-anywhere hover:underline"
+              @click="$emit('profile', guest)">
+              <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
+                :style="{ backgroundColor: selectedGroup.color }">{{ guest.name.trim().charAt(0).toUpperCase() }}</span>
+              {{ guest.name }}
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="selectedGroup" class="mt-2 mb-0 text-[13px] text-muted">Keine Gäste in dieser Gruppe.</p>
+      </div>
     </div>
-  </div>
+  </section>
   <EventCarpools v-if="!event.cancelled" :key="event.id" :event="event" :member-id="memberId" :save="saveCarpool" />
-  <div v-if="event.mine && !event.cancelled" class="mt-4 flex flex-wrap items-center gap-2">
-    <AppButton variant="link" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
-    <AppButton variant="link" :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
+  <div v-if="event.mine && !event.cancelled" class="panel-inset flex flex-wrap items-center gap-x-4 gap-y-2">
+    <AppButton variant="link" class="px-0!" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
+    <AppButton variant="link" class="px-0!" :disabled="busy" @click="$emit('cancel')">Termin absagen</AppButton>
   </div>
-  <AppButton v-else-if="event.mine" variant="danger-plain" :disabled="busy" @click="$emit('remove')">Termin löschen</AppButton>
-  <RsvpControls v-else-if="!event.cancelled" :event="event" @respond="$emit('respond', $event)" />
+  <AppButton v-else-if="event.mine" variant="danger-plain" class="panel-inset justify-self-start" :disabled="busy" @click="$emit('remove')">Termin löschen</AppButton>
+  <RsvpControls v-else-if="!event.cancelled && !event.finished" class="mt-0! [--rsvp-background:color-mix(in_srgb,var(--color-surface),black_15%)]"
+    :event="event" @respond="$emit('respond', $event)" />
 </template>

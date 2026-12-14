@@ -48,6 +48,18 @@
   legend { @apply text-[13px] font-bold; }
 }
 
+@utility page-gutter {
+  padding-inline: 1.25rem;
+
+  @media (max-width: 360px) {
+    padding-inline: 1rem;
+  }
+}
+
+@utility panel-inset {
+  padding-inline: 1rem;
+}
+
 .app-header-content {
   --status-bar-clearance: 0px;
   min-height: calc(80px + env(safe-area-inset-top, 0px) + var(--status-bar-clearance));

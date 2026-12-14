@@ -260,9 +260,9 @@ app.get('/api/members', async req => {
       coalesce(sum(result.points) FILTER (WHERE result.outcome='no_show'),0)::double precision AS no_show,
       coalesce((SELECT points FROM crew_race_points WHERE member_id=m.id AND season=${raceYear}),0)::double precision AS manual,
       coalesce(sum(result.points),0) AS event_total
-    FROM crew_event_results result
+    FROM crew_effective_event_results result
     JOIN events e ON e.id=result.event_id
-    WHERE result.member_id=m.id AND NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)<=now()
+    WHERE result.member_id=m.id
       AND extract(year FROM e.starts_at AT TIME ZONE 'Europe/Zurich')=${raceYear}
   ) race ON EXISTS (
     SELECT 1 FROM group_members gm JOIN group_members own ON own.group_name=gm.group_name AND own.member_id=$1
@@ -305,7 +305,7 @@ app.get('/api/events', async req => {
         FROM event_carpool_requests r JOIN event_carpool_members m USING (event_id, member_id)
         WHERE r.event_id=e.id
       ) ELSE '[]'::json END AS "carpoolRequests",
-      ${crewEnabled ? '(SELECT points FROM crew_event_results WHERE event_id=e.id AND member_id=$1 AND NOT e.cancelled) AS race_award,' : ''}
+      ${crewEnabled ? '(SELECT points FROM crew_effective_event_results WHERE event_id=e.id AND member_id=$1) AS race_award,' : ''}
       ARRAY(SELECT id FROM lago_groups WHERE id=ANY(e.groups)) AS active_groups, h.name AS host, h.photo AS host_photo, s.status,
       EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=e.id AND eh.member_id=$1) AS mine,
       (SELECT json_build_object('revision', a.revision, 'confirmed', a.confirmed, 'guestIds', a.guest_ids, 'hostIds', a.host_ids,
@@ -337,7 +337,7 @@ app.get('/api/events', async req => {
     const end = ends_at && DateTime.fromJSDate(ends_at, { zone });
     const rsvp = rsvp_deadline && DateTime.fromJSDate(rsvp_deadline, { zone });
     return {
-      ...event, host_id, date: start.toISODate(), time: start.toFormat('HH:mm'),
+      ...event, host_id, finishesAt: (end ?? start).toMillis(), date: start.toISODate(), time: start.toFormat('HH:mm'),
       endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'), rsvpDeadline: rsvp?.toFormat("yyyy-MM-dd'T'HH:mm") ?? null,
       ...(event.mine ? { people, groups: active_groups, attendance, attendanceEnd: end?.toISO() } : {})
     };
@@ -542,7 +542,7 @@ app.put('/api/events/:id/rsvp', async req => {
   const { rowCount } = await db.query(`
     INSERT INTO responses (event_id,member_id,status)
     SELECT e.id,$2,$3 FROM events e JOIN event_guests g ON g.event_id=e.id AND g.member_id=$2
-    WHERE e.id=$1 AND NOT e.cancelled FOR UPDATE OF e
+    WHERE e.id=$1 AND NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)>clock_timestamp() FOR UPDATE OF e
     ON CONFLICT (event_id,member_id) DO UPDATE SET status=excluded.status`, [id, user.id, status]);
   if (!rowCount) throw missing();
   return { saved: true };

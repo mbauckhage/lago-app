@@ -21,7 +21,7 @@ test('live invitations, group permissions and access removal across sessions', {
     url.searchParams.set('options', '-c search_path=' + schema);
     server = spawn(process.execPath, ['server/index.js'], { env: {
       ...process.env, DATABASE_URL: url.href, HOST: '127.0.0.1', PORT: '0',
-      LAGO_ADMIN_EMAIL: '', LAGO_ADMIN_PASSWORD: '', LAGO_DEV_SEED: 'false'
+      LAGO_ADMIN_EMAIL: '', LAGO_ADMIN_PASSWORD: '', LAGO_DEV_SEED: 'false', LAGO_CREW_ENABLED: 'true'
     }, stdio: ['ignore', 'pipe', 'inherit'] });
     let origin;
     for await (const line of createInterface({ input: server.stdout })) {
@@ -127,6 +127,38 @@ test('live invitations, group permissions and access removal across sessions', {
     assert.equal(profile.name, 'Updated Name');
     assert.equal(profile.email_updates, false);
     assert.equal(profile.push_updates, false);
+
+    await db.query("INSERT INTO group_members VALUES ('Lago Nostre',1),('Lago Nostre',2) ON CONFLICT DO NOTHING");
+    await db.query('UPDATE members SET admin=true WHERE id=2');
+    assert.equal((await api(0, '/events', 'POST', { ...event, people: [2, 3], groups: [] })).status, 201);
+    const review = '/events/3/crew-scoring';
+    assert.equal((await api(1, '/events/3/rsvp', 'PUT', { status: 'Going' })).status, 200);
+    assert.equal((await api(2, '/events/3/rsvp', 'PUT', { status: 'Maybe' })).status, 200);
+    assert.equal((await api(0, review)).status, 409);
+    assert.equal((await feed(1)).race_award, null);
+
+    await db.query("UPDATE events SET starts_at=now()-interval '2 minutes',ends_at=now()-interval '1 second' WHERE id=3");
+    assert.equal((await feed(1)).finished, true);
+    assert.equal((await feed(1)).race_award, 5);
+    assert.equal((await feed(2)).race_award, null);
+    assert.equal((await api(1, '/events/3/rsvp', 'PUT', { status: 'Declined' })).status, 404);
+    assert.equal((await api(1, review)).status, 404);
+    const { revision, people } = await (await api(0, review)).json();
+    assert.deepEqual(people.filter(person => person.outcome).map(person => [person.id, person.outcome]), [[2, 'attended']]);
+    assert.equal((await api(1, review, 'PUT', { revision, results: [] })).status, 404);
+    const confirmed = await api(0, review, 'PUT', { revision, results: [{ id: 2, outcome: 'attended', drove: false }] });
+    assert.equal(confirmed.status, 200);
+    const { revision: confirmedRevision } = await confirmed.json();
+    assert.deepEqual((await feed(0)).attendance.guestIds, [2]);
+    const profilePoints = async id => (await api(0, '/members/' + id + '/points')).json();
+    assert.equal((await profilePoints(2)).attendance, 1);
+    assert.equal((await profilePoints(1)).hosting, 1);
+
+    assert.equal((await api(0, review, 'PUT', { revision: confirmedRevision, results: [] })).status, 200);
+    assert.equal((await feed(1)).race_award, null);
+    assert.equal((await profilePoints(2)).attendance, 0);
+    assert.ok((await (await api(0, review)).json()).people.every(person => !person.outcome));
+
   } finally {
     streams.abort();
     if (server && server.exitCode === null && !server.signalCode) {

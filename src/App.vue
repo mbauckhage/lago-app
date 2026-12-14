@@ -279,6 +279,8 @@ const whatsNewEligible = computed(() => ready.value && !showOpening.value && !bu
   && !error.value && !pushOccupied.value && !modalOpen.value && !fullPage.value
   && !requestedMembers && tab.value === 'Feed');
 const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
+const widePage = computed(() => crewDetailPage.value || displayedProfile.value
+  || (!fullPage.value && me.value?.approved && (tab.value === 'Calendar' || settingsPage.value === 'overview')));
 const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
 const crewMembers = computed(() => (crewRoster.value?.members ?? [])
   .filter(person => person.groups.includes(activeCrewId.value)));
@@ -417,7 +419,7 @@ async function updateFeed() {
   if (!chatEvent.value) chatId.value = null;
 }
 
-watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.status).length : 0,
+watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.finished && !event.status).length : 0,
   count => { void updateAppBadge(count); }, { immediate: true });
 
 watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
@@ -444,6 +446,14 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
       } else retry = setTimeout(refresh, 3000);
     }
   }
+  const stopFinishWatch = watch(confirmedEvents, (rows, previous, onCleanup) => {
+    const nextFinish = rows.reduce((next, event) => event.finished || event.cancelled
+      ? next : Math.min(next, event.finishesAt), Infinity);
+    if (!Number.isFinite(nextFinish)) return;
+    const delay = Math.min(Math.max(nextFinish - Date.now(), 1000), 2147483647);
+    const timer = setTimeout(refresh, delay);
+    onCleanup(() => clearTimeout(timer));
+  }, { immediate: true });
   const resume = () => { if (!document.hidden) refresh(); };
   source.onmessage = refresh;
   const refreshRole = async () => {
@@ -459,6 +469,7 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
     pendingEventChanges.clear();
     eventWrites.clear();
     source.close();
+    stopFinishWatch();
     clearTimeout(retry);
     document.removeEventListener('visibilitychange', resume);
     window.removeEventListener('online', resume);
@@ -799,7 +810,7 @@ function deleteCancelledEvent() {
 }
 
 function rsvp(event, status) {
-  if (event.mine || event.cancelled || event.status === status) return;
+  if (event.mine || event.cancelled || event.finished || event.status === status) return;
   error.value = '';
   sheetError.value = '';
   queueEventChange(event.id, { status }, () => api('/events/' + event.id + '/rsvp', 'PUT', { status }),
@@ -895,14 +906,14 @@ function resetCalendar() {
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
       <img v-if="!settingsOpen" :src="headerGif" alt="" width="660" height="246"
         class="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-[center_65%] opacity-30 motion-reduce:hidden">
-      <div v-if="settingsOpen" class="app-header-content mx-auto grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-5 pb-2 max-[360px]:px-3.5"
+      <div v-if="settingsOpen" class="app-header-content mx-auto grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 page-gutter pb-2"
         :class="settingsPage === 'overview' ? 'max-w-[960px]' : 'max-w-[580px]'">
         <AppButton variant="plain" class="!px-0" aria-label="Zurück"
           @click="backFromSettings"><Icon name="prev" /></AppButton>
         <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
       </div>
-      <div v-else class="app-header-content mx-auto w-full px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
-        :class="crewDetailPage ? 'max-w-[960px]' : 'max-w-[580px]'">
+      <div v-else class="app-header-content mx-auto w-full page-gutter flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
+        :class="widePage ? 'max-w-[960px]' : 'max-w-[580px]'">
         <span data-install-focus tabindex="-1" class="min-w-0 wrap-anywhere text-[25px] font-[780] tracking-[-.04em]">{{ crewDetailPage ? activeCrew.name : headerTitle }}</span>
         <button v-if="crewDetailPage" type="button"
           class="ms-3 min-h-11 shrink-0 text-sm text-muted underline decoration-current/50 underline-offset-2 hover:decoration-current"
@@ -928,9 +939,9 @@ function resetCalendar() {
     <main ref="content" v-horizontal-swipe="mainSwipe" class="overflow-auto overscroll-contain"
       :class="[mainSwipe && '[touch-action:pan-y_pinch-zoom]', !crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')]">
       <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : [
-        'px-5 max-[360px]:px-3.5',
+        'page-gutter',
         (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full',
-        (crewDetailPage || displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]'
+        widePage ? 'max-w-[960px]' : 'max-w-[580px]'
       ]">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
@@ -966,12 +977,16 @@ function resetCalendar() {
 
         <template v-else-if="detailEventId !== null">
           <AppButton variant="plain" class="mb-2 !pl-0" @click="closeEventDetails"><Icon name="prev" /> Zurück</AppButton>
-          <article v-if="detailEvent" class="min-w-0">
+          <article v-if="detailEvent" class="grid min-w-0 gap-4">
             <EventDetails :event="detailEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
               :member-id="me.id" :save-carpool="selection => saveCarpool(detailEvent.id, selection)"
               :save-attendance="selection => saveAttendance(detailEvent, selection)"
               @profile="showMember" @edit="editEvent(detailEvent)" @cancel="confirmCancel(detailEvent)"
               @remove="confirmEventDeletion(detailEvent)" @respond="rsvp(detailEvent, $event)">
+              <template v-if="crewEnabled" #attendance>
+                <EventScoring v-if="detailEvent.mine && detailEvent.finished && !detailEvent.cancelled"
+                  :key="detailEvent.id" :event-id="detailEvent.id" :api="api" />
+              </template>
               <template #header>
                 <header class="flex items-start justify-between gap-2">
                   <h1 ref="detailHeading" tabindex="-1" class="m-0 min-w-0 pt-1 text-[23px] wrap-anywhere">{{ detailEvent.title }}</h1>
@@ -979,11 +994,9 @@ function resetCalendar() {
                 </header>
               </template>
             </EventDetails>
-            <p v-if="crewEnabled && !detailEvent.cancelled && detailEvent.finished && detailEvent.race_award != null" class="mt-3 text-sm text-muted">
+            <p v-if="crewEnabled && !detailEvent.cancelled && detailEvent.finished && detailEvent.race_award != null" class="panel-inset m-0 text-sm text-muted">
               Deine Crew-Punkte für diesen Termin: {{ detailEvent.race_award > 0 ? '+' : '' }}{{ detailEvent.race_award }}
             </p>
-            <EventScoring v-if="crewEnabled && (detailEvent.mine || me.admin) && detailEvent.finished && !detailEvent.cancelled"
-              :key="detailEvent.id" :event-id="detailEvent.id" :api="api" />
           </article>
           <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
         </template>
@@ -1052,13 +1065,13 @@ function resetCalendar() {
             </div>
             <div class="grid items-start gap-4" :class="{ 'md:grid-cols-2': me.admin }">
               <section class="overflow-hidden rounded-2xl border border-line bg-panel">
-                <h2 class="m-0 border-b border-line px-3.5 py-2.5 text-sm font-bold">Persönlich</h2>
+                <h2 class="m-0 border-b border-line panel-inset py-2.5 text-sm font-bold">Persönlich</h2>
                 <div class="divide-y divide-line">
                   <SettingsRow v-for="row in personalSettings" :key="row.id" :label="row.label" :description="row.description" :icon="row.icon" @click="showSettings(row.id)" />
                 </div>
               </section>
               <section v-if="me.admin" class="overflow-hidden rounded-2xl border border-line bg-panel">
-                <h2 class="m-0 border-b border-line px-3.5 py-2.5 text-sm font-bold">Verwaltung</h2>
+                <h2 class="m-0 border-b border-line panel-inset py-2.5 text-sm font-bold">Verwaltung</h2>
                 <div class="divide-y divide-line">
                   <SettingsRow v-for="row in adminSettings" :key="row.id" :label="row.label" :description="row.description" :icon="row.icon" @click="showSettings(row.id)" />
                 </div>
@@ -1129,7 +1142,7 @@ function resetCalendar() {
     </main>
 
     <nav v-if="me?.approved && !fullPage" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
-      <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
+      <div class="mx-auto w-full max-w-[580px] page-gutter flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
           @click="tab = name; if (name === 'Chat') showChatInbox(); if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>

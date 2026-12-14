@@ -470,3 +470,15 @@ CREATE TABLE IF NOT EXISTS crew_event_results (
 );
 
 CREATE INDEX IF NOT EXISTS crew_event_results_member ON crew_event_results(member_id);
+
+-- A saved review replaces the automatic awards, including a review with no results.
+CREATE OR REPLACE VIEW crew_effective_event_results AS
+SELECT result.event_id, result.member_id, result.outcome, result.drove, result.points
+FROM crew_event_results result JOIN events e ON e.id=result.event_id
+WHERE NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)<=now()
+UNION ALL
+SELECT r.event_id, r.member_id, 'attended', false, 5
+FROM responses r JOIN events e ON e.id=r.event_id
+JOIN event_guests g ON g.event_id=r.event_id AND g.member_id=r.member_id
+WHERE r.status='Going' AND e.race_score_revision=0
+  AND NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)<=now();
