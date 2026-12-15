@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memberEvents } from '../src/member-events.js';
+import { overviewEvents } from '../src/overview-events.js';
 
 const events = [
   { id: 3, host_id: 7, guests: [{ id: 7 }], cancelled: true },
@@ -17,4 +18,22 @@ test('all events include invitations regardless of response without duplicating 
 test('unknown and unselected members have no visible events', () => {
   assert.deepEqual(memberEvents(events, 10, 'all'), []);
   assert.deepEqual(memberEvents(events, null, 'own'), []);
+});
+
+test('the overview shows the most recently started running event first, then upcoming events', () => {
+  const scheduled = [
+    { id: 1, startsAt: 300, finished: false },
+    { id: 2, startsAt: 40, finished: true },
+    { id: 3, startsAt: 80, finished: false },
+    { id: 4, startsAt: 100, finished: false },
+    { id: 5, startsAt: 200, finished: false }
+  ];
+  assert.deepEqual(overviewEvents(scheduled, 100).map(event => event.id), [4, 3, 5, 1]);
+  assert.deepEqual(scheduled.map(event => event.id), [1, 2, 3, 4, 5]);
+});
+
+test('past events remain under all events, including past hosted events', () => {
+  const past = { id: 4, host_id: 7, guests: [], finished: true };
+  assert.deepEqual(memberEvents([past, ...events], 7, 'all').map(event => event.id), [4, 3, 2, 1]);
+  assert.deepEqual(memberEvents([past, ...events], 7, 'own').map(event => event.id), [3]);
 });
