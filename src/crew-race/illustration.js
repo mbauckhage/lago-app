@@ -11,7 +11,25 @@ function ellipse(x,y,a,b,color){g.fillStyle=color;g.beginPath();g.ellipse(x,y,a,
 function rect(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h)}
 function line(points,c,w){g.strokeStyle=c;g.lineWidth=w;g.lineCap='round';g.lineJoin='round';g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.stroke()}
 function poly(p,c){g.beginPath();p.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fillStyle=c;g.fill()}
-function caption(x,y,s){g.font='bold 14px system-ui';g.textAlign='center';let w=g.measureText(s).width;g.fillStyle='#173b40';g.beginPath();g.roundRect(x-w/2-9,y-14,w+18,23,6);g.fill();g.fillStyle='#ffefce';g.fillText(s,x,y+2)}
+const mapLabels = [];
+function caption(x, y, label) {
+  g.font = 'bold 14px system-ui';
+  g.textAlign = 'center';
+  const lines = label.split('\n');
+  const lineHeight = 16;
+  const extraHeight = (lines.length - 1) * lineHeight;
+  const width = Math.max(...lines.map(text => g.measureText(text).width)) + 18;
+  const height = 23 + extraHeight;
+  const left = x - width / 2;
+  const top = y - 14 - extraHeight / 2;
+  mapLabels.push({ left, right: left + width, top, bottom: top + height });
+  g.fillStyle = '#173b40';
+  g.beginPath();
+  g.roundRect(left, top, width, height, 6);
+  g.fill();
+  g.fillStyle = '#ffefce';
+  lines.forEach((text, index) => g.fillText(text, x, top + 16 + index * lineHeight));
+}
 // Shared projection for the illustration and the race route.
 const project=([lon,lat])=>[80+(lon-5.95)*310,85+(47.80-lat)*442];
 // BFS / GEOSTAT, 2021, distributed by Swiss Maps. WGS84 polygon rings.
@@ -45,35 +63,72 @@ const lakePolygons=[
 ];
 const border=countryRings.map(ring=>ring.map(project));
 const home=project([8.815,47.226]), island=project([8.782,47.219]), dock=project([8.780,47.204]);
-const zurich=project([8.54,47.38]), fiesch=project([8.13,46.40]), tenero=project([8.85,46.17]);
+const zurich=project([8.54,47.38]), fiesch=project([8.13,46.40]);
+const tenero = project(showCityStages ? [8.882, 46.182] : [8.85, 46.17]);
 const scuol=project([10.30,46.795]), sent=project([10.336,46.817]), bendel=project([9.14,47.28]);
 const luzern = project([8.307, 47.052]), bern = project([7.447, 46.948]);
 const lausanne = project([6.633, 46.522]), stGallen = project([9.377, 47.424]);
+const klosters = project([9.884, 46.856]), sagliains = project([10.096, 46.762]);
 const via=(...coords)=>coords.map(project);
 const corners=[
   home, ...via([8.801,47.221],[8.790,47.217]), island, ...via([8.774,47.215]), dock,
-  // Left bank, Zürich, A1 via the Mittelland and A12 to Lake Geneva.
+  // Left bank to Zürich, then across the Mittelland to Lake Geneva.
   ...via([8.758,47.200],[8.714,47.201],[8.674,47.204],[8.641,47.220],[8.604,47.245],[8.577,47.263],[8.554,47.291],[8.536,47.307],[8.535,47.338]), zurich,
   ...(showCityStages ? [
-    ...via([8.52,47.35],[8.50,47.31],[8.46,47.275],[8.45,47.22],[8.42,47.17],[8.38,47.145],[8.33,47.11],[8.315,47.081]), luzern,
-    ...via([8.28,47.067],[8.22,47.10],[8.155,47.117],[8.105,47.155],[8.08,47.18],[7.96,47.20],[7.80,47.215],[7.67,47.19],
-      [7.58,47.12],[7.52,47.055],[7.48,46.985]), bern,
-    ...via([7.40,46.942],[7.29,46.91],[7.17,46.892],[7.075,46.84],[6.98,46.805],[6.90,46.78],[6.815,46.71],[6.75,46.64],
-      [6.72,46.59],[6.67,46.555]), lausanne,
-    ...via([6.67,46.515],[6.72,46.504],[6.78,46.501],[6.826,46.489],[6.867,46.47],[6.903,46.453],[6.916,46.439])
+    ...via([8.49,47.36],[8.41,47.31],[8.38,47.25],[8.41,47.20],[8.43,47.16],[8.38,47.115],[8.32,47.09]), luzern,
+    ...via([8.26,47.054],[8.19,47.08],[8.165,47.12],[8.095,47.164],[7.99,47.188],[7.88,47.214],
+      [7.77,47.202],[7.67,47.158],[7.585,47.145],[7.55,47.09],[7.51,47.018]), bern,
+    ...via([7.37,46.935],[7.27,46.947],[7.17,46.923],[7.10,46.868],[7.02,46.845],[6.905,46.81],
+      [6.84,46.76],[6.829,46.703],[6.77,46.66],[6.69,46.633],[6.629,46.586]), lausanne,
+    ...via([6.68,46.522],[6.75,46.517],[6.818,46.50],[6.863,46.476],[6.905,46.45],[6.916,46.439])
   ] : via([8.508,47.394],[8.460,47.405],[8.390,47.422],[8.327,47.434],[8.29,47.409],[8.21,47.39],[8.1,47.385],[7.998,47.326],[7.895,47.32],[7.79,47.259],[7.665,47.206],[7.56,47.10],[7.51,47.06],[7.47,46.974],[7.40,46.95],[7.30,46.89],[7.17,46.81],[7.085,46.78],[7.035,46.70],[7.05,46.62],[7.03,46.60],[6.98,46.55],[6.89,46.50],[6.88,46.474],[6.91,46.44])),
   ...via([6.925,46.41],[6.92,46.36],[6.97,46.31],[7.00,46.23],[7.02,46.16],[7.07,46.12]),
   // Rhône valley, Goms and the Nufenen road into Val Bedretto.
   ...via([7.14,46.14],[7.23,46.19],[7.36,46.22],[7.49,46.25],[7.56,46.29],[7.67,46.30],[7.8,46.31],[7.88,46.30],[7.99,46.32],[8.04,46.34],[8.08,46.36]), fiesch,
-  ...via([8.17,46.42],[8.215,46.45],[8.25,46.48],[8.31,46.50],[8.35,46.49],[8.367,46.483],[8.362,46.477],[8.38,46.475],[8.377,46.469],[8.397,46.465],[8.389,46.460],[8.410,46.452],[8.394,46.449],[8.425,46.461],[8.46,46.48],[8.51,46.49],[8.60,46.525],[8.635,46.52],[8.69,46.49],[8.76,46.485],[8.80,46.48],[8.83,46.45],[8.86,46.41],[8.91,46.36],[8.97,46.34],[9.00,46.28],[9.02,46.23],[8.985,46.188],[8.94,46.17],[8.90,46.18]), tenero,
-  // Magadino plain, Mesolcina, San Bernardino and the Julier road.
-  ...via([8.88,46.155],[8.94,46.155],[9.00,46.18],[9.04,46.20],[9.06,46.23],[9.13,46.24],[9.16,46.27],[9.20,46.30],[9.22,46.35],[9.20,46.40],[9.19,46.46],[9.18,46.48],[9.171,46.486],[9.178,46.49],[9.163,46.494],[9.171,46.499],[9.17,46.51],[9.19,46.53],[9.20,46.55],[9.25,46.55],[9.32,46.55],[9.37,46.55],[9.42,46.54],[9.45,46.56],[9.43,46.60],[9.45,46.65],[9.44,46.69],[9.48,46.67],[9.54,46.66],[9.58,46.66],[9.56,46.62],[9.60,46.59],[9.62,46.56],[9.65,46.52],[9.66,46.47],[9.69,46.47],[9.71,46.46],[9.73,46.47],[9.75,46.47],[9.77,46.46],[9.80,46.47],[9.795,46.475],[9.81,46.478],[9.80,46.484],[9.84,46.49],[9.88,46.53],[9.92,46.57],[9.96,46.60],[10.03,46.64],[10.09,46.70],[10.08,46.75],[10.11,46.77],[10.15,46.77],[10.20,46.775],[10.25,46.78]), scuol, sent,
-  // Descend from Sent at Crusch, return along the Inn, then turn onto Flüela.
-  ...via([10.357,46.824],[10.369,46.827],[10.353,46.815],[10.315,46.798],[10.29,46.792],[10.25,46.776],[10.20,46.771],[10.15,46.765],[10.11,46.765],[10.08,46.752],[10.055,46.75],[10.046,46.756],[10.048,46.750],[10.024,46.749],[9.993,46.746],[9.968,46.75],[9.947,46.765],[9.916,46.779],[9.865,46.81],[9.855,46.835],[9.885,46.87],[9.88,46.89],[9.82,46.91],[9.77,46.91],[9.70,46.94],[9.64,46.97],[9.56,46.98],[9.51,47.04]),
+  ...(showCityStages ? via([8.17,46.42],[8.22,46.457],[8.28,46.492],[8.34,46.503],[8.40,46.484],
+    [8.46,46.488],[8.51,46.508],[8.56,46.544],[8.61,46.55],[8.65,46.529])
+    : via([8.17,46.42],[8.215,46.45],[8.25,46.48],[8.31,46.50],[8.35,46.49],[8.367,46.483],[8.362,46.477],
+      [8.38,46.475],[8.377,46.469],[8.397,46.465],[8.389,46.460],[8.410,46.452],[8.394,46.449],
+      [8.425,46.461],[8.46,46.48],[8.51,46.49],[8.60,46.525],[8.635,46.52])),
+  ...via([8.69,46.49],[8.76,46.485],[8.80,46.48]),
   ...(showCityStages ? [
-    ...via([9.52,47.09],[9.51,47.14],[9.54,47.19],[9.58,47.24],[9.59,47.30],[9.57,47.34],[9.53,47.385],[9.48,47.415],[9.43,47.425]), stGallen,
-    ...via([9.33,47.417],[9.29,47.397],[9.252,47.379],[9.21,47.367],[9.177,47.335],[9.158,47.303])
-  ] : via([9.48,47.09],[9.46,47.14],[9.40,47.15],[9.35,47.20],[9.31,47.20],[9.26,47.21],[9.20,47.22],[9.17,47.24],[9.13,47.26])), bendel,
+    ...via([8.855,46.445],[8.911,46.421],[8.918,46.378],[8.885,46.346],[8.856,46.310],
+      [8.870,46.276],[8.897,46.247],[8.880,46.224],[8.873,46.201]), tenero,
+    ...via([8.907,46.160],[8.937,46.150],[8.984,46.162],[9.012,46.188],[9.045,46.207],
+      [9.097,46.224],[9.130,46.250],[9.124,46.270],[9.150,46.299],[9.180,46.323],[9.205,46.35])
+  ] : [
+    ...via([8.83,46.45],[8.86,46.41],[8.91,46.36],[8.97,46.34],[9.00,46.28],[9.02,46.23],
+      [8.985,46.188],[8.94,46.17],[8.90,46.18]), tenero,
+    ...via([8.88,46.155],[8.94,46.155],[9.00,46.18],[9.04,46.20],[9.06,46.23],
+      [9.13,46.24],[9.16,46.27],[9.20,46.30],[9.22,46.35])
+  ]),
+  // Magadino plain, Mesolcina, San Bernardino and the Julier road.
+  ...via([9.20,46.40],[9.19,46.46],[9.18,46.48],[9.171,46.486],[9.178,46.49],[9.163,46.494],[9.171,46.499],[9.17,46.51],[9.19,46.53],[9.20,46.55],[9.25,46.55],[9.32,46.55],[9.37,46.55],[9.42,46.54],[9.45,46.56],[9.43,46.60],[9.45,46.65],[9.44,46.69],[9.48,46.67],[9.54,46.66],[9.58,46.66],[9.56,46.62],[9.60,46.59],[9.62,46.56],[9.65,46.52],[9.66,46.47],[9.69,46.47],[9.71,46.46],[9.73,46.47],[9.75,46.47],[9.77,46.46],[9.80,46.47],[9.795,46.475],[9.81,46.478],[9.80,46.484]),
+  ...via([9.84,46.49],[9.88,46.53],[9.92,46.57],[9.96,46.60],[10.03,46.64]),
+  ...(showCityStages ? [
+    // Sweep in from the south, loop around Sent, then return above the approach.
+    ...via([10.072,46.676],[10.117,46.694],[10.167,46.696],[10.206,46.714],
+      [10.232,46.738],[10.244,46.764],[10.260,46.784],[10.278,46.793]), scuol,
+    ...via([10.329,46.801]), sent, ...via([10.355,46.828],[10.342,46.841],
+      [10.310,46.854],[10.272,46.850],[10.232,46.833],[10.190,46.810],
+      [10.150,46.794],[10.125,46.775]),
+    sagliains, ...via([10.024,46.79],[9.95,46.823]), klosters,
+    ...via([9.85,46.877],[9.839,46.896])
+  ] : [
+    ...via([10.09,46.70],[10.08,46.75],[10.11,46.77],[10.15,46.77],[10.20,46.775],[10.25,46.78]),
+    scuol, sent, ...via([10.357,46.824],[10.369,46.827],[10.353,46.815],[10.315,46.798],
+      [10.29,46.792],[10.25,46.776],[10.20,46.771],[10.15,46.765],[10.11,46.765],
+      [10.08,46.752],[10.055,46.75],[10.046,46.756],[10.048,46.750],[10.024,46.749],
+      [9.993,46.746],[9.968,46.75],[9.947,46.765],[9.916,46.779],[9.865,46.81],[9.855,46.835],
+      [9.885,46.87],[9.88,46.89])
+  ]),
+  ...via([9.82,46.91],[9.77,46.91],[9.70,46.94],[9.64,46.97]),
+  ...(showCityStages ? [
+    // Stay well west of the Rhine border before swinging back towards St. Gallen.
+    ...via([9.55,46.967],[9.465,46.992],[9.422,47.04],[9.405,47.10],[9.41,47.155],[9.425,47.205],
+      [9.445,47.257],[9.442,47.308],[9.465,47.359],[9.443,47.402]), stGallen,
+    ...via([9.315,47.435],[9.26,47.423],[9.216,47.393],[9.185,47.353],[9.14,47.329],[9.117,47.303])
+  ] : via([9.56,46.98],[9.51,47.04],[9.48,47.09],[9.46,47.14],[9.40,47.15],[9.35,47.20],[9.31,47.20],[9.26,47.21],[9.20,47.22],[9.17,47.24],[9.13,47.26])), bendel,
   ...via([9.12,47.265],[9.09,47.275],[9.08,47.245],[9.065,47.235],[9.04,47.225],[9.01,47.224],[8.98,47.216],[8.94,47.22],[8.89,47.23],[8.85,47.23],[8.833,47.229])
 ];
 const dockIndex=corners.indexOf(dock);
@@ -82,6 +137,16 @@ for(let i=0;i<corners.length;i++){let [a,b,c,d]=[-1,0,1,2].map(j=>corners[(i+j+c
 length+=Math.hypot(path[0][0]-path.at(-1)[0],path[0][1]-path.at(-1)[1]);path.push(path[0]);dist.push(length);
 function pose(progress){let s=Math.min(1,Math.max(0,progress))*length,l=0,r=dist.length-1;while(r-l>1){let m=(l+r)>>1;if(dist[m]<=s)l=m;else r=m}let [x,y]=path[l],dx=path[r][0]-x,dy=path[r][1]-y,t=(s-dist[l])/(dist[r]-dist[l]);return{x:x+t*dx,y:y+t*dy,a:Math.atan2(dy,dx)}}
 const waterEnd=dist[dockIndex*32]/length;
+const railStartIndex = corners.indexOf(sagliains) * 32;
+const railEndIndex = corners.indexOf(klosters) * 32;
+const railStart = showCityStages ? dist[railStartIndex] / length : 0;
+const railEnd = showCityStages ? dist[railEndIndex] / length : 0;
+const stationApproach = 28 / length;
+const vereina = showCityStages ? {
+  start: railStart - stationApproach,
+  end: railEnd + stationApproach,
+  ...pose((railStart + railEnd) / 2)
+} : null;
 const meadow='#adc58c', ink='#344f49';
 for(let i=0;i<3500;i++){let x=rand()*1600,y=rand()*1000;rect(x,y,1+rand()*2,1,'rgba(255,255,255,.08)')}
 function traceRings(rings){
@@ -95,6 +160,52 @@ line(border[0],'#c7bda2',8);
 traceRings(border);g.fillStyle=meadow;g.fill('evenodd');
 g.save();g.clip('evenodd');
 for(let i=0;i<2800;i++){let x=rand()*1600,y=rand()*1000;line([[x,y],[x+3,y-1]],'#95b37d',1)}
+if (showCityStages) {
+  const woodlands = [
+    [[6.47, 46.67], 55, 25, -0.82],
+    [[6.91, 46.98], 63, 26, -0.72],
+    [[7.43, 47.28], 67, 27, -0.35],
+    [[7.74, 46.98], 61, 36, -0.31],
+    [[8.04, 47.36], 53, 28, 0.18],
+    [[8.65, 47.09], 67, 35, 0.42],
+    [[9.25, 47.31], 47, 28, -0.42],
+    [[9.72, 46.88], 55, 33, 0.25],
+    [[8.68, 46.31], 56, 29, -0.38]
+  ];
+  for (const [location, width, height, angle] of woodlands) {
+    g.save();
+    g.translate(...project(location));
+    g.rotate(angle);
+
+    const outline = Array.from({ length: 12 }, (_, index) => {
+      const bearing = index * TAU / 12;
+      const radius = 1 + 0.13 * Math.sin(3 * bearing + angle) + 0.08 * Math.cos(5 * bearing);
+      return [width * radius * Math.cos(bearing), height * radius * Math.sin(bearing)];
+    });
+    g.beginPath();
+    const [lastX, lastY] = outline.at(-1);
+    g.moveTo((lastX + outline[0][0]) / 2, (lastY + outline[0][1]) / 2);
+    outline.forEach(([x, y], index) => {
+      const [nextX, nextY] = outline[(index + 1) % outline.length];
+      g.quadraticCurveTo(x, y, (x + nextX) / 2, (y + nextY) / 2);
+    });
+    g.closePath();
+    g.fillStyle = 'rgba(89, 133, 89, .16)';
+    g.fill();
+
+    const treeCount = Math.round(width * height / 106);
+    for (let index = 0; index < treeCount; index++) {
+      const bearing = index * 2.4 + angle;
+      const radius = 0.85 * Math.sqrt((index + 0.5) / treeCount);
+      const x = radius * width * Math.cos(bearing);
+      const y = radius * height * Math.sin(bearing);
+      const size = 2.2 + (index % 5) * 0.38;
+      poly([[x - size, y + size], [x, y - size * 1.5], [x + size, y + size]],
+        index % 3 === 0 ? 'rgba(79, 124, 81, .45)' : 'rgba(97, 142, 93, .34)');
+    }
+    g.restore();
+  }
+}
 function peak(x,y,h){poly([[x-h*.85,y],[x,y-h],[x+h*.9,y]],'#849e89');poly([[x,y-h],[x+h*.9,y],[x+h*.12,y-2]],'#698e80');poly([[x-h*.35,y-h*.59],[x,y-h],[x+h*.4,y-h*.56],[x+h*.13,y-h*.64],[x,y-h*.55],[x-h*.12,y-h*.69]],'#f6f0d8')}
 const mountains=Array.from({length:230},()=>{const x=190+rand()*1260;return [x,825-(x-190)*.21+(rand()-.5)*172,9+rand()*24]}).sort((a,b)=>a[1]-b[1]);for(const [x,y,h] of mountains)peak(x,y,h);
 for(let i=0;i<260;i++){let x=180+rand()*1070,y=190+rand()*340;if(Math.sin(x*.014+y*.019)>.4)poly([[x-4,y+3],[x,y-7],[x+4,y+3]],'#6d976b')}
@@ -106,26 +217,211 @@ for(const polygon of lakePolygons){
   g.strokeStyle='#518f9a';g.lineWidth=1.25;g.stroke();
 }
 ellipse(island[0],island[1],3,1.8,'#f2d59e');ellipse(island[0],island[1]-1,2.5,1.3,'#74a46c');
-g.font='italic 30px Georgia';g.textAlign='center';g.fillStyle='#8c9481';g.fillText('Alpen',639,690);
-const road=path.slice(dockIndex*32),water=path.slice(0,dockIndex*32+1);
-line(road,'#576d5b',15);line(road,'#f7e4b7',12);line(road,'#a35845',8);line(road,'#f9ae75',4);
-g.setLineDash([4,6]);line(water,'#146683',5);g.setLineDash([]);
-function stop(point,label,dx,dy){const [x,y]=point;line([[x,y],[x+dx,y+dy]],ink,1.5);ellipse(x,y,5,5,ink);ellipse(x,y,2.5,2.5,'#fff2cf');caption(x+dx,y+dy,label)}
-stop(home,'Rapperswil · Start / Ziel',32,-35);stop(island,'Insel Lützelau',-35,47);stop(fiesch,'Fiesch · VS',-55,-18);
-stop(scuol,'Scuol · GR',-40,35);stop(sent,'Sent · GR',18,-22);
-stop(bendel,'Bendel · Toggenburg',73,-48);stop(zurich,'Zürich',-27,-24);stop(tenero,'Tenero Camping · TI',62,22);
-if (showCityStages) {
-  stop(luzern, 'Luzern', 20, 26);
-  stop(bern, 'Bern', -13, -28);
-  stop(lausanne, 'Lausanne', -14, 27);
-  stop(stGallen, 'St. Gallen', 14, -28);
+const roads = vereina
+  ? [path.slice(dockIndex * 32, railStartIndex + 1), path.slice(railEndIndex)]
+  : [path.slice(dockIndex * 32)];
+for (const road of roads) {
+  line(road,'#576d5b',15);line(road,'#f7e4b7',12);line(road,'#a35845',8);line(road,'#f9ae75',4);
 }
+const water = path.slice(0, dockIndex * 32 + 1);
+if (vereina) {
+  const tracks = path.slice(railStartIndex, railEndIndex + 1);
+  line(tracks, '#71826d', 12);
+  g.setLineDash([1, 5]);
+  line(tracks, '#c9b99c', 10);
+  g.setLineDash([]);
+  line(tracks, '#344f49', 7);
+  line(tracks, '#a7aa92', 4);
+
+  for (const station of [railStart, railEnd]) {
+    const { x, y, a } = pose(station);
+    g.save();
+    g.translate(x, y);
+    g.rotate(a);
+    for (const side of [-1, 1]) {
+      rect(-6, side * 9 - 3, 12, 6, '#e8d9b0');
+      rect(-3, side * 9 - 3, 2, 6, '#99876f');
+    }
+    g.restore();
+  }
+}
+g.setLineDash([4,6]);line(water,'#146683',5);g.setLineDash([]);
+function drawIbex([x, y], facing) {
+  g.save();
+  g.translate(x, y);
+  g.scale(facing, 1);
+
+  ellipse(0, 0, 14, 2.3, 'rgba(68, 94, 64, .25)');
+  line([[-8, -8], [-11, -3], [-10, 0]], '#705a45', 2);
+  line([[5, -8], [8, -3], [7, 0]], '#705a45', 2);
+  line([[-7, -8], [-6, -3], [-7, 0]], '#92704f', 2.2);
+  line([[7, -9], [9, -4], [10, -0.5]], '#92704f', 2.2);
+  line([[-11, -10], [-14, -12]], '#705a45', 2);
+  poly([[-12, -9], [-10, -14], [-2, -15], [5, -13], [9, -17],
+    [13, -16], [10, -10], [5, -7], [-6, -8]], '#a4835e');
+  poly([[-9, -11], [3, -10], [8, -14], [9, -11], [5, -7], [-6, -8]], '#c5a77a');
+
+  g.strokeStyle = '#705a45';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(10, -19);
+  g.quadraticCurveTo(9, -26, 2, -26);
+  g.lineTo(-1, -24);
+  g.moveTo(13, -19);
+  g.quadraticCurveTo(13, -27, 5, -29);
+  g.quadraticCurveTo(3, -29, 1, -27);
+  g.stroke();
+  ellipse(12, -17, 4.5, 3.3, '#9a7755');
+  ellipse(15, -16, 2.2, 1.6, '#d1b58b');
+  ellipse(13, -18, 0.9, 0.9, ink);
+  g.restore();
+  mapLabels.push({ left: x - 18, right: x + 18, top: y - 30, bottom: y + 3 });
+}
+
+function drawMarmot([x, y], facing) {
+  g.save();
+  g.translate(x, y);
+  g.scale(facing, 1);
+
+  ellipse(0, 0, 11, 2.4, 'rgba(68, 94, 64, .25)');
+  ellipse(-6, -3, 6, 2.4, '#765840');
+  ellipse(0, -6, 6.5, 7.2, '#a27c54');
+  ellipse(2, -6, 4.2, 5.4, '#c39d70');
+  ellipse(1, -16, 2.2, 2.6, '#765840');
+  ellipse(3, -13, 4.8, 4.3, '#a27c54');
+  ellipse(6, -12, 2.7, 2.2, '#d4b58b');
+  ellipse(4, -14.5, 0.9, 0.9, ink);
+  ellipse(8, -12.5, 0.9, 0.9, ink);
+  line([[5, -8], [6, -6]], '#765840', 1.5);
+  ellipse(4, 0, 3.5, 1.4, '#765840');
+  g.restore();
+  mapLabels.push({ left: x - 13, right: x + 13, top: y - 19, bottom: y + 3 });
+}
+
+const stopCaptions = [];
+function stop([x, y], label, dx, dy) {
+  line([[x, y], [x + dx, y + dy]], ink, 1.5);
+  ellipse(x, y, 5, 5, ink);
+  ellipse(x, y, 2.5, 2.5, '#fff2cf');
+  stopCaptions.push([x + dx, y + dy, label]);
+}
+stop(fiesch,'Fiesch · VS',-55,-18);
+stop(zurich,'Zürich',-27,-24);
+if (showCityStages) {
+  stop(home, 'Rapperswil\nStart / Ziel', 24, -68);
+  stop(island, 'Insel Lützelau', 34, 76);
+  stop(luzern, 'Luzern', -41, 27);
+  stop(bern, 'Bern', -18, -29);
+  stop(lausanne, 'Lausanne', -64, -28);
+  stop(stGallen, 'St. Gallen', 13, -29);
+  stop(bendel, 'Bendel\nToggenburg', -29, -89);
+  stop(scuol, 'Scuol · GR', 44, 34);
+  stop(sent, 'Sent · GR', -3, -44);
+  stop(tenero, 'Tenero Camping · TI', 43, 52);
+
+  const [vanX, vanY] = project([8.782, 46.211]);
+  g.save();
+  g.translate(vanX, vanY);
+  ellipse(0, 5, 17, 3, '#849e72');
+  poly([[-16, 3], [-16, -9], [-12, -12], [4, -12], [9, -9], [12, -4],
+    [16, -2], [16, 3]], '#b85045');
+  poly([[-16, -6], [-16, -9], [-12, -12], [4, -12], [9, -9], [10, -6]], '#f6e8bd');
+  rect(-12, -7, 9, 5, '#476d6b');
+  poly([[2, -8], [7, -8], [11, -3], [2, -3]], '#476d6b');
+  rect(13, -2, 3, 2, '#fff1c6');
+  rect(-16, -2, 2, 2, '#f9ae75');
+  for (const x of [-9, 10]) {
+    ellipse(x, 3, 4, 4, ink);
+    ellipse(x, 3, 1.5, 1.5, '#e8d9b0');
+  }
+  g.restore();
+  mapLabels.push({ left: vanX - 17, right: vanX + 17, top: vanY - 12, bottom: vanY + 8 });
+
+  const [mountainX, mountainY] = project([7.659, 46.013]);
+  poly([[mountainX - 24, mountainY], [mountainX - 14, mountainY - 9], [mountainX - 8, mountainY - 18],
+    [mountainX + 2, mountainY - 33], [mountainX + 9, mountainY - 25], [mountainX + 12, mountainY - 16],
+    [mountainX + 25, mountainY]], '#849e89');
+  poly([[mountainX + 2, mountainY - 33], [mountainX + 9, mountainY - 25], [mountainX + 12, mountainY - 16],
+    [mountainX + 25, mountainY], [mountainX + 6, mountainY - 3]], '#587a6f');
+  poly([[mountainX - 9, mountainY - 17], [mountainX + 2, mountainY - 33], [mountainX + 9, mountainY - 25],
+    [mountainX + 12, mountainY - 16], [mountainX + 5, mountainY - 22], [mountainX, mountainY - 16],
+    [mountainX - 3, mountainY - 21]], '#f6f0d8');
+  mapLabels.push({ left: mountainX - 24, right: mountainX + 25, top: mountainY - 33, bottom: mountainY });
+
+  drawIbex(project([7.80, 46.18]), 1);
+  drawIbex(project([7.94, 46.15]), -1);
+  drawIbex(project([7.85, 46.105]), 1);
+  drawMarmot(project([8.055, 46.247]), 1);
+  drawMarmot(project([8.005, 46.195]), -1);
+
+  const houseX = bern[0] + 27, houseY = bern[1] + 35;
+  rect(houseX - 18, houseY - 10, 36, 10, '#e8d9b0');
+  rect(houseX - 9, houseY - 16, 18, 16, '#f6e8bd');
+  poly([[houseX - 10, houseY - 16], [houseX, houseY - 20], [houseX + 10, houseY - 16]], '#b18a68');
+  poly([[houseX - 7, houseY - 19], [houseX - 5, houseY - 24], [houseX, houseY - 27],
+    [houseX + 5, houseY - 24], [houseX + 7, houseY - 19]], '#698e80');
+  rect(houseX - 1, houseY - 29, 2, 3, '#dac896');
+  for (const offset of [-14, -6, 4, 12]) rect(houseX + offset, houseY - 8, 3, 4, ink);
+  rect(houseX - 18, houseY, 36, 2, '#687f63');
+  mapLabels.push({ left: houseX - 18, right: houseX + 18, top: houseY - 29, bottom: houseY + 2 });
+
+  const castleX = home[0] + 49, castleY = home[1] - 21;
+  const castleRoof = '#a35845';
+  ellipse(castleX, castleY, 20, 3, '#687f63');
+  rect(castleX - 15, castleY - 12, 31, 12, '#e8d9b0');
+  poly([[castleX - 17, castleY - 12], [castleX - 11, castleY - 17],
+    [castleX + 12, castleY - 17], [castleX + 17, castleY - 12]], castleRoof);
+  for (const [offset, height] of [[-14, 17], [0, 23], [14, 15]]) {
+    const x = castleX + offset;
+    const top = castleY - height;
+    rect(x - 4, top, 8, height, '#f6e8bd');
+    rect(x + 2, top, 2, height, '#dac896');
+    poly([[x - 5, top], [x, top - 6], [x + 5, top]], castleRoof);
+    rect(x - 1, top + 4, 2, 4, ink);
+  }
+  rect(castleX - 2, castleY - 5, 4, 5, ink);
+  mapLabels.push({ left: castleX - 20, right: castleX + 20, top: castleY - 29, bottom: castleY + 3 });
+} else {
+  stop(scuol, 'Scuol · GR', -40, 35);
+  stop(sent, 'Sent · GR', 18, -22);
+  stop(tenero, 'Tenero Camping · TI', 62, 22);
+  stop(home, 'Rapperswil · Start / Ziel', 32, -35);
+  stop(island, 'Insel Lützelau', -35, 47);
+  stop(bendel, 'Bendel · Toggenburg', 73, -48);
+}
+for (const [x, y, label] of stopCaptions) caption(x, y, label);
 g.save();g.translate(...home);for(let i=0;i<4;i++)for(let j=0;j<3;j++)rect(i*3,j*3-12,3,3,(i+j)%2?'#283832':'#fff6df');g.restore();
 function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boat){const wave=reduced?0:Math.sin(t/220)*2;line([[-24,wave-7],[-12,-4],[-6,-4]],'#d9faf4',2);line([[-24,7-wave],[-12,4],[-6,4]],'#d9faf4',2);poly([[-12,-6],[4,-6],[14,0],[4,6],[-12,6]],'#fff6de');rect(-8,-4,13,8,m.color);ellipse(0,0,3,3,ink);g.restore();return}ellipse(1,3,15,9,'#27383488');for(const x of [-10,6])for(const y of [-9,5])rect(x,y,6,5,'#17282d');rect(-11,-6,22,12,m.color);rect(-13,-8,4,16,'#253437');rect(5,-5,7,10,m.color);rect(8,-4,2,8,'#fff1c6');ellipse(-2,0,5,5,'#f9eac7');rect(-1,-4,3,8,'#2e4850');g.restore();if(!reduced){let k=(t/900+m.lane*.37)%1;ellipse(p.x-Math.cos(p.a)*(14+8*k),p.y-Math.sin(p.a)*(14+8*k),1+2*k,1+2*k,'rgba(235,232,206,'+(.4*(1-k))+')')}}
 
+  function train(progress) {
+    const station = Math.max(railStart, Math.min(railEnd, progress));
+    const distance = Math.abs(station - progress);
+    if (distance >= stationApproach - 1e-9) return;
+    const { x, y, a } = pose(station);
+    g.save();
+    g.translate(x, y);
+    g.rotate(a);
+    g.globalAlpha = Math.min(1, (1 - distance / stationApproach) * 3);
+    rect(-16, -7, 36, 14, '#253437');
+    rect(-15, -6, 24, 12, '#b99d77');
+    rect(-13, -7, 21, 2, '#e8d9b0');
+    rect(-13, 5, 21, 2, '#e8d9b0');
+    poly([[9, -7], [26, -7], [30, -4], [30, 4], [26, 7], [9, 7]], '#bd5147');
+    rect(23, -5, 4, 10, '#253437');
+    rect(28, -4, 2, 2, '#fff1c6');
+    rect(28, 2, 2, 2, '#fff1c6');
+    g.restore();
+  }
+
   function kart(racer) {
     const p = pose(racer.shown);
-    const offset = racer.offset;
+    const toRail = Math.max(railStart - racer.shown, racer.shown - railEnd, 0);
+    let offset = racer.offset;
+    if (vereina) {
+      offset *= Math.min(1, toRail / stationApproach);
+      const disembarking = (racer.shown - railEnd) / stationApproach;
+      if (disembarking > 0 && disembarking < 1) offset += 10 * Math.sin(Math.PI * disembarking);
+    }
     return {
       x: p.x - Math.sin(p.a) * offset,
       y: p.y + Math.cos(p.a) * offset,
@@ -134,7 +430,7 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boa
     };
   }
 
-  function draw(racers, camera, followed, time, reduced) {
+  function draw(racers, camera, followed, time, reduced, demonstration) {
     const { x, y, scale, width, height } = camera;
     g = ctx;
     ctx.clearRect(0, 0, width, height);
@@ -143,31 +439,64 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boa
     g.scale(scale, scale);
     g.translate(-x, -y);
     g.drawImage(map, 0, 0, 1600, 1000);
-    for (const racer of racers) {
+    const vehicles = demonstration ? [demonstration] : racers;
+    if (vereina) {
+      const trainPositions = new Set(vehicles.map(racer => racer.shown));
+      for (const progress of trainPositions) train(progress);
+    }
+    for (const racer of vehicles) {
       if (racer !== followed) car(racer, kart(racer), time, reduced);
     }
-    if (followed) car(followed, kart(followed), time, reduced);
+    if (followed && !demonstration) car(followed, kart(followed), time, reduced);
     g.restore();
 
-    const labels = [];
-    for (const racer of followed ? [followed, ...racers.filter(r => r !== followed)] : racers) {
-      const p = kart(racer);
-      const screenX = (p.x - x) * scale + width / 2;
-      const screenY = (p.y - y) * scale + height / 2 - 9 * scale;
-      g.font = 'bold 12px system-ui';
-      const w = Math.min(130, g.measureText(racer.name).width + 12);
-      const left = screenX - w / 2;
-      if (screenX < 0 || screenX > width || screenY < 0 || screenY > height ||
-          labels.some(label => Math.abs(label.y - screenY) < 19 && left < label.right && left + w > label.left)) continue;
-      labels.push({ y: screenY, left, right: left + w });
+    const screenX = value => (value - x) * scale + width / 2;
+    const screenY = value => (value - y) * scale + height / 2;
+    const occupied = mapLabels.map(label => ({
+      left: screenX(label.left), right: screenX(label.right),
+      top: screenY(label.top), bottom: screenY(label.bottom)
+    }));
+    const ordered = demonstration ? [] : followed ? [followed, ...racers.filter(racer => racer !== followed)] : racers;
+    const positions = ordered.map(racer => {
+      const position = kart(racer);
+      return { racer, x: screenX(position.x), y: screenY(position.y) };
+    });
+    for (const point of positions) {
+      occupied.push({ left: point.x - 16 * scale, right: point.x + 16 * scale,
+        top: point.y - 10 * scale, bottom: point.y + 12 * scale });
+    }
+
+    g.font = 'bold 12px system-ui';
+    g.textAlign = 'center';
+    for (const point of positions) {
+      if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) continue;
+      const name = point.racer.name;
+      const labelWidth = Math.min(130, g.measureText(name).width + 12);
+      const centered = Math.max(2, Math.min(width - labelWidth - 2, point.x - labelWidth / 2));
+      const side = 16 * scale + 5;
+      const top = point.y - 10 * scale - 22;
+      const bottom = point.y + 12 * scale + 4;
+      const candidates = [
+        [centered, top], [point.x + side, point.y - 9], [point.x - side - labelWidth, point.y - 9],
+        [centered, bottom], [point.x + side, top - 4], [point.x - side - labelWidth, top - 4],
+        [point.x + side, bottom + 4], [point.x - side - labelWidth, bottom + 4]
+      ];
+      const position = candidates.find(([left, y]) => left >= 2 && left + labelWidth <= width - 2 &&
+        y >= 2 && y + 18 <= height - 2 && !occupied.some(box =>
+          left < box.right + 2 && left + labelWidth > box.left - 2 &&
+          y < box.bottom + 2 && y + 18 > box.top - 2
+        ));
+      if (!position) continue;
+
+      const [left, y] = position;
+      occupied.push({ left, right: left + labelWidth, top: y, bottom: y + 18 });
       g.fillStyle = '#173039';
       g.beginPath();
-      g.roundRect(left, screenY - 19, w, 18, 6);
+      g.roundRect(left, y, labelWidth, 18, 6);
       g.fill();
-      g.textAlign = 'center';
-      g.fillStyle = racer.color;
-      g.fillText(racer.name, screenX, screenY - 6, w - 8);
+      g.fillStyle = point.racer.color;
+      g.fillText(name, left + labelWidth / 2, y + 13, labelWidth - 8);
     }
   }
-  return { draw, kart };
+  return { draw, kart, vereina };
 }

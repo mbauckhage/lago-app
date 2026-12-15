@@ -43,13 +43,14 @@ const standings = computed(() => {
 
 const tickerDuration = computed(() => 12 + standings.value.length * 3);
 
+const showVereinaPreview = import.meta.env.DEV && props.showCityStages;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const center = { x: 800, y: 500 };
 let zoom = 1, width = 0, height = 0;
 let map, observer, timer, frame;
 let racers = [];
 let openingPending = true;
-let openingStart;
+let openingStart, vereinaPreviewStart;
 const focusZoom = 3;
 const pointers = new Map();
 let dragged = false;
@@ -89,7 +90,14 @@ function draw(time) {
   } else {
     openingStart = undefined;
   }
-  map.draw(racers, { ...center, scale: scale(), width, height }, followed, time, reduced.matches);
+  let demonstration;
+  if (vereinaPreviewStart !== undefined) {
+    const { start, end } = map.vereina;
+    const progress = reduced.matches ? 0.5 : Math.max(0, Math.min(1, (time - vereinaPreviewStart) / 5600));
+    demonstration = { shown: start + (end - start) * progress, offset: 0, lane: 0, color: '#ffd66d' };
+    animating ||= !reduced.matches && progress < 1;
+  }
+  map.draw(racers, { ...center, scale: scale(), width, height }, followed, time, reduced.matches, demonstration);
   if (animating) redraw();
 }
 
@@ -151,7 +159,18 @@ function cancelOpening() {
   openingStart = undefined;
 }
 
+function showVereina() {
+  if (!map?.vereina) return;
+  cancelOpening();
+  following.value = null;
+  center.x = map.vereina.x + 30;
+  center.y = map.vereina.y - 4;
+  zoom = Math.min(8, Math.min(1.8, width / 300) / scale() * zoom);
+  vereinaPreviewStart = performance.now();
+  redraw();
+}
 function pan(dx, dy) {
+  vereinaPreviewStart = undefined;
   cancelOpening();
   following.value = null;
   center.x = Math.max(0, Math.min(1600, center.x - dx / scale()));
@@ -166,6 +185,7 @@ function zoomBy(factor) {
   redraw();
 }
 function follow(id) {
+  vereinaPreviewStart = undefined;
   cancelOpening();
   following.value = id;
   zoom = Math.max(zoom, focusZoom);
@@ -234,12 +254,15 @@ function showRacer(id) {
 <template>
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
-      <canvas ref="canvas" tabindex="0" :aria-label="'Rennkarte. ' + (showCityStages ? 'Etappen in Luzern, Bern, Lausanne und St. Gallen. ' : '') +
+      <canvas ref="canvas" tabindex="0" :aria-label="'Rennkarte. ' + (showCityStages ? 'Etappen in Luzern, Bern, Lausanne und St. Gallen sowie Autozug durch den Vereinatunnel. ' : '') +
           'Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen.'"
         class="absolute inset-0 block size-full touch-none cursor-grab active:cursor-grabbing"
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
         @pointercancel="pointers.delete($event.pointerId)" @lostpointercapture="pointers.delete($event.pointerId)"
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
+      <button v-if="showVereinaPreview" type="button" class="race-preview" @click="showVereina">
+        Autozug zeigen
+      </button>
       <button type="button" class="race-ticker"
         aria-label="Crew Points" aria-haspopup="dialog" aria-controls="race-standings"
         @click="leaderboard.showModal()">
@@ -300,6 +323,19 @@ function showRacer(id) {
 </template>
 
 <style scoped>
+.race-preview {
+  position: absolute;
+  inset-block-start: 1rem;
+  inset-inline-end: 1rem;
+  min-height: 2.75rem;
+  padding-inline: 0.875rem;
+  border-radius: 0.75rem;
+  background: #284b60;
+  color: #d4efff;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
 .race-ticker {
   --race-ticker-radius: 0.375rem;
   position: absolute;
