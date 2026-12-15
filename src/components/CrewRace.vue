@@ -8,7 +8,8 @@ import { createRaceMap } from '../crew-race/illustration.js';
 const props = defineProps({
   members: { type: Array, required: true },
   viewerId: Number,
-  showMembers: Boolean
+  showMembers: Boolean,
+  showCityStages: Boolean
 });
 const emit = defineEmits(['season-change']);
 const today = () => DateTime.now().setZone('Europe/Zurich');
@@ -130,7 +131,7 @@ function refreshDate() {
   timer = setTimeout(refreshDate, next.plus({ days: 1 }).startOf('day').toMillis() - next.toMillis());
 }
 onMounted(() => {
-  map = createRaceMap(canvas.value);
+  map = createRaceMap(canvas.value, props.showCityStages);
   observer = new ResizeObserver(resize);
   observer.observe(canvas.value);
   resize();
@@ -233,7 +234,8 @@ function showRacer(id) {
 <template>
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
-      <canvas ref="canvas" tabindex="0" aria-label="Rennkarte. Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen."
+      <canvas ref="canvas" tabindex="0" :aria-label="'Rennkarte. ' + (showCityStages ? 'Etappen in Luzern, Bern, Lausanne und St. Gallen. ' : '') +
+          'Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen.'"
         class="absolute inset-0 block size-full touch-none cursor-grab active:cursor-grabbing"
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
         @pointercancel="pointers.delete($event.pointerId)" @lostpointercapture="pointers.delete($event.pointerId)"

@@ -66,12 +66,17 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
       <Icon name="prev" />
     </button>
     <div v-else-if="groups.length" ref="menu" class="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
-      <SettingsRow v-for="group in groups" :key="group.id" :label="group.name" @click="chooseCrew(group.id)">
-        <AppAvatar :name="group.name" :photo="group.photo" class="!size-11" />
+      <SettingsRow v-for="group in groups" :key="group.id"
+        :label="group.id === 'Lago Nostre' ? 'Lago Nostre Standings' : group.name"
+        :class="{ 'min-h-20!': group.id === 'Lago Nostre' }"
+        @click="chooseCrew(group.id)">
+        <AppAvatar :name="group.name" :photo="group.photo"
+          :class="group.id === 'Lago Nostre' ? 'size-14! text-sm!' : 'size-11!'" />
       </SettingsRow>
     </div>
 
     <CrewRace v-if="activeGroup" :key="groupId" :show-members="showMembers" :members="players"
+      :show-city-stages="groupId === 'Lago Nostre'"
       :viewer-id="viewerId"
       @season-change="emit('race-season-change')">
       <template #members>
