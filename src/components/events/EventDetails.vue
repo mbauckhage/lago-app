@@ -24,7 +24,7 @@ const hosts = computed(() => props.event.hosts?.length
   : [{ id: props.event.host_id, name: props.event.host, photo: props.event.host_photo }]);
 const participants = computed(() => {
   const byId = new Map(props.event.guests.map(guest => [guest.id, guest]));
-  for (const host of hosts.value) byId.set(host.id, { ...host, status: 'Going' });
+  for (const host of hosts.value) byId.set(host.id, { ...host, status: 'Going', isHost: true });
   return [...byId.values()];
 });
 const personCount = computed(() => participants.value.length);
@@ -106,7 +106,13 @@ function toggleGuestGroup(index) {
             @click="$emit('profile', person)">
             <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
               :style="{ backgroundColor: selectedGroup.color }">{{ person.name.trim().charAt(0).toUpperCase() }}</span>
-            {{ person.name }}
+            <span>
+              {{ person.name }}
+              <span v-if="person.isHost" class="ms-0.5 inline-block whitespace-nowrap text-muted" title="Gastgeber">
+                <Icon name="home" class="size-3.5!" />
+                <span class="sr-only">Gastgeber</span>
+              </span>
+            </span>
           </button>
         </li>
       </ul>
