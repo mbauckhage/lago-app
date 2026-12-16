@@ -20,9 +20,15 @@ const props = defineProps({
 defineEmits(['profile', 'edit', 'cancel', 'remove', 'respond']);
 
 const hosts = computed(() => props.event.hosts ?? [{ id: props.event.host_id, name: props.event.host }]);
+const responseGuests = computed(() => [
+  ...props.event.guests,
+  ...(props.event.externalGuests ?? []).map(guest => ({
+    id: 'external-' + guest.id, name: guest.name, status: 'Going', external: true
+  }))
+]);
 const personCount = computed(() => new Set([
   ...hosts.value.map(host => host.id),
-  ...props.event.guests.map(guest => guest.id)
+  ...responseGuests.value.map(guest => guest.id)
 ]).size);
 const deadline = computed(() => props.event.rsvpDeadline
   ? DateTime.fromISO(props.event.rsvpDeadline, { zone: 'Europe/Zurich' })
@@ -32,7 +38,7 @@ const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLo
 const guestGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(status => ({
   color: ({ Going: '#93e6c2', Maybe: '#ffd18a', Declined: '#ffa9b3' })[status] ?? '#bdd4e3',
   label: status === null ? 'Offen' : props.responseLabel(status),
-  guests: props.event.guests.filter(guest => guest.status === status)
+  guests: responseGuests.value.filter(guest => guest.status === status)
 })));
 const selectedGroupIndex = ref(0);
 const selectedGroup = computed(() => guestGroups.value[selectedGroupIndex.value]);
@@ -80,9 +86,9 @@ function toggleGuestGroup(index) {
   <section class="rounded-2xl bg-panel panel-inset py-4" aria-label="Antwortübersicht">
     <div class="mb-2 flex items-center justify-between gap-2">
       <h3 class="text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
-      <span class="text-[13px] text-muted">{{ event.guests.length }} {{ event.guests.length === 1 ? 'Gast' : 'Gäste' }}</span>
+      <span class="text-[13px] text-muted">{{ responseGuests.length }} {{ responseGuests.length === 1 ? 'Gast' : 'Gäste' }}</span>
     </div>
-    <p v-if="!event.guests.length" class="m-0 text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
+    <p v-if="!responseGuests.length" class="m-0 text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
     <div v-else>
       <div aria-hidden="true" class="mt-5 mb-2 flex h-3 gap-[3px] overflow-hidden rounded-full">
         <span v-for="group in guestGroups" v-show="group.guests.length" :key="group.label"
@@ -100,7 +106,12 @@ function toggleGuestGroup(index) {
       <div :id="guestListId" aria-live="polite">
         <ul v-if="selectedGroup?.guests.length" :aria-label="selectedGroup.label" class="mt-3 flex list-none flex-wrap gap-x-4 p-0">
           <li v-for="guest in selectedGroup.guests" :key="guest.id">
-            <button type="button" class="flex min-h-11 items-center gap-2 text-left text-sm wrap-anywhere hover:underline"
+            <div v-if="guest.external" class="flex min-h-11 items-center gap-2 text-sm wrap-anywhere">
+              <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
+                :style="{ backgroundColor: selectedGroup.color }">{{ guest.name.trim().charAt(0).toUpperCase() }}</span>
+              <span>{{ guest.name }} <span class="text-xs text-muted">· Plus eins</span></span>
+            </div>
+            <button v-else type="button" class="flex min-h-11 items-center gap-2 text-left text-sm wrap-anywhere hover:underline"
               @click="$emit('profile', guest)">
               <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
                 :style="{ backgroundColor: selectedGroup.color }">{{ guest.name.trim().charAt(0).toUpperCase() }}</span>
@@ -112,6 +123,7 @@ function toggleGuestGroup(index) {
       </div>
     </div>
   </section>
+  <slot name="plus-one" />
   <EventCarpools v-if="!event.cancelled" :key="event.id" :event="event" :member-id="memberId" :save="saveCarpool" />
   <div v-if="event.mine && !event.cancelled" class="panel-inset flex flex-wrap items-center gap-x-4 gap-y-2">
     <AppButton variant="link" class="px-0!" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>
