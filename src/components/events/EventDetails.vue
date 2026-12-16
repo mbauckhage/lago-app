@@ -19,24 +19,28 @@ const props = defineProps({
 });
 defineEmits(['profile', 'edit', 'cancel', 'remove', 'respond']);
 
-const hosts = computed(() => props.event.hosts ?? [{ id: props.event.host_id, name: props.event.host }]);
-const personCount = computed(() => new Set([
-  ...hosts.value.map(host => host.id),
-  ...props.event.guests.map(guest => guest.id)
-]).size);
+const hosts = computed(() => props.event.hosts?.length
+  ? props.event.hosts
+  : [{ id: props.event.host_id, name: props.event.host, photo: props.event.host_photo }]);
+const participants = computed(() => {
+  const byId = new Map(props.event.guests.map(guest => [guest.id, guest]));
+  for (const host of hosts.value) byId.set(host.id, { ...host, status: 'Going' });
+  return [...byId.values()];
+});
+const personCount = computed(() => participants.value.length);
 const deadline = computed(() => props.event.rsvpDeadline
   ? DateTime.fromISO(props.event.rsvpDeadline, { zone: 'Europe/Zurich' })
   : null);
 const formattedDeadline = computed(() => deadline.value?.setLocale('de-CH').toLocaleString(DateTime.DATETIME_MED));
 
-const guestGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(status => ({
+const responseGroups = computed(() => ['Going', 'Maybe', 'Declined', null].map(status => ({
   color: ({ Going: '#93e6c2', Maybe: '#ffd18a', Declined: '#ffa9b3' })[status] ?? '#bdd4e3',
   label: status === null ? 'Offen' : props.responseLabel(status),
-  guests: props.event.guests.filter(guest => guest.status === status)
+  people: participants.value.filter(person => person.status === status)
 })));
 const selectedGroupIndex = ref(0);
-const selectedGroup = computed(() => guestGroups.value[selectedGroupIndex.value]);
-const guestListId = useId();
+const selectedGroup = computed(() => responseGroups.value[selectedGroupIndex.value]);
+const responseListId = useId();
 
 watch(() => props.event.id, () => { selectedGroupIndex.value = 0; });
 
@@ -80,36 +84,33 @@ function toggleGuestGroup(index) {
   <section class="rounded-2xl bg-panel panel-inset py-4" aria-label="Antwortübersicht">
     <div class="mb-2 flex items-center justify-between gap-2">
       <h3 class="text-[17px] font-bold tracking-[-.02em]">Antwortübersicht</h3>
-      <span class="text-[13px] text-muted">{{ event.guests.length }} {{ event.guests.length === 1 ? 'Gast' : 'Gäste' }}</span>
+      <span class="text-[13px] text-muted">{{ personCount }} {{ personCount === 1 ? 'Person' : 'Personen' }}</span>
     </div>
-    <p v-if="!event.guests.length" class="m-0 text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
-    <div v-else>
-      <div aria-hidden="true" class="mt-5 mb-2 flex h-3 gap-[3px] overflow-hidden rounded-full">
-        <span v-for="group in guestGroups" v-show="group.guests.length" :key="group.label"
-          :style="{ flex: group.guests.length, backgroundColor: group.color }" />
-      </div>
-      <div class="grid grid-cols-4 gap-1" role="group" aria-label="Antworten nach Status">
-        <button v-for="(group, index) in guestGroups" :key="group.label" type="button"
-          class="flex flex-col items-center gap-1 border-b-2 border-transparent py-2 text-[13px] hover:bg-control aria-pressed:border-current aria-pressed:text-(--accent)"
-          :style="{ '--accent': group.color }" :aria-pressed="selectedGroupIndex === index"
-          :aria-controls="guestListId" @click="toggleGuestGroup(index)">
-          <strong class="text-2xl text-(--accent) tabular-nums">{{ group.guests.length }}</strong>
-          {{ group.label }}
-        </button>
-      </div>
-      <div :id="guestListId" aria-live="polite">
-        <ul v-if="selectedGroup?.guests.length" :aria-label="selectedGroup.label" class="mt-3 flex list-none flex-wrap gap-x-4 p-0">
-          <li v-for="guest in selectedGroup.guests" :key="guest.id">
-            <button type="button" class="flex min-h-11 items-center gap-2 text-left text-sm wrap-anywhere hover:underline"
-              @click="$emit('profile', guest)">
-              <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
-                :style="{ backgroundColor: selectedGroup.color }">{{ guest.name.trim().charAt(0).toUpperCase() }}</span>
-              {{ guest.name }}
-            </button>
-          </li>
-        </ul>
-        <p v-else-if="selectedGroup" class="mt-2 mb-0 text-[13px] text-muted">Keine Gäste in dieser Gruppe.</p>
-      </div>
+    <div aria-hidden="true" class="mt-5 mb-2 flex h-3 gap-[3px] overflow-hidden rounded-full">
+      <span v-for="group in responseGroups" v-show="group.people.length" :key="group.label"
+        :style="{ flex: group.people.length, backgroundColor: group.color }" />
+    </div>
+    <div class="grid grid-cols-4 gap-1" role="group" aria-label="Antworten nach Status">
+      <button v-for="(group, index) in responseGroups" :key="group.label" type="button"
+        class="flex flex-col items-center gap-1 border-b-2 border-transparent py-2 text-[13px] hover:bg-control aria-pressed:border-current aria-pressed:text-(--accent)"
+        :style="{ '--accent': group.color }" :aria-pressed="selectedGroupIndex === index"
+        :aria-controls="responseListId" @click="toggleGuestGroup(index)">
+        <strong class="text-2xl text-(--accent) tabular-nums">{{ group.people.length }}</strong>
+        {{ group.label }}
+      </button>
+    </div>
+    <div :id="responseListId" aria-live="polite">
+      <ul v-if="selectedGroup?.people.length" :aria-label="selectedGroup.label" class="mt-3 flex list-none flex-wrap gap-x-4 p-0">
+        <li v-for="person in selectedGroup.people" :key="person.id">
+          <button type="button" class="flex min-h-11 items-center gap-2 text-left text-sm wrap-anywhere hover:underline"
+            @click="$emit('profile', person)">
+            <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
+              :style="{ backgroundColor: selectedGroup.color }">{{ person.name.trim().charAt(0).toUpperCase() }}</span>
+            {{ person.name }}
+          </button>
+        </li>
+      </ul>
+      <p v-else-if="selectedGroup" class="mt-2 mb-0 text-[13px] text-muted">Keine Personen in dieser Gruppe.</p>
     </div>
   </section>
   <EventCarpools v-if="!event.cancelled" :key="event.id" :event="event" :member-id="memberId" :save="saveCarpool" />
