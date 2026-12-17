@@ -11,6 +11,10 @@ const course = createRaceCourse(true), places = coursePlaces(course);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const abort = new AbortController();
 let scene, pendingFocus = null;
+const vMapAnchor={
+  mounted(el,{value}) {scene?.bindAnnotation(value,el);},
+  beforeUnmount(el,{value}) {scene?.bindAnnotation(value,null);}
+};
 const initialPlace = places[0];
 const view = shallowRef({ kind:'loading',place:initialPlace,xy:initialPlace.xy,marks:[],riders:[] });
 const line = points => points.map(([x,y],i) => `${i ? 'L' : 'M'}${Math.round(x)},${Math.round(y)}`).join('');
@@ -100,8 +104,8 @@ defineExpose({ focus });
     <div ref="surface" class="gesture-surface" @pointerdown.capture="startTap" @pointermove.capture="moveTap"
       @pointerup.capture="finishTap" @pointercancel="tap=null">
       <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
-      <button v-for="mark in view.marks" :key="mark.racer.id" class="pin" type="button" :data-racer="mark.racer.id"
-        :aria-label="`${mark.racer.name} auf der Karte zeigen`" :style="{left:`${mark.x}px`,top:`${mark.y}px`,'--rider':mark.racer.color,'--stem':`${mark.stem}px`}"
+      <button v-for="mark in view.marks" :key="mark.key" v-map-anchor="mark.key" class="pin" type="button" :data-racer="mark.racer.id"
+        :aria-label="`${mark.racer.name} auf der Karte zeigen`" :style="{'--rider':mark.racer.color,'--stem':`${mark.stem}px`}"
         @click="!$event.detail && focus(mark.racer.id)">
         <b>{{ mark.racer.rank }}</b><span v-if="!mark.compact">{{ mark.racer.name }}</span><small v-if="mark.extra && !mark.compact">+{{ mark.extra }}</small>
       </button>
@@ -135,8 +139,7 @@ defineExpose({ focus });
           </g>
         </svg>
       </aside>
-      <span v-for="label in view.labels" :key="label.key" class="atlas-label" :class="`atlas-label-${label.type}`" :data-kind="label.type" aria-hidden="true"
-        :style="{left:`${label.x}px`,top:`${label.y}px`}">{{ label.name }}</span>
+      <span v-for="label in view.labels" :key="label.key" v-map-anchor="label.key" class="atlas-label" :class="`atlas-label-${label.type}`" :data-kind="label.type" aria-hidden="true">{{ label.name }}</span>
       <div class="rider-status sr-only" role="status" aria-atomic="true">
         <span v-for="r in view.riders" :key="r.id">{{ r.name }} · {{ r.points }} Pkt. </span>
       </div>
@@ -218,12 +221,13 @@ details:not([open]) > .map-panel { display:none; }
 .weather-card button { width:100%; min-height:36px; border-top:1px solid #78918d4d; text-align:left; }
 .clock-line { padding:.3rem .5rem; border-bottom:1px solid #78918d4d; color:#d5e0dc; font-size:.7rem; }
 .clock-line time { font-variant-numeric:tabular-nums; }.clock-line button,.source-list a { text-decoration:underline; }
-.pin { position:absolute; display:flex; align-items:center; gap:.35rem; padding:3px 6px 3px 3px; border:1px solid #ffffdc77;
+.pin,.atlas-label { position:absolute; left:0; top:0; visibility:hidden; will-change:translate; }
+.pin { display:flex; align-items:center; gap:.35rem; padding:3px 6px 3px 3px; border:1px solid #ffffdc77;
   transform:translate(-50%,calc(-100% - var(--stem))); border-radius:3px; background:#142a32ef; color:#fff9e8; box-shadow:0 1px 5px #172a3370; font:650 .72rem/1.2 system-ui,sans-serif; }
 .pin::after { content:''; position:absolute; left:50%; top:100%; height:var(--stem); width:2px; background:var(--rider); pointer-events:none; }
 .pin b { padding:.15rem .3rem; background:var(--rider); color:#172d32; border-radius:2px; }
 .pin span { max-width:9rem; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.atlas-label { position:absolute; pointer-events:none; transform:translateX(-50%); color:#fff9e6; padding:.08rem .23rem; background:#1b3035a8; font:600 .72rem/1.1 system-ui,sans-serif; text-shadow:0 1px 3px #102127; white-space:nowrap; }
+.atlas-label { pointer-events:none; transform:translateX(-50%); color:#fff9e6; padding:.08rem .23rem; background:#1b3035a8; font:600 .72rem/1.1 system-ui,sans-serif; text-shadow:0 1px 3px #102127; white-space:nowrap; }
 .atlas-label-water,.atlas-label-river { color:#c6f5f6; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-peak,.atlas-label-pass { color:#f1e7c7; }.atlas-label-peak::before { content:'▴ '; }
 .atlas-label-site,.atlas-label-land,.atlas-label-portal { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }

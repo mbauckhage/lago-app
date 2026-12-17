@@ -40,6 +40,8 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const overview={look:overviewTarget,anchor:overviewTarget,eye:new T.Vector3()};
   const boundary=countryRings[0].filter((_,i)=>i%6===0).map(ll=>new T.Vector3(...surfacePoint(...ll,field.height(...ll))));
   const pointer=new T.Vector3(),centre=new T.Vector3(0,-radius,0),ray=new T.Vector3(),markerPoint=new T.Vector3();
+  const screenMatrix=new T.Matrix4(),screenPoint=new T.Vector3(),anchors=new Map(),anchorNodes=new Map();
+  let screenRange=0,pinSlots=new Map();
   const measure=document.createElement('canvas').getContext('2d');
   const abort=new AbortController(), {signal}=abort;
   let frame=0,wake,dead=false,active=false,playing=false,clock=0,previous=0,lastUI=-Infinity,lastInput=-Infinity;
@@ -166,6 +168,27 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(frameSum/frames>30 && density>.73) {density=Math.max(.72,density*.82);renderer.setPixelRatio(density);}
     frames=0;frameSum=0;
   }
+  // Only selection and collision tests run at HUD cadence. Project the small
+  // visible set with the exact camera that drew this frame, in CSS pixels.
+  function positionNode(key,node) {
+    const item=anchors.get(key);
+    let visible=false;
+    if(item) {
+      screenPoint.copy(item.anchor);
+      if(item.type==='portal') screenPoint.y+=.22*portalScale(screenRange);
+      screenPoint.applyMatrix4(screenMatrix);
+      visible=screenPoint.z>=-1 && screenPoint.z<=1 && Math.abs(screenPoint.x)<=1 && Math.abs(screenPoint.y)<=1;
+      if(visible) {
+        const x=(screenPoint.x+1)*width/2,y=(1-screenPoint.y)*height/2+(item.offsetY??0);
+        if(x!==node.x||y!==node.y) {node.el.style.translate=`${x}px ${y}px`;node.x=x;node.y=y;}
+      }
+    }
+    if(node.visible!==visible) {node.el.style.visibility=visible?'visible':'hidden';node.visible=visible;}
+  }
+  function bindAnnotation(key,el) {
+    if(!el) {anchorNodes.delete(key);return;}
+    const node={el};anchorNodes.set(key,node);positionNode(key,node);
+  }
   function render(now) {
     frame=0;if(!active||document.hidden||dead) return;
     clearTimeout(wake);
@@ -212,6 +235,8 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     race.visible=swissDistance<2400;
     if(race.visible) trace(range);
     renderer.render(scene,camera);
+    screenMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);screenRange=range;
+    names.updateTerrain(detail.heightVersion);
     const moving=playing||pose.moving,interval=small?80:55,minute=Math.floor(real/60000);
     const due=uiDirty||moving||minute!==lastMinute;
     const throttle=moving||now-lastInput<160;
@@ -222,6 +247,9 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       const landmark=kind==='course'?timing.landmarkAt(shot.progress):null;
       const kmPerPixel=2*range*Math.tan(T.MathUtils.degToRad(camera.fov*.5))/height;
       const {marks,labels}=annotations(t,range,kind,swissDistance,landmark,ll,kmPerPixel,now);
+      anchors.clear();
+      for(const mark of marks) anchors.set(mark.key,mark);
+      for(const label of labels) anchors.set(label.key,label);
       const [x,z]=worldXZ(ll), nearest=nearestPlace(reachedPlaces,x,z), country=field.country(...ll);
       const near=Math.abs(ll[0]-8)<5 && Math.hypot(nearest.xz[0]-x,nearest.xz[1]-z)<24;
       const p=group?.progress??(playing?shot.progress:null);
@@ -238,6 +266,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
         courseProgress:shot?.progress,courseKm:kind==='course'?rail.distanceAt(shot.progress):undefined,
         riders:group?.riders??[]});
     }
+    anchorNodes.forEach((node,key)=>positionNode(key,node));
     if(moving) {uiDirty=true;schedule();}
     else if(due && throttle && now-lastUI<interval && uiDirty) wake=setTimeout(schedule,interval-(now-lastUI)+1);
     else wake=setTimeout(schedule,wx.animate?(small?66:42):60000-real%60000+20);
@@ -254,33 +283,39 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     return reserved;
   }
   function annotations(t,range,kind,distance,landmark,ll,scale,now) {
-    const marks=[],labels=[],boxes=[],reserved=hud(now);
-    const collides=(x,y,w,h)=>boxes.some(b=>Math.abs(x-b[0])<(w+b[2])/2+3 && Math.abs(y-b[1])<(h+b[3])/2+2);
+    const marks=[],labels=[],boxes=[],reserved=hud(now),nextSlots=new Map();
+    const collides=(x,y,w,h,gap=3)=>boxes.some(b=>Math.abs(x-b[0])<(w+b[2])/2+gap && Math.abs(y-b[1])<(h+b[3])/2+gap);
     const visibleAnchor=(v,max)=>{
       if(range<70 && v.distanceToSquared(t)>max*max) return false;
       pointer.copy(v).project(camera);
       return Math.abs(pointer.x)<.97 && pointer.y>-.8 && pointer.y<.85 && pointer.z>-1 && pointer.z<1;
     };
-    const ordered=kind==='orbit'||distance>1200?[]:groups.slice().sort((a,b)=>kind==='overview'?a.riders[0].rank-b.riders[0].rank:
-      a.anchor.distanceToSquared(t)-b.anchor.distanceToSquared(t));
+    const expanded=g=>Number(pinSlots.get(g.riders[0].id)?.compact===false);
+    const ordered=kind==='orbit'||distance>1200?[]:groups.slice().sort((a,b)=>{
+      if(kind==='overview') return a.riders[0].rank-b.riders[0].rank;
+      const keep=kind==='rider'||kind==='focus'?0:expanded(b)-expanded(a);
+      return keep||a.anchor.distanceToSquared(t)-b.anchor.distanceToSquared(t);
+    });
     measure.font=`650 ${width<=600?10:12}px system-ui`;
     for(const g of ordered) {
       if(!visibleAnchor(g.anchor,Math.max(10,range*3))) continue;
       const x=(pointer.x+1)*width/2,y=(1-pointer.y)*height/2;
       const racer=g.riders.find(r=>r.id===focusId)??g.riders[0], extra=g.riders.length-1;
       const w=Math.min(width<=600?94:144,measure.measureText(racer.name).width)+34+(extra?20:0);
-      let stem;
-      for(const lift of [9,36,63]) if(x>=w/2 && x+w/2<=width && y-lift>=24 && !collides(x,y-lift-11,w,23)) {stem=lift;break;}
-      const compact=!stem;stem??=9;boxes.push([x,y-stem-11,compact?20:w,23]);
-      marks.push({racer,extra,x,y,stem,compact});
+      const id=g.riders[0].id,old=pinSlots.get(id),gap=old && !old.compact?2:6;
+      const fits=lift=>x>=w/2+gap && x+w/2+gap<=width && y-lift>=23+gap && !collides(x,y-lift-11,w,23,gap);
+      const stem=old?.stem??[9,36,63].find(fits)??9,compact=!fits(stem);
+      nextSlots.set(id,{stem,compact});boxes.push([x,y-stem-11,compact?20:w,23]);
+      marks.push({key:'rider/'+racer.id,racer,extra,anchor:g.anchor,stem,compact});
     }
+    pinSlots=nextSlots;
     measure.font='italic 13px Georgia';
     if(range<26) for(const {x,y,z,bore,index} of reachedMouths) {
       if(!visibleAnchor(markerPoint.set(x,y+.01+.22*portalScale(range),z),Math.max(4,range*.8))) continue;
       const name=bore.kind==='rail'?'Vereina · Tunnelportal':'Tunnelportal',sx=(1+pointer.x)*width/2,sy=(1-pointer.y)*height/2-16,w=measure.measureText(name).width+14;
       if(sx<w/2||sx>width-w/2||sy<10||sy>height-36||collides(sx,sy+8,w,17) ||
         reserved.some(b=>Math.abs(sx-b[0])<(w+b[2])/2+3 && Math.abs(sy+8-b[1])<(17+b[3])/2+2)) continue;
-      boxes.push([sx,sy+8,w,17]);labels.push({name,key:'portal/'+index,type:'portal',x:sx,y:sy});
+      boxes.push([sx,sy+8,w,17]);labels.push({name,key:'portal/'+index,type:'portal',anchor:new T.Vector3(x,y+.01,z),offsetY:-16});
     }
     for(const {name,xz:[x,z],height:heightAboveGround} of landmarks) {
       if(name!==landmark && (kind==='course'||kind==='orbit'||range>35||distance>1200)) continue;
@@ -288,9 +323,9 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       const sx=(1+pointer.x)*width/2,sy=(1-pointer.y)*height/2+10,w=measure.measureText(name).width+10;
       if(sx<w/2+4||sx>width-w/2-4||sy<8||sy>height-25||collides(sx,sy+8,w,17) ||
         reserved.some(b=>Math.abs(sx-b[0])<(w+b[2])/2+3 && Math.abs(sy+8-b[1])<(17+b[3])/2+2)) continue;
-      boxes.push([sx,sy+8,w,17]);labels.push({name,key:'site/'+name,type:'site',x:sx,y:sy});
+      boxes.push([sx,sy+8,w,17]);labels.push({name,key:'site/'+name,type:'site',anchor:markerPoint.clone(),offsetY:10});
     }
-    labels.push(...names.layout({camera,ll,range,width,height,scale,boxes,reserved,featured:labels,guided:playing,extra:detail.labels,revision:detail.revision}));
+    labels.push(...names.layout({camera,ll,range,width,height,scale,boxes,reserved,featured:labels,guided:playing,now,extra:detail.labels}));
     return {marks,labels};
   }
   function setActive(value) {
@@ -306,7 +341,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();reset();
   function dispose() {
     dead=true;abort.abort();clearTimeout(wake);cancelAnimationFrame(frame);observer.disconnect();feed.dispose();names.dispose();weather.dispose();detail.dispose();symbols.dispose();relief.dispose();sky.dispose();
-    light.shadow.dispose();release(scene);renderer.dispose();if(!renderer.getContext().isContextLost()) renderer.forceContextLoss();
+    anchorNodes.clear();anchors.clear();light.shadow.dispose();release(scene);renderer.dispose();if(!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
-  return {updateRows,focus,locate,locatePortal,flyStage,reset,replay,zoom,nowLight,setActive,dispose};
+  return {updateRows,focus,locate,locatePortal,flyStage,reset,replay,zoom,nowLight,bindAnnotation,setActive,dispose};
 }

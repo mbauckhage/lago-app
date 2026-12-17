@@ -7,7 +7,7 @@ export function worldDetail(invalidate) {
   const uniforms={globalInk:{value:null},inkBounds:{value:none()},extraDEM:{value:null},extraBounds:{value:none()},detailMix:{value:0}};
   const current={},wanted={},failed=new Map();
   let offlineOnly=Boolean(navigator.connection?.saveData)||typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined';
-  let worker,busy=false,timer,dead=false,height,blend=0,revision=0,runningKey,footprints,labels=[];
+  let worker,busy=false,timer,dead=false,height,blend=0,revision=0,heightVersion=0,runningKey,footprints,labels=[];
   function job(kind,z,lon,lat) {
     const n=2**z,x=Math.floor((lon+180)/360*n-.5),y=clamp(Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)*n/2-.5),0,n-2);
     return {kind,z,x,y,key:`${kind}/${z}/${x}/${y}`};
@@ -34,7 +34,7 @@ export function worldDetail(invalidate) {
             labels=data.labels;
           } else {
             const overlap=height && Math.abs(data.rect[0]-height.rect[0])<data.rect[2] && Math.abs(data.rect[1]-height.rect[1])<data.rect[3];
-            height=data;blend=overlap?blend:0;
+            height=data;blend=overlap?blend:0;heightVersion++;
             uniforms.extraDEM.value?.dispose();
             const t=new T.DataTexture(data.bytes,data.w,data.w,T.RGBAFormat);
             t.minFilter=t.magFilter=T.LinearFilter;t.needsUpdate=true;
@@ -65,7 +65,8 @@ export function worldDetail(invalidate) {
     else if(current.ink===nextInk.key) uniforms.inkBounds.value.set(nextInk.x/(2**nextInk.z),nextInk.y/(2**nextInk.z),2/(2**nextInk.z),2/(2**nextInk.z));
   }
   function tick(dt) {
-    if(height && blend<1) {blend=Math.min(1,blend+dt/1.1);uniforms.detailMix.value=ease(blend);if(blend===1) revision++;invalidate();}
+    // Text follows each height change; geometry caches use the settled revision.
+    if(height && blend<1) {blend=Math.min(1,blend+dt/1.1);uniforms.detailMix.value=ease(blend);heightVersion++;if(blend===1) revision++;invalidate();}
   }
   function elevation(lon,lat,low) {
     if(!height||blend===0) return low;
@@ -76,7 +77,7 @@ export function worldDetail(invalidate) {
     const z=(1-fy)*((1-fx)*h(a,b)+fx*h(a+1,b))+fy*((1-fx)*h(a,b+1)+fx*h(a+1,b+1));
     return low+(z-low)*ease(clamp(edge/.1,0,1))*uniforms.detailMix.value;
   }
-  return {uniforms,update,tick,elevation,hasHeight:()=>Boolean(height),get revision(){return revision;},
+  return {uniforms,update,tick,elevation,hasHeight:()=>Boolean(height),get revision(){return revision;},get heightVersion(){return heightVersion;},
     get footprints(){return wanted.ink?.key===current.ink?footprints:null;},
     get labels(){return wanted.ink?.key===current.ink?labels:[];},
     get status(){return offlineOnly||[wanted.height,wanted.ink].some(r=>r&&failed.has(r.key))?'Offline-Atlas':busy?'Kartendetails laden …':'';},dispose(){

@@ -41,6 +41,8 @@ The sun, shadows, building windows and streets follow a full day during the flig
 
 Normal builds use the checked-in assets. `python scripts/prepare-race-landscape.py` regenerates the plates with NumPy, Pillow, rasterio, certifi and mapbox-vector-tile; `--mobile-only` derives the compact set locally. `python scripts/prepare-race-names.py` rebuilds name tiles with pyproj. `node --test tests/crew-race.test.js tests/race-atmosphere.test.js` covers the rail, solar clock, weather and refresh rules. With the demo running, `python scripts/check-race.py` exercises the live tour in Chromium (Python Playwright with `playwright install chromium`); `--evidence <directory>` saves screenshots and `--video <path.webm>` records it. `python scripts/check-race-weather.py` checks rare and unavailable weather, including phone gestures and landscape layout, using synthetic responses isolated to its test browser.
 
+Visible names and rider pins follow the terrain on every rendered frame. Names keep a fixed offset; when space runs out, lower-priority labels hide rather than jump across their feature. With the demo running, `python scripts/check-race-labels.py` compares label positions to survey and model anchors during a flight, drag and zoom on desktop and phone layouts (Python Playwright and Pillow).
+
 ### Local database on the setup machine
 
 This checkout has a dedicated PostgreSQL instance on `127.0.0.1:5433`. Its data is in the ignored `.lago-local/postgres` directory, and the ignored `.env` contains the connection and local administrator credentials. `./start.sh` starts this database if needed and leaves it running when the app stops.
