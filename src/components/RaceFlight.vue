@@ -25,9 +25,20 @@ const wide = computed(()=>['overview','pullback'].includes(view.value.kind));
 const title = computed(()=>view.value.kind==='orbit'?'Planet Erde':wide.value?'Die ganze Tour':view.value.place.name);
 const subtitle = computed(()=>({
   orbit:'Europa · Kurs auf Rapperswil', arrival:'Start / Ziel · Zürichsee', overview:'Schweiz · Gesamter Rundkurs',
-  pullback:'Zurück zur Streckenübersicht', explore:`Bei ${view.value.place.name} · Schweiz`
+  pullback:'Zurück zur Streckenübersicht', explore:view.value.place.name===view.value.country?'Topografischer Weltatlas':`${view.value.place.region} · ${view.value.country}`
 })[view.value.kind] ?? view.value.place.region);
-const coordinate = computed(()=>`${view.value.ll[1].toFixed(2)}° N  /  ${view.value.ll[0].toFixed(2)}° E`);
+const coordinate = computed(()=>{
+  const [x,y]=view.value.ll;
+  return `${Math.abs(y).toFixed(3)}° ${y>=0?'N':'S'}  /  ${Math.abs(x).toFixed(3)}° ${x>=0?'E':'W'}`;
+});
+const atlasPlaces=[
+  ['Rapperswil · Start / Ziel',8.815,47.226,4],['Sent · Wendepunkt',10.336,46.817,5],
+  ['Rheintal · Vaduz',9.52,47.14,16],['Genfersee · Évian',6.59,46.40,19],
+  ['Comersee · Italien',9.24,46.00,16],['Schwarzwald · Deutschland',8.13,47.88,20],
+  ['Innsbruck · Österreich',11.40,47.27,18],['Fuji · Japan',138.73,35.36,35],
+  ['Weltkugel',8.22,46.82,18000]
+];
+function goPlace(event,entry) {scene.locate(...entry.slice(1));event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 
 function focus(id) {
   if (scene) scene.focus(id);
@@ -54,7 +65,7 @@ function failed(error) {
 }
 onMounted(async()=>{
   try {
-    const [{createRaceScene},{loadAtlas}] = await Promise.all([import('../crew-race/race-scene.js'),import('../crew-race/landscape.js')]);
+    const [{createRaceScene},{loadAtlas}] = await Promise.all([import('../crew-race/race-scene.js'),import('../crew-race/earth-atlas.js')]);
     abort.signal.throwIfAborted();
     const images = await loadAtlas(abort.signal);
     abort.signal.throwIfAborted();
@@ -75,7 +86,8 @@ defineExpose({ focus });
 </script>
 
 <template>
-  <div class="flight" :class="{ space: ['loading','orbit'].includes(view.kind) }" :data-phase="view.kind">
+  <div class="flight" :class="{ space: ['loading','orbit'].includes(view.kind) }" :data-phase="view.kind"
+    :data-progress="view.courseProgress" :data-heading="view.heading" :data-clearance="view.agl" :data-distance="view.range" :data-country="view.country">
     <div ref="surface" class="gesture-surface" @pointerdown.capture="startTap" @pointermove.capture="moveTap"
       @pointerup.capture="finishTap" @pointercancel="tap=null">
       <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
@@ -85,7 +97,7 @@ defineExpose({ focus });
         <b>{{ mark.racer.rank }}</b><span v-if="!mark.compact">{{ mark.racer.name }}</span><small v-if="mark.extra && !mark.compact">+{{ mark.extra }}</small>
       </button>
     </div>
-    <div class="mist" :style="{opacity:view.veil}" aria-hidden="true"></div>
+    <div class="mist" :style="{opacity:view.immersion||0}" aria-hidden="true"></div>
     <div class="vignette" aria-hidden="true"></div>
     <div class="mast">
       <div class="eyebrow"><span class="swiss" aria-hidden="true">+</span> Rennatlas <i></i> {{ season }}</div>
@@ -100,17 +112,28 @@ defineExpose({ focus });
           <path :d="circuit" fill="none" stroke="#ef9a73" stroke-width="13" stroke-linejoin="round" />
           <circle v-for="(dot,i) in dots" :key="i" :cx="dot.x" :cy="dot.y" r="20" :fill="dot.color" stroke="#183039" stroke-width="8" />
           <g v-if="view.kind!=='orbit' && !wide" :transform="`translate(${view.xy[0]},${view.xy[1]})`">
-            <circle r="49" fill="#fcf6d620" stroke="#fff9df" stroke-width="8"/><circle r="14" fill="#fff9df"/>
+            <circle r="49" fill="#fcf6d620" stroke="#fff9df" stroke-width="8"/>
+            <path d="M0 -43 21 24 0 14 -21 24Z" :transform="`rotate(${view.heading||0})`" fill="#fff4d1"/>
           </g>
         </svg>
         <div v-if="view.scale && view.kind!=='orbit'" class="map-scale" :aria-label="`Massstab in der Bildmitte: ${view.scale.label}`">
           <i :style="{width:`${view.scale.width}px`}"></i> {{ view.scale.label }}
         </div>
+        <div v-if="view.heading!==undefined" class="course-bearing">Kurs {{ String(Math.round(view.heading)%360).padStart(3,'0') }}°</div>
+        <details class="credits places">
+          <summary>Atlasorte</summary>
+          <div><button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
+            <button type="button" @click="scene.flyStage('Sent'); $event.currentTarget.closest('details').open=false">Wendekurve abfliegen</button></div>
+        </details>
         <details class="credits">
           <summary>Kartendaten</summary>
-          <div>Orthofoto: <a href="https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices" target="_blank" rel="noreferrer">©swisstopo</a>.
-            Relief: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen / EU-DEM, USGS, ETOPO1, offene Daten Österreichs</a>.
-            Erde: NASA Blue Marble / GIBS. Grenzen und Seen: BFS / GEOSTAT, Swiss Maps 2021.</div>
+          <div>Relief: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen und Datenpartner</a>.
+            Kartografie: Natural Earth; BFS / GEOSTAT. Landbedeckung: MODIS MCD12Q1 / NASA GIBS und
+            <a href="https://doi.org/10.5281/zenodo.7254221" target="_blank" rel="noreferrer">© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium</a>.
+            Strassen und Gebäude: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>,
+            <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a>,
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap-Mitwirkende</a>.
+            {{ view.detailStatus }}</div>
         </details>
       </aside>
       <span v-for="label in view.labels" :key="label.name" class="landmark-label" aria-hidden="true"
@@ -169,6 +192,10 @@ defineExpose({ focus });
 .credits summary { cursor:pointer; padding:.18rem 0 .22rem; }
 .credits div { position:absolute; right:-.8rem; top:100%; z-index:2; width:min(16rem,70vw); padding:.75rem; background:#152e38; border:1px solid #597076; line-height:1.5; border-radius:.25rem; }
 .credits a { text-decoration:underline; }
+.course-bearing { margin:.3rem 0; color:#f0d7ac; font:.6rem ui-monospace,monospace; text-transform:uppercase; }
+.places div { display:grid; padding:.3rem; max-height:54dvh; overflow:auto; }
+.places button { display:block; min-height:34px; padding:.25rem .5rem; text-align:left; font-size:.75rem; }
+.places button:hover,.places button:focus-visible { background:#34515b; }
 .pin { position:absolute; display:flex; align-items:center; gap:.35rem; padding:3px 6px 3px 3px; border:1px solid #ffffdc77;
   transform:translate(-50%,calc(-100% - var(--stem))); border-radius:3px; background:#142a32ef; color:#fff9e8; box-shadow:0 1px 5px #172a3370; font:650 .72rem/1.2 system-ui,sans-serif; }
 .pin::after { content:''; position:absolute; left:50%; top:100%; height:var(--stem); width:2px; background:var(--rider); pointer-events:none; }

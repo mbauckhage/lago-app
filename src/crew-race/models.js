@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { coursePosition, worldXZ } from './flight-path.js';
 import { unproject } from './illustration.js';
+import { basis, radians, surfacePoint, wrap } from './geodesy.js';
 
 const sites = {
   castle: ['Schloss Rapperswil',[8.8146,47.2281]], palace: ['Bundeshaus',[7.4443,46.9466]],
@@ -15,7 +16,7 @@ function randomSource(seed) {
 }
 
 // Batch repeated parts by their geometry, not by building or tree.
-function workshop(cellSize = Infinity) {
+function workshop(cellSize = Infinity,kit=null) {
   const roof = new T.Shape();
   roof.moveTo(-.5, 0); roof.lineTo(.5, 0); roof.lineTo(0, 1); roof.closePath();
   const parts = {
@@ -29,8 +30,10 @@ function workshop(cellSize = Infinity) {
     crown: () => new T.IcosahedronGeometry(.5,0).translate(0,.5,0)
   };
   const batches = new Map(), frame = new T.Object3D(), item = new T.Object3D();
-  function base(x,y,z,angle=0,scale=1) {
-    frame.position.set(x,y,z); frame.rotation.y=angle; frame.scale.setScalar(scale); frame.updateMatrix();
+  function base(x,y,z,angle=0,scale=1,tangent=null) {
+    frame.position.set(x,y,z);frame.rotation.set(0,angle,0);
+    if(tangent) frame.quaternion.premultiply(tangent);
+    frame.scale.setScalar(scale); frame.updateMatrix();
   }
   function part(type, x,y,z, w,h,d, color, angle=0) {
     const key=`${type}:${Math.floor(frame.position.x/cellSize)}:${Math.floor(frame.position.z/cellSize)}`;
@@ -41,7 +44,7 @@ function workshop(cellSize = Infinity) {
   }
   function finish() {
     const root = new T.Group();
-    const material = new T.MeshLambertMaterial({ flatShading: true }), templates=new Map();
+    const material=kit?.material??new T.MeshLambertMaterial({flatShading:true}),templates=kit?.templates??new Map();
     for (const {type,items} of batches.values()) {
       if (!templates.has(type)) templates.set(type,parts[type]());
       const mesh = new T.InstancedMesh(templates.get(type),material,items.length);
@@ -55,12 +58,12 @@ function workshop(cellSize = Infinity) {
   return { base,part,finish };
 }
 
-export function scenery(field, places, course, small) {
-  const { base,part,finish } = workshop(), rand = randomSource(7921);
+export function scenery(field,course) {
+  const { base,part,finish } = workshop();
   const stone = '#e8d9ae', white = '#f2e7cb', tile = '#aa503a', slate = '#53656b', copper = '#71a298';
   const set = (ll,angle,scale=1) => {
     const [x,z] = worldXZ(ll);
-    base(x,field.at(x,z),z,angle,scale);
+    base(x,field.at(x,z),z,angle,scale*.32);
   };
   const house = (x,z,w,h,d,wall,cap) => {
     part('box',x,0,z,w,h,d,wall);
@@ -72,7 +75,7 @@ export function scenery(field, places, course, small) {
     part('spire',x,h,z,w*1.64,top,w*1.64,color);
   }
   // Distinct silhouettes: Rapperswil's three unequal towers and enclosed palas.
-  set(sites.castle[1],-.55,.74);
+  set(sites.castle[1],-.55,.53);
   part('box',0,-.11,0,.7,.17,1.3,'#9b987c');
   house(0,-.15,.42,.55,1.05,stone,tile);
   part('box',.24,0,.03,.12,.43,.84,stone);
@@ -82,7 +85,7 @@ export function scenery(field, places, course, small) {
     part('box',-.215,.31,z,.015,.11,.055,slate);
   }
   const [startX,startZ]=coursePosition(course,0),[runX,runZ]=coursePosition(course,.0004);
-  base(startX,field.at(startX,startZ)+.04,startZ,-Math.atan2(runZ-startZ,runX-startX));
+  base(startX,field.at(startX,startZ)+.009,startZ,-Math.atan2(runZ-startZ,runX-startX),.12);
   for (const z of [-.22,.22]) part('box',0,0,z,.026,.29,.026,slate);
   for (let i=0;i<8;i++) for (let j=0;j<2;j++) {
     part('box',0,.23+j*.055,-.1925+i*.055,.035,.055,.055,(i+j)%2?slate:white);
@@ -122,36 +125,120 @@ export function scenery(field, places, course, small) {
     part('box',0,.53,0,.74,.14,.47,stone);
   }
 
-  const roadCells=new Set();
-  const cell=(x,z)=>Math.round(x/.32)+','+Math.round(z/.32);
-  for (const point of course.path) {
-    const [x,z]=worldXZ(unproject(point));
-    for (const dx of [-.16,.16]) for (const dz of [-.16,.16]) roadCells.add(cell(x+dx,z+dz));
-  }
-  for (const p of places.filter(p => ['Rapperswil','Bern','Luzern','Lausanne','Zürich','St. Gallen','Scuol','Sent','Fiesch','Tenero'].includes(p.name))) {
-    const [cx,cz] = p.xz;
-    for (let i=0;i<42;i++) {
-      const r=.8+rand()*2.2, a=rand()*Math.PI*2, x=cx+Math.cos(a)*r, z=cz+Math.sin(a)*r*.62;
-      if (field.land(x,z)!==2 || roadCells.has(cell(x,z))) continue;
-      base(x,field.at(x,z),z,Math.round(a*2)/2);
-      house(0,0,.11+rand()*.16,.10+rand()*.16,.16+rand()*.2,rand()>.5?white:stone,rand()>.45?tile:slate);
+  return finish();
+}
+
+function closeBuildings(footprints,field) {
+  const vertices=[],colors=[];
+  const wall=new T.Color('#e3d3b6'),cap=new T.Color('#aa7864');
+  let corners=0;
+  function tri(a,b,c,color) {vertices.push(...a,...b,...c);for(let i=0;i<3;i++) colors.push(color.r,color.g,color.b);}
+  for(const {rings,h} of footprints) {
+    corners+=rings.reduce((sum,r)=>sum+r.length,0);
+    if(corners>6500) break;
+    const poly=rings.map(r=>r.map(([x,y])=>new T.Vector2(x*360-180,Math.atan(Math.sinh(Math.PI*(1-2*y)))/radians)));
+    const bottom=[],top=[];
+    let high=-Infinity;
+    for(const ring of poly) for(const p of ring) {
+      const z=field.height(p.x,p.y);high=Math.max(high,z);bottom.push(surfacePoint(p.x,p.y,z-.002));
     }
-  }
-  const trees=workshop(24), forest = ['#385e49','#466c4c','#405f4e','#58724c','#678058'];
-  for (let i=0;i<(small ? 9500 : 21000);i++) {
-    const x=field.left+rand()*(field.right-field.left), z=field.top+rand()*(field.bottom-field.top);
-    if (field.land(x,z)!==3) continue;
-    const altitude=field.at(x,z), conifers=altitude>1.8 || rand()>.62;
-    for (let j=0;j<4;j++) {
-      const px=x+(rand()-.5)*.55, pz=z+(rand()-.5)*.55;
-      if (field.land(px,pz)!==3 || roadCells.has(cell(px,pz))) continue;
-      const h=.09+rand()*.16;
-      trees.base(px,field.at(px,pz)-.013,pz,rand()*6);
-      if (!conifers) trees.part('box',0,0,0,h*.095,h*.33,h*.095,'#695b45');
-      trees.part(conifers?'fir':'crown',0,conifers?0:h*.2,0,h*.76,h*.92,h*.76,forest[Math.floor(rand()*forest.length)]);
+    for(const ring of poly) for(const p of ring) top.push(surfacePoint(p.x,p.y,high+h/1000));
+    let offset=0;
+    for(const ring of poly) {
+      for(let j=0;j<ring.length;j++) {
+        const a=offset+j,b=offset+(j+1)%ring.length;tri(bottom[a],bottom[b],top[b],wall);tri(bottom[a],top[b],top[a],wall);
+      }
+      offset+=ring.length;
     }
+    for(const [a,b,c] of T.ShapeUtils.triangulateShape(poly[0],poly.slice(1))) tri(top[a],top[b],top[c],cap);
   }
-  return {built:finish(),forest:trees.finish()};
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.computeVertexNormals();
+  const mesh=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
+  mesh.castShadow=true;return mesh;
+}
+
+export function worldSymbols(scene,field,course,invalidate,small) {
+  const root=new T.Group();scene.add(root);
+  const kit={material:new T.MeshLambertMaterial({flatShading:true}),templates:new Map()};
+  const forest=['#406c58','#557b60','#678963','#74986d','#4d785b'];
+  const walls=['#e3cfac','#e0c3a0','#ede0bb','#d8b49a'],roofs=['#b67052','#bd795a','#8e8176','#a25e48'];
+  const cell=(x,z)=>Math.round(x/.20)+','+Math.round(z/.20), lane=new Set(), cache=new Map();
+  for(const pt of course.path) {
+    const [x,z]=worldXZ(unproject(pt));
+    for(const dx of [-.1,.1]) for(const dz of [-.1,.1]) lane.add(cell(x+dx,z+dz));
+  }
+  const degrees=.026,reach=2;
+  let lastRevision=0,lastCell='',mapped=null,mesh;
+  function create(i,j,nx) {
+    const west=i/nx*360-180,south=j*degrees-90,span=360/nx;
+    const mid=[west+span*.5,south+degrees*.5],b=basis(...mid);
+    const tangent=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(
+      new T.Vector3(...b.east),new T.Vector3(...b.up),new T.Vector3(...b.north).negate()));
+    const rand=randomSource(1+(i*11383+j*7351)%2147483629),batch=workshop(Infinity,kit);
+    const size=small?8:11,rotation=rand()*Math.PI,alpine=mid[0]>5&&mid[0]<11&&mid[1]>45&&mid[1]<49;
+    function stand(lon,lat,ang) {
+      if(alpine) {const [x,z]=worldXZ([lon,lat]);if(lane.has(cell(x,z))) return false;}
+      const el=field.height(lon,lat);
+      batch.base(...surfacePoint(lon,lat,el-.005),ang,1,tangent);return true;
+    }
+    for(let v=0;v<size;v++) for(let u=0;u<size;u++) {
+      const lon=west+(u+.25+.5*rand())*span/size,lat=south+(v+.25+.5*rand())*degrees/size;
+      const zone=field.cover(lon,lat);
+      if(zone===3||zone===4) {
+        const fir=zone===3 && (field.height(lon,lat)>1.55||rand()>.4);
+        for(let k=0;k<4;k++) {
+          const x=lon+(rand()-.5)*span/size*.64,y=lat+(rand()-.5)*degrees/size*.64;
+          if(!stand(x,y,rand()*6)) continue;
+          const h=.048+rand()*.068,col=forest[Math.floor(rand()*forest.length)];
+          if(!fir) batch.part('box',0,0,0,h*.10,h*.30,h*.10,'#7c715d');
+          batch.part(fir?'fir':'crown',0,fir?0:h*.23,0,h*.74,h*.90,h*.78,col);
+        }
+      } else if(!mapped && (zone===6 || (zone===5 && rand()<.025))) {
+        if(!stand(lon,lat,rotation+Math.floor(rand()*2)*Math.PI/2)) continue;
+        const w=.033+rand()*.043,d=w*(1.1+rand()),h=.035+rand()*.064;
+        batch.part('box',0,0,0,w,h,d,walls[Math.floor(rand()*4)]);
+        batch.part('roof',0,h,0,w*1.1,w*.38,d*1.04,roofs[Math.floor(rand()*4)]);
+      }
+    }
+    return batch.finish();
+  }
+  function discard(group) {root.remove(group);group.traverse(o=>{if(o.isInstancedMesh) o.dispose();});}
+  function update(ll,range,revision,footprints) {
+    if(lastRevision!==revision || Boolean(mapped)!==Boolean(footprints)) {for(const g of cache.values()) discard(g);cache.clear();lastCell='';}
+    if(mapped!==footprints || lastRevision!==revision) {
+      if(mesh) {scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();mesh=null;}
+      mapped=footprints;
+      if(mapped) {mesh=closeBuildings(mapped,field);scene.add(mesh);}
+    }
+    lastRevision=revision;
+    root.visible=range<64;if(!root.visible) return;
+    const j0=Math.floor((ll[1]+90)/degrees), wants=[];
+    const cellKey=`${j0}/${Math.floor(ll[0]/degrees*3)}`;
+    if(lastCell===cellKey) return false;
+    for(let offset=-reach;offset<=reach;offset++) {
+      const j=j0+offset,lat=(j+.5)*degrees-90;
+      if(Math.abs(lat)>89.9) continue;
+      const nx=Math.max(12,Math.round(360*Math.cos(lat*radians)/degrees)),i0=Math.floor((ll[0]+180)*nx/360);
+      for(let dx=-reach;dx<=reach;dx++) {
+        const i=wrap(i0+dx,nx);wants.push({i,j,nx,key:`${i}/${j}`,d:dx*dx+offset*offset});
+      }
+    }
+    let built=0,incomplete=false;
+    for(const g of root.children) g.visible=false;
+    for(const {i,j,nx,key} of wants.sort((a,b)=>a.d-b.d)) {
+      let g=cache.get(key);
+      if(!g) {
+        if(built>=3) {incomplete=true;invalidate();continue;}
+        built++;g=create(i,j,nx);root.add(g);cache.set(key,g);
+      }
+      g.visible=true;
+    }
+    if(cache.size>70) for(const [key,g] of cache) if(!g.visible) {discard(g);cache.delete(key);if(cache.size<=50) break;}
+    if(!incomplete) lastCell=cellKey;
+    return built>0;
+  }
+  return {update,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();}};
 }
 
 export function vehicles(course, field, groups) {
@@ -162,15 +249,15 @@ export function vehicles(course, field, groups) {
     const [bx,bz]=coursePosition(course,Math.min(1,progress+.00012));
     const a=-Math.atan2(bz-az,bx-ax), rail=progress>=course.railStart && progress<=course.railEnd;
     const water=progress>0 && progress<course.waterEnd, y=field.at(x,z)+.085;
-    base(x,y,z,a);
+    base(x,y,z,a,.5);
     if (rail) {
       part('box',.32,0,0,.96,.22,.34,'#bd493b'); part('box',.59,.22,0,.35,.18,.32,'#d95d49');
       part('box',.6,.29,.16,.22,.08,.02,'#314958');
     }
     riders.slice(0,4).forEach(({color},i) => {
-      const lane=(i-(Math.min(riders.length,4)-1)/2)*.24;
+      const lane=(i-(Math.min(riders.length,4)-1)/2)*.092;
       const px=x+Math.sin(a)*lane,pz=z+Math.cos(a)*lane;
-      base(px,rail ? y+.24 : field.at(px,pz)+.084,pz,a);
+      base(px,rail ? y+.12 : field.at(px,pz)+.046,pz,a,.41);
       part('box',0,0,0,.42,.105,.2,water?'#eee5cf':color);
       part('box',-.03,.105,0,.2,.08,.16,water?color:'#314655');
       if (!water) for (const px of [-.15,.15]) for (const pz of [-.1,.1]) part('box',px,-.015,pz,.085,.085,.048,'#1b262d');

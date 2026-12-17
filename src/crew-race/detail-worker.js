@@ -1,0 +1,110 @@
+// Only public tile addresses leave the device. Geometry decoding and drawing
+// take place off the render thread; nothing here knows a rider or an account.
+import { classifyRings,VectorTile } from '@mapbox/vector-tile';
+import Pbf from 'pbf';
+
+const cache=new Map(), vectorCache=new Map();
+let source;
+async function get(url) {
+  const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
+  if(!res.ok) throw new Error(`Kartendienst: HTTP ${res.status}`);
+  return res;
+}
+async function vectors(z,x,y) {
+  if(!source) {
+    const data=await (await get('https://tiles.openfreemap.org/planet')).json();
+    const template=data.tiles?.[0];
+    if(typeof template!=='string'||!template.startsWith('https://tiles.openfreemap.org/planet/')) throw new Error('Unbekannte Vektorquelle');
+    source=template;
+  }
+  const url=source.replace('{z}',z).replace('{x}',x).replace('{y}',y);
+  if(!vectorCache.has(url)) {
+    vectorCache.set(url,get(url).then(r=>r.arrayBuffer()).then(buf=>new VectorTile(new Pbf(buf))).catch(e=>{vectorCache.delete(url);throw e;}));
+    if(vectorCache.size>10) vectorCache.delete(vectorCache.keys().next().value);
+  }
+  return vectorCache.get(url);
+}
+function inkTile(tile,z,x,y) {
+  const size=640,c=new OffscreenCanvas(size,size),ctx=c.getContext('2d');
+  const factor=2**Math.max(0,z-14),ox=x%factor,oy=y%factor,buildings=[],n=2**z;
+  ctx.lineJoin='round';ctx.lineCap='round';
+  for(const name of ['landcover','landuse','water','waterway','building','transportation']) {
+    const l=tile.layers[name];if(!l) continue;
+    for(let i=0;i<l.length;i++) {
+      const f=l.feature(i),cls=f.properties.class,scale=size*factor/f.extent;
+      const box=f.bbox(),cx=(box[0]+box[2])*.5*scale/size-ox,cy=(box[1]+box[3])*.5*scale/size-oy;
+      if(box[2]*scale<ox*size||box[0]*scale>(ox+1)*size||box[3]*scale<oy*size||box[1]*scale>(oy+1)*size) continue;
+      let fill,stroke,width=1;
+      if(name==='water') fill='#6db3be';
+      else if(name==='waterway') {stroke='#76adb5';width=cls==='river'?2.1:1;}
+      else if(name==='building') {fill='#bea08f';stroke='#9d887a';width=.55;}
+      else if(name==='transportation') {
+        if(['ferry','path','track','service','rail'].includes(cls)) continue;
+        stroke=cls==='motorway'||cls==='trunk'?'#d9c9a7':'#eadfc1';
+        width=(['motorway','primary','trunk'].includes(cls)?2.7:1.35)*Math.max(1,factor*.8);
+      } else {
+        fill=({wood:'#6d917c',forest:'#6d917c',farmland:'#c9c28e',grass:'#b5c99a',glacier:'#ecf0e2',
+          residential:'#d2bda6',wetland:'#96b7a5',park:'#a7c494'})[cls];
+        if(!fill) continue;
+      }
+      ctx.beginPath();
+      const geometry=f.loadGeometry();
+      for(const line of geometry) {
+        for(let j=0;j<line.length;j++) {
+          const pt=line[j],px=pt.x*scale-ox*size,py=pt.y*scale-oy*size;
+          if(j) ctx.lineTo(px,py);else ctx.moveTo(px,py);
+        }
+        if(f.type===3) ctx.closePath();
+      }
+      if(fill && f.type===3) {ctx.fillStyle=fill;ctx.fill('evenodd');}
+      if(stroke) {ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
+      if(name==='building' && z>=15 && cx>=0 && cx<1 && cy>=0 && cy<1 && buildings.length<230) {
+        for(const polygon of classifyRings(geometry)) {
+          if(polygon.reduce((s,r)=>s+r.length,0)>260) continue;
+          const rings=polygon.map(r=>r.slice(0,-1).map(p=>[(x-ox+p.x*factor/f.extent)/n,(y-oy+p.y*factor/f.extent)/n]));
+          if(rings[0].length>=3) buildings.push({rings,h:Math.max(3,Math.min(350,Number(f.properties.render_height)||7))});
+        }
+      }
+    }
+  }
+  return {bitmap:c.transferToImageBitmap(),buildings};
+}
+async function tile(kind,z,x,y) {
+  const n=2**z,col=((x%n)+n)%n,key=`${kind}/${z}/${col}/${y}`;
+  if(cache.has(key)) return cache.get(key);
+  const factor=2**Math.max(0,z-14);
+  const result=kind==='ink'?inkTile(await vectors(Math.min(14,z),Math.floor(col/factor),Math.floor(y/factor)),z,col,y):
+    {bitmap:await createImageBitmap(await (await get(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${col}/${y}.png`)).blob(),
+      {colorSpaceConversion:'none',premultiplyAlpha:'none'})};
+  cache.set(key,result);
+  if(cache.size>16) {const oldest=cache.keys().next().value;cache.get(oldest).bitmap.close();cache.delete(oldest);}
+  return result;
+}
+const latitude=v=>Math.atan(Math.sinh(Math.PI*(1-2*v)))*180/Math.PI;
+self.onmessage=async({data:{kind,z,x,y,key}})=>{
+  try {
+    const side=kind==='ink'?640:256,n=2**z,c=new OffscreenCanvas(2*side,2*side);
+    const ctx=c.getContext('2d',{willReadFrequently:kind==='height'}),buildings=[];
+    for(let j=0;j<2;j++) {
+      const row=await Promise.all([tile(kind,z,x,y+j),tile(kind,z,x+1,y+j)]);
+      row.forEach((entry,i)=>{ctx.drawImage(entry.bitmap,i*side,j*side);if(entry.buildings) buildings.push(...entry.buildings);});
+    }
+    if(kind==='ink') {
+      const bitmap=await createImageBitmap(c,{imageOrientation:'flipY',premultiplyAlpha:'none'});
+      self.postMessage({kind,key,bitmap,buildings,rect:[x/n,y/n,2/n,2/n]},[bitmap]);return;
+    }
+    const w=2*side,src=ctx.getImageData(0,0,w,w).data,bytes=new Uint8Array(w*w*4);
+    const south=latitude((y+2)/n),north=latitude(y/n);
+    for(let j=0;j<w;j++) {
+      const lat=(south+(north-south)*j/(w-1))*Math.PI/180;
+      const sy=Math.max(0,Math.min(w-1,((1-Math.asinh(Math.tan(lat))/Math.PI)*n/2-y)*side-.5));
+      const a=Math.floor(sy),b=Math.min(w-1,a+1),f=sy-a;
+      for(let i=0;i<w;i++) {
+        const k=(j*w+i)*4,p=(a*w+i)*4,q=(b*w+i)*4;
+        const h=Math.max(0,Math.round((src[p]*256+src[p+1]+src[p+2]/256)*(1-f)+(src[q]*256+src[q+1]+src[q+2]/256)*f-32768));
+        bytes[k]=h>>8;bytes[k+1]=h&255;bytes[k+3]=255;
+      }
+    }
+    self.postMessage({kind,key,bytes,w,rect:[x/n*360-180,south,720/n,north-south]},[bytes.buffer]);
+  } catch(e) {self.postMessage({kind,key,error:e.message});}
+};

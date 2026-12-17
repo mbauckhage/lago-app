@@ -1,158 +1,259 @@
-"""Rebuild the bundled race atlas (Python 3, numpy, Pillow; Node for the shared BFS geometry)."""
+"""Bake schematic plates from measured heights, thematic classes and vector linework.
 
+Python 3: numpy, Pillow, rasterio, certifi, mapbox-vector-tile. No reflectance bands or photographs are read.
+"""
+import gzip
 import io
 import json
 import math
-import subprocess
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
+import certifi
+import mapbox_vector_tile
 import numpy as np
-from PIL import Image, ImageDraw
+import rasterio
+from PIL import Image, ImageDraw, ImageFilter
+from rasterio.windows import from_bounds
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "src" / "crew-race" / "assets"
-BOUNDS = (5.88, 45.78, 10.56, 47.86)
-HOME = (8.69, 47.16, 8.92, 47.29)
-GRID = (1025, 705)
-TILES = 8
+OUT = Path(__file__).resolve().parents[1] / "src" / "crew-race" / "assets"
+WORLD = (-180, -90, 180, 90)
+ALPS = (3.5, 43.5, 14.75, 50.75)
+DETAIL = (5.7, 45.6, 10.74, 47.96)
+NX, NY = 8, 6
+NEAR = (8.715, 47.165, 8.903, 47.295)
+PALETTE = ["#438394", "#6db3be", "#aec28c", "#648975", "#85a581", "#d0c995", "#d3b6a1",
+           "#b5b4a7", "#f0f0e2", "#dbbd8c", "#adb383", "#96baaa", "#bfcb98", "#80aeb8", "#968c76",
+           "#dfd6b7", "#b69883", "#305e79", "#396e85", "#4c8b9b", "#639da7"]
+ESA = {10:3, 20:10, 30:2, 40:5, 50:6, 60:7, 70:8, 80:1, 90:11, 95:3, 100:10}
+IGBP = [0,3,4,3,4,3,10,10,4,10,2,11,5,6,12,8,9,0]
+
+
+def fetch(url):
+    with urlopen(url, timeout=90) as r:
+        return r.read()
 
 
 def image(url):
-    with urlopen(url, timeout=90) as response:
-        return Image.open(io.BytesIO(response.read())).copy()
+    return Image.open(io.BytesIO(fetch(url)))
 
 
-def aerial(bounds, size):
-    query = urlencode(dict(SERVICE="WMS", VERSION="1.1.1", REQUEST="GetMap",
-                           LAYERS="ch.swisstopo.swissimage", STYLES="", SRS="EPSG:4326",
-                           BBOX=",".join(map(str, bounds)), WIDTH=size[0], HEIGHT=size[1],
-                           FORMAT="image/jpeg"))
-    return image("https://wms.geo.admin.ch/?" + query).convert("RGB")
+def geo(name):
+    url = f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_{name}.geojson"
+    return json.loads(fetch(url))["features"]
 
 
-def polygon_mask(polygons, bounds, size):
-    w, s, e, n = bounds
-    result = Image.new("L", size)
-    draw = ImageDraw.Draw(result)
-    for polygon in polygons:
-        for i, ring in enumerate(polygon):
-            points = [((x - w) / (e - w) * size[0], (n - y) / (n - s) * size[1]) for x, y in ring]
-            draw.polygon(points, fill=0 if i else 255)
+def heights(bounds, size, zoom):
+    w,s,e,n = bounds
+    pixels = 256 * 2**zoom
+    x = np.clip((np.linspace(w,e,size[0])+180)*pixels/360-.5,0,pixels-1.001)
+    lat = np.radians(np.clip(np.linspace(n,s,size[1]),-85.0511,85.0511))
+    y = np.clip((1-np.arcsinh(np.tan(lat))/math.pi)*pixels/2-.5,0,pixels-1.001)
+    x0,x1,y0,y1 = (math.floor(v/256) for v in (x[0],x[-1]+1,y[0],y[-1]+1))
+    mosaic = np.empty(((y1-y0+1)*256,(x1-x0+1)*256),np.float32)
+    def tile(ij):
+        i,j = ij
+        rgb = np.asarray(image(f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{zoom}/{i}/{j}.png").convert("RGB"),np.float32)
+        return (i-x0)*256,(j-y0)*256,rgb[:,:,0]*256+rgb[:,:,1]+rgb[:,:,2]/256-32768
+    with ThreadPoolExecutor(5) as pool:
+        for i,j,data in pool.map(tile,[(i,j) for i in range(x0,x1+1) for j in range(y0,y1+1)]):
+            mosaic[j:j+256,i:i+256] = data
+    x,y = x-x0*256,(y-y0*256)[:,None]
+    i,j = x.astype(int),y.astype(int)
+    fx,fy = x-i,y-j
+    h = (1-fy)*((1-fx)*mosaic[j,i]+fx*mosaic[j,i+1])+fy*((1-fx)*mosaic[j+1,i]+fx*mosaic[j+1,i+1])
+    return (np.rint(np.clip(h,-11000,10000)/2)*2).astype("int16")
+
+
+def land_classes():
+    entries = ET.fromstring(fetch("https://gibs.earthdata.nasa.gov/colormaps/v1.3/MODIS_IGBP_Land_Cover_Type.xml"))
+    codes = {tuple(map(int,e.get("rgb").split(","))): IGBP[int(e.get("sourceValue","0").split(",")[0])]
+             for e in entries.findall(".//ColorMapEntry") if e.get("sourceValue","0") != "255"}
+    size=(5120,2560)
+    result=Image.new("L",size)
+    def tile(ij):
+        i,j=ij
+        url=f"https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/MODIS_Combined_L3_IGBP_Land_Cover_Type_Annual/default/2024-01-01/500m/3/{j}/{i}.png"
+        indexed=image(url).convert("RGB").convert("P",palette=Image.Palette.ADAPTIVE,colors=32)
+        palette=indexed.getpalette()
+        lut=[codes.get(tuple(palette[k:k+3]),0) for k in range(0,len(palette),3)]
+        return i*512,j*512,Image.fromarray(np.uint8(lut)[np.array(indexed)])
+    with ThreadPoolExecutor(4) as pool:
+        for i,j,a in pool.map(tile,[(i,j) for j in range(5) for i in range(10)]):
+            result.paste(a,(i,j))
     return result
 
 
-def terrain():
-    w, s, e, n = BOUNDS
-    zoom = 9
-    pixels = 256 * 2**zoom
-    x = (np.linspace(w, e, GRID[0]) + 180) * pixels / 360 - .5
-    lat = np.radians(np.linspace(n, s, GRID[1]))
-    y = (1 - np.arcsinh(np.tan(lat)) / math.pi) * pixels / 2 - .5
-    x0, x1 = math.floor(x[0] / 256), math.floor((x[-1] + 1) / 256)
-    y0, y1 = math.floor(y[0] / 256), math.floor((y[-1] + 1) / 256)
-    mosaic = np.zeros(((y1 - y0 + 1) * 256, (x1 - x0 + 1) * 256), dtype=np.float32)
-
-    def tile(xy):
-        tx, ty = xy
-        url = f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{zoom}/{tx}/{ty}.png"
-        rgb = np.asarray(image(url).convert("RGB"), dtype=np.float32)
-        return (tx - x0) * 256, (ty - y0) * 256, rgb[:, :, 0] * 256 + rgb[:, :, 1] + rgb[:, :, 2] / 256 - 32768
-
-    with ThreadPoolExecutor(4) as pool:
-        for tx, ty, heights in pool.map(tile, [(i, j) for j in range(y0, y1 + 1) for i in range(x0, x1 + 1)]):
-            mosaic[ty:ty + 256, tx:tx + 256] = heights
-    x, y = x - x0 * 256, (y - y0 * 256)[:, None]
-    i, j = x.astype(int), y.astype(int)
-    fx, fy = x - i, y - j
-    return np.rint((1-fy)*((1-fx)*mosaic[j, i] + fx*mosaic[j, i+1]) +
-                   fy*((1-fx)*mosaic[j+1, i] + fx*mosaic[j+1, i+1])).astype(np.uint16)
+def worldcover(bounds,size):
+    w,s,e,n=bounds
+    out=Image.new("L",size)
+    lut=np.zeros(256,np.uint8)
+    for k,v in ESA.items(): lut[k]=v
+    for y in range(math.floor(s/3)*3,math.ceil(n/3)*3,3):
+        for x in range(math.floor(w/3)*3,math.ceil(e/3)*3,3):
+            tag=f"{'N' if y>=0 else 'S'}{abs(y):02d}{'E' if x>=0 else 'W'}{abs(x):03d}"
+            url=f"https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{tag}_Map.tif"
+            l,r,b,t=max(w,x),min(e,x+3),max(s,y),min(n,y+3)
+            x0,x1=round((l-w)/(e-w)*size[0]),round((r-w)/(e-w)*size[0])
+            y0,y1=round((n-t)/(n-s)*size[1]),round((n-b)/(n-s)*size[1])
+            with rasterio.open(url) as ds:
+                a=ds.read(1,window=from_bounds(l,b,r,t,ds.transform),out_shape=(y1-y0,x1-x0))
+            out.paste(Image.fromarray(lut[a]),(x0,y0))
+    return out
 
 
-def grade(rgb, lake_mask):
-    rgb = np.asarray(rgb, dtype=np.float32)
-    r,g,b = rgb.transpose(2,0,1)
-    # Use the photograph's shoreline, not the generalised vector polygon, at close range.
-    blue = np.clip((np.minimum(b,g)-r+1)/11, 0, 1)
-    lake = ((np.asarray(lake_mask, dtype=np.float32)/255*.25+.75)*blue)[:, :, None]
-    land = np.minimum(255, rgb * [1.02, 1.025, 1.01] + [7, 9, 8])
-    water = rgb * .76 + [9, 44, 51]
-    return Image.fromarray((land * (1-lake) + water * lake).astype(np.uint8))
+def chart(classes,bounds,rivers,borders,lakes):
+    w,s,e,n=bounds
+    width,height=classes.size
+    result=classes.copy()
+    draw=ImageDraw.Draw(result)
+    def points(line):
+        if not any(w-.2<=x<=e+.2 and s-.2<=y<=n+.2 for x,y,*_ in line):
+            return []
+        return [((p[0]-w)/(e-w)*width,(n-p[1])/(n-s)*height) for p in line]
+    if bounds==WORLD:
+        for feature in lakes:
+            geom=feature["geometry"]
+            for polygon in geom["coordinates"] if geom["type"]=="MultiPolygon" else [geom["coordinates"]]:
+                pts=points(polygon[0])
+                if pts: draw.polygon(pts,1)
+    for features,ink in [(rivers,13),(borders,14)]:
+        for feature in features:
+            g=feature["geometry"]
+            for line in g["coordinates"] if g["type"]=="MultiLineString" else [g["coordinates"]]:
+                pts=points(line)
+                if pts: draw.line(pts,ink,width=1)
+    rgb=[int(c[k:k+2],16) for c in PALETTE for k in (1,3,5)]
+    result.putpalette(rgb)
+    return result
 
 
-def detail_tiles(mask, lakes):
-    dest = OUT / "detail"
-    dest.mkdir(exist_ok=True)
-    w,s,e,n = BOUNDS
-    dw, dh = (e-w)/TILES, (n-s)/TILES
-    size = (1536, 1024)
-    def process(ij):
-        i,j = ij
-        tile = (w+i*dw, n-(j+1)*dh, w+(i+1)*dw, n-j*dh)
-        grade(aerial(tile, size), polygon_mask(lakes,tile,size)).save(dest/f"{i}-{j}.webp", quality=78, method=5)
-    tw,th = mask.width/TILES, mask.height/TILES
-    tiles = [(i,j) for j in range(TILES) for i in range(TILES)
-             if mask.crop((i*tw,j*th,(i+1)*tw,(j+1)*th)).getbbox()]
+def save_field(name,bounds,size,zoom,classes):
+    measured=heights(bounds,size,zoom)
+    h=np.maximum(0,measured).astype("uint16")
+    cover=np.asarray(classes.resize(size,Image.Resampling.NEAREST))
+    Image.fromarray(np.stack((h>>8,h&255,cover),axis=-1).astype("uint8")).save(OUT/f"{name}-field.png",optimize=True)
+    w,s,e,n=bounds
+    dy,dx=np.gradient(h.astype(np.float32))
+    dx/=np.maximum(.17,np.cos(np.radians(np.linspace(n,s,size[1]))))[:,None]*111200*(e-w)/(size[0]-1)
+    dy/=111200*(n-s)/(size[1]-1)
+    shade=np.clip(.53+(.82*dx+.64*dy)*(2.6 if name=="world" else 1.5),0,1)
+    Image.fromarray(np.uint8(shade*255)).save(OUT/f"{name}-shade.webp",quality=81)
+    print(name, "height range", int(h.min()), int(h.max()),flush=True)
+    return measured
+
+
+def roads(template,plate,bounds,zoom,budget):
+    """Draw muted ink from a bounded OpenFreeMap extract; only the race is accented."""
+    w,s,e,n=bounds
+    size=2**zoom
+    my=lambda lat:(1-math.asinh(math.tan(math.radians(lat)))/math.pi)*size/2
+    x0,x1=math.floor((w+180)/360*size),math.floor((e+180)/360*size)
+    y0,y1=math.floor(my(n)),math.floor(my(s))
+    draw=ImageDraw.Draw(plate)
+    def tile(ij):
+        x,y=ij
+        url=template.format(z=zoom,x=x,y=y)
+        with urlopen(Request(url,headers={"User-Agent":"Lago-Rennatlas/1.0"}),timeout=45) as r:
+            data=r.read()
+        return x,y,len(data),mapbox_vector_tile.decode(gzip.decompress(data) if data[:2]==b"\x1f\x8b" else data,
+                                                       default_options={"y_coord_down":True})
     with ThreadPoolExecutor(3) as pool:
-        list(pool.map(process, tiles))
-    print(len(tiles), "local detail tiles", flush=True)
+        for x,y,count,layers in pool.map(tile,[(x,y) for y in range(y0,y1+1) for x in range(x0,x1+1)]):
+            budget[0]+=count
+            if budget[0]>48_000_000: raise ValueError("Offline extract exceeds download budget")
+            for name in ("building","waterway","transportation"):
+                if name not in layers: continue
+                layer=layers[name];extent=layer["extent"]
+                def point(p):
+                    lon=(x+p[0]/extent)/size*360-180
+                    lat=math.degrees(math.atan(math.sinh(math.pi*(1-2*(y+p[1]/extent)/size))))
+                    return ((lon-w)/(e-w)*plate.width,(n-lat)/(n-s)*plate.height)
+                for f in layer["features"]:
+                    kind=f["properties"].get("class","")
+                    if name=="transportation" and kind in ("ferry","rail","path","track","service"): continue
+                    g=f["geometry"];coords=g["coordinates"]
+                    if g["type"] in ("LineString","MultiLineString"):
+                        for line in coords if g["type"]=="MultiLineString" else [coords]:
+                            if len(line)>1: draw.line([point(p) for p in line],13 if name=="waterway" else 15,width=1)
+                    elif name=="building" and g["type"] in ("Polygon","MultiPolygon"):
+                        for poly in coords if g["type"]=="MultiPolygon" else [coords]:
+                            draw.polygon([point(p) for p in poly[0]],16)
 
 
-def orbital_clouds():
-    rng = np.random.default_rng(128)
-    w,h = 1536,768
-    y,x = np.mgrid[0:h,0:w]
+def countries():
+    width,height=1440,720
+    ids=Image.new("L",(width,height))
+    draw=ImageDraw.Draw(ids)
+    local=Image.new("L",(1024,704))
+    high=ImageDraw.Draw(local)
+    w,s,e,n=ALPS
+    names=["Ozean"]
+    for f in geo("admin_0_countries"):
+        prop=f["properties"]
+        names.append(prop.get("NAME_DE") or prop["NAME"])
+        g=f["geometry"]
+        for poly in g["coordinates"] if g["type"]=="MultiPolygon" else [g["coordinates"]]:
+            for i,ring in enumerate(poly):
+                draw.polygon([((p[0]+180)*width/360,(90-p[1])*height/180) for p in ring],len(names)-1 if i==0 else 0)
+                high.polygon([((p[0]-w)/(e-w)*local.width,(n-p[1])/(n-s)*local.height) for p in ring],len(names)-1 if i==0 else 0)
+    ids.save(OUT/"countries.png",optimize=True)
+    local.save(OUT/"alpine-countries.png",optimize=True)
+    return names
+
+
+def clouds():
+    rng=np.random.default_rng(128)
+    w,h=1536,768
+    y,x=np.mgrid[0:h,0:w]
     def noise(cols,rows):
-        a = rng.integers(0,256,(rows,cols),dtype=np.uint8)
-        a = np.pad(a,((0,0),(1,1)),mode="wrap")
-        n = Image.fromarray(a).resize((w+2*(w//cols),h),Image.Resampling.BICUBIC)
-        return (np.asarray(n)[:,w//cols:w//cols+w].astype(float)/255)-.5
-    winds = noise(32,16)*53 + noise(12,6)*88
-    u = np.mod(x + 33*np.sin(y/29+winds/47) + winds, w).astype(int)
-    v = np.clip(y+15*np.cos(x/53+winds/22)+winds*.25,0,h-1).astype(int)
-    mass = sum(a*noise(c,c//2) for c,a in [(32,.7),(64,.48),(128,.29),(256,.17),(512,.11)])
-    density = np.clip((mass[v,u]+.02+.05*np.cos(y/h*8*np.pi))*2.5,0,.92)
-    Image.fromarray((density*255).astype('uint8')).save(OUT/'clouds.webp',quality=83)
+        patch=np.pad(rng.integers(0,256,(rows,cols),dtype=np.uint8),((0,0),(1,1)),mode="wrap")
+        res=Image.fromarray(patch).resize((w+2*(w//cols),h),Image.Resampling.BICUBIC)
+        return np.asarray(res)[:,w//cols:w//cols+w].astype(float)/255-.5
+    winds=noise(32,16)*53+noise(12,6)*88
+    u=np.mod(x+33*np.sin(y/29+winds/47)+winds,w).astype(int)
+    v=np.clip(y+15*np.cos(x/53+winds/22)+winds*.25,0,h-1).astype(int)
+    mass=sum(a*noise(c,c//2) for c,a in [(32,.7),(64,.48),(128,.29),(256,.17),(512,.11)])
+    density=np.clip((mass[v,u]+.02+.05*np.cos(y/h*8*np.pi))*2.5,0,.92)
+    Image.fromarray((density*255).astype("uint8")).save(OUT/"clouds.webp",quality=83)
 
 
 def main():
     OUT.mkdir(exist_ok=True)
-    rings, lakes = json.loads(subprocess.check_output([
-        "node", "--input-type=module", "-e",
-        "import {countryRings,lakePolygons} from './src/crew-race/illustration.js';"
-        "console.log(JSON.stringify([countryRings,lakePolygons]));"], cwd=ROOT))
-    size = (3584, 2304)
-    mask = polygon_mask([[rings[0]]], BOUNDS, size)
-    water = polygon_mask(lakes, BOUNDS, size)
-    raw = aerial(BOUNDS, size)
-    surface = grade(raw, water)
-    surface.putalpha(mask)
-    surface.save(OUT / "swiss-surface.webp", quality=83, method=5)
-    home_size = (1152, 960)
-    grade(aerial(HOME, home_size), polygon_mask(lakes, HOME, home_size)).save(OUT / "rapperswil.webp", quality=83)
-
-    dem = terrain()
-    r, g, b = np.asarray(raw.resize(GRID), dtype=float).transpose(2, 0, 1)
-    wooded = (g > b * 1.17) & (g > r * 1.08) & (r < 122) & (dem < 2100)
-    inside = np.asarray(mask.resize(GRID)) > 0
-    wet = np.asarray(water.resize(GRID)) > 90
-    cover = np.where(inside, np.where(wet, 1, np.where(wooded, 3, 2)), 0)
-    Image.fromarray(np.stack((dem >> 8, dem & 255, cover), -1).astype("uint8")).save(OUT / "swiss-height.png", optimize=True)
-    # GIBS 500m level 2 is 0.140625 degrees/pixel; crop the half tile at the south pole.
-    world = Image.new("RGB", (2560, 1280))
-    for j in range(3):
-        for i in range(5):
-            url = f"https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/BlueMarble_NextGeneration/default/500m/2/{j}/{i}.jpeg"
-            world.paste(image(url), (i * 512, j * 512))
-    world.save(OUT / "blue-marble.webp", quality=85, method=5)
-    orbital_clouds()
-    detail_tiles(mask, lakes)
-    (OUT / "extent.json").write_text(json.dumps(dict(bounds=BOUNDS, home=HOME, tiles=TILES), indent=2) + "\n")
-    for f in sorted(p for p in OUT.iterdir() if p.is_file()):
-        print(f.name, f.stat().st_size)
+    rivers,borders,lakes=geo("rivers_lake_centerlines"),geo("admin_0_boundary_lines_land"),geo("lakes")
+    world=land_classes()
+    measured=save_field("world",WORLD,(2049,1025),3,world)
+    depth=np.asarray(Image.fromarray(measured.astype("float32")).resize(world.size,Image.Resampling.BILINEAR))
+    ocean=np.asarray(world)==0
+    coloured=np.array(world)
+    for level,ink in [(-45,20),(-420,19),(-1600,18),(-3500,17)]: coloured[ocean&(depth<level)]=ink
+    chart(Image.fromarray(coloured),WORLD,rivers,borders,lakes).resize((3584,1792),Image.Resampling.NEAREST).save(OUT/"world-chart.png",optimize=True)
+    template=json.load(urlopen(Request("https://tiles.openfreemap.org/planet",headers={"User-Agent":"Lago-Rennatlas/1.0"})))["tiles"][0]
+    budget=[0]
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",GDAL_HTTP_TIMEOUT="45",
+                      GDAL_HTTP_MAX_RETRY="3",CURL_CA_BUNDLE=certifi.where()):
+        alps=worldcover(ALPS,(3584,3072))
+        chart(alps.filter(ImageFilter.MedianFilter(3)),ALPS,rivers,borders,lakes).resize((2560,2048),Image.Resampling.NEAREST).save(OUT/"alpine-chart.png",optimize=True)
+        save_field("alpine",ALPS,(2049,1793),9,alps)
+        dest=OUT/"landcover"
+        dest.mkdir(exist_ok=True)
+        w,s,e,n=DETAIL
+        detail=worldcover(DETAIL,(NX*768,NY*768))
+        plate=chart(detail.filter(ImageFilter.MedianFilter(3)),DETAIL,rivers,borders,lakes)
+        roads(template,plate,DETAIL,9,budget)
+        for j in range(NY):
+            for i in range(NX):
+                plate.crop((768*i,768*j,768*(i+1),768*(j+1))).save(dest/f"{i}-{j}.png",optimize=True)
+        home=chart(worldcover(NEAR,(1536,1280)),NEAR,rivers,borders,lakes)
+        roads(template,home,NEAR,13,budget)
+        home.save(OUT/"start-chart.png",optimize=True)
+    meta=dict(alps=ALPS,detail=DETAIL,cols=NX,rows=NY,start=NEAR,countries=countries())
+    clouds()
+    (OUT/"atlas.json").write_text(json.dumps(meta,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
+    print("Schematic plates ready.",flush=True)
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     main()

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import statistics
 import time
 from pathlib import Path
@@ -23,6 +24,12 @@ def main():
         if args.evidence:
             page.screenshot(path=args.evidence / f"{name}.jpg", quality=86)
 
+    def summary(times):
+        ms=[b-a for a,b in zip(times,times[1:]) if b>a]
+        assert len(ms)>20, "Not enough actual renders for a motion measurement"
+        return {"renders":len(ms)+1,"meanFPS":round(1000/statistics.mean(ms),1),
+                "medianFPS":round(1000/statistics.median(ms),1),"p95FrameMs":round(sorted(ms)[int(.95*(len(ms)-1))],1)}
+
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chromium", headless=True)
         errors = []
@@ -32,7 +39,7 @@ def main():
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
             # Count actual scene renders, not browser animation frames from the ticker or test.
-            page.add_init_script("""window.draws = []; const bound = new WeakMap();
+            page.add_init_script("""window.draws = []; window.roadFrames=[];window.cameraTrace=[];const bound = new WeakMap();
               const bind = WebGL2RenderingContext.prototype.bindFramebuffer;
               WebGL2RenderingContext.prototype.bindFramebuffer = function(target, fb) {
                 if(target === this.FRAMEBUFFER || target === this.DRAW_FRAMEBUFFER) bound.set(this,fb);
@@ -40,7 +47,14 @@ def main():
               };
               const clear = WebGL2RenderingContext.prototype.clear;
               WebGL2RenderingContext.prototype.clear = function(...args) {
-                if(!bound.get(this) && this.canvas.matches?.('.viewport')) window.draws.push(performance.now());
+                if(!bound.get(this) && this.canvas.matches?.('.viewport')) {
+                  const now=performance.now(), d=this.canvas.closest('.flight').dataset;
+                  window.draws.push(now);
+                  if(d.phase==='course') window.roadFrames.push(now);
+                  if(['course','rider'].includes(d.phase) && d.heading!==window.lastHeading) {
+                    window.cameraTrace.push([now,Number(d.heading),Number(d.clearance),d.phase]);window.lastHeading=d.heading;
+                  }
+                }
                 return clear.apply(this,args);
               };""")
 
@@ -56,7 +70,8 @@ def main():
         capture(desktop,"01-orbit")
         phases, stops, regions = [], [], set()
         first = time.monotonic()
-        while time.monotonic()-first < 165:
+        bend_entry=False
+        while time.monotonic()-first < 330:
             phase, place, riders = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('h3')?.textContent,
               [...el.querySelectorAll('.occupants span')].map(n=>n.textContent.split(' · ')[0])]""")
             if not phases or phase != phases[-1]:
@@ -70,25 +85,39 @@ def main():
                     stops.append(riders)
                     if len(riders) > 1:
                         capture(desktop,"04-riders")
+                        assert desktop.locator(".pin:visible").count()>=1, "Tied riders outside the guided shot"
+            if phase=="course" and place=="Sent" and not bend_entry:
+                bend_entry=True;capture(desktop,"05a-sent-entry")
+                desktop.wait_for_timeout(1250);capture(desktop,"05b-sent-turn")
             if phase == "course":
                 regions.add(place)
             if phase == "overview":
                 break
             desktop.wait_for_timeout(160)
         assert phases[:3] == ["orbit","arrival","course"] and phases[-2:] == ["pullback","overview"], phases
-        assert {n for visit in stops for n in visit} == names and len(stops) == 4 and len(regions) >= 8, (stops,regions)
+        assert {n for visit in stops for n in visit} == names and len(stops) == 4 and len(regions) >= 8 and bend_entry, (stops,regions)
         capture(desktop,"05-overview")
-        times = desktop.evaluate("window.draws.slice(1)")
-        intervals = [b-a for a,b in zip(times,times[1:]) if b>a]
-        tiles = desktop.evaluate("""performance.getEntriesByType('resource').filter(r=>r.name.includes('/detail/') && r.name.endsWith('webp')).length""")
+        # Exclude stop intervals from the moving-flight distribution.
+        road=desktop.evaluate("window.roadFrames")
+        running=[0]
+        for a,b in zip(road,road[1:]):
+            if b-a<1000: running.append(running[-1]+b-a)
+        metrics={"roadFlight":summary(running),"visits":stops,"namedRegions":len(regions)}
+        trace=desktop.evaluate("window.cameraTrace")
+        metrics["minimumFlightClearanceKm"]=round(min(row[2] for row in trace),3)
+        # The HUD samples the real camera, independently of the timeline's claimed heading.
+        steps=[abs((b[1]-a[1]+180)%360-180) for a,b in zip(trace,trace[1:]) if b[0]-a[0]<170]
+        metrics["maxHeadingStepUnder170Ms"]=round(max(steps),2)
+        assert metrics["minimumFlightClearanceKm"]>.20 and max(steps)<16, metrics
+        resources=desktop.evaluate("performance.getEntriesByType('resource').map(e=>e.name)")
+        assert not any(any(old in r for old in ['blue-marble','swissimage','swiss-surface','rapperswil.webp']) for r in resources)
+        assert not [r for r in resources if r.startswith('http') and not r.startswith('http://127.0.0.1:5183/')], "Tour made an external tile request"
         desktop.wait_for_timeout(700)
         count = desktop.evaluate("window.draws.length")
         desktop.wait_for_timeout(700)
         assert desktop.evaluate("window.draws.length") == count, "Overview still renders while idle"
-        print(json.dumps({"phases":phases,"visits":stops,"namedRegions":len(regions),"renders":len(times),
-            "medianFPS":round(1000/statistics.median(intervals),1), "meanFPS":round(1000/statistics.mean(intervals),1),
-            "p95FrameMs":round(sorted(intervals)[int(.95*(len(intervals)-1))],1),"detailRequests":tiles,
-            "idleRenders":0},ensure_ascii=False),flush=True)
+        metrics["idleRenders"]=0
+        print(json.dumps(metrics,ensure_ascii=False),flush=True)
 
         desktop.get_by_role("button", name="Crew Points").click()
         desktop.get_by_role("button", name="Platz 2, Nilo").click()
@@ -114,6 +143,57 @@ def main():
         desktop.wait_for_selector('[data-phase="orbit"]')
         desktop.get_by_role("button",name="Flug überspringen").click()
         desktop.wait_for_selector('[data-phase="overview"]')
+        def place(label):
+            desktop.get_by_text("Atlasorte",exact=True).click()
+            desktop.get_by_role("button",name=label,exact=True).click()
+        place("Wendekurve abfliegen")
+        desktop.wait_for_selector('[data-phase="course"]')
+        desktop.wait_for_timeout(1150)
+        agl=atlas.get_attribute("data-clearance")
+        desktop.mouse.move(586,398);desktop.mouse.down()
+        desktop.wait_for_selector('[data-phase="explore"]')
+        # Picking a surface pivot may change range, but must not lift or lower the eye.
+        assert abs(float(atlas.get_attribute("data-clearance"))-float(agl))<.32
+        desktop.mouse.move(597,400,steps=4);desktop.mouse.up()
+        place("Rheintal · Vaduz")
+        desktop.wait_for_selector('[data-country="Liechtenstein"]')
+        capture(desktop,"08-rhine-border")
+        desktop.keyboard.down("Shift")
+        desktop.mouse.move(430,400);desktop.mouse.down();desktop.mouse.move(840,400,steps=20);desktop.mouse.up()
+        desktop.keyboard.up("Shift")
+        desktop.wait_for_function("document.querySelector('.flight').dataset.country!=='Liechtenstein'")
+        place("Innsbruck · Österreich")
+        desktop.wait_for_selector('[data-country="Österreich"]')
+        assert "11.400" in desktop.locator(".coordinates").inner_text(), "Clamped to the old Swiss bounds"
+        capture(desktop,"09-austria")
+        place("Rapperswil · Start / Ziel")
+        desktop.wait_for_timeout(400)
+        # Drive continuous wheel input through the real gesture surface, from town to
+        # closest zoom and back through several close ranges; measure only actual GL frames.
+        times=desktop.evaluate("""async()=>{
+          const el=document.querySelector('.viewport'), start=performance.now(), i=window.draws.length;
+          let previous=4;
+          await new Promise(resolve=>{function tick(now){
+            const s=(now-start)/1000;
+            const d=s<2.1 ? 4*Math.pow(.24/4,Math.min(1,s/2.1)) : .24*Math.exp(.77*(1-Math.cos((s-2.1)*3)));
+            el.dispatchEvent(new WheelEvent('wheel',{deltaY:Math.log(d/previous)/.0019,bubbles:true,cancelable:true}));
+            previous=d;if(s<5.4) requestAnimationFrame(tick);else resolve();
+          }requestAnimationFrame(tick)});
+          return window.draws.slice(i);
+        }""")
+        metrics["movingCloseZoom"]=summary(times)
+        desktop.mouse.move(640,395)
+        for _ in range(10): desktop.mouse.wheel(0,-270)
+        desktop.wait_for_function("Number(document.querySelector('.flight').dataset.distance)<.247")
+        desktop.wait_for_timeout(600)
+        capture(desktop,"10-closest")
+        metrics["closestRangeKm"]=round(float(atlas.get_attribute("data-distance")),3)
+        assert math.isfinite(float(atlas.get_attribute("data-clearance")))
+        place("Fuji · Japan")
+        desktop.wait_for_selector('[data-country="Japan"]')
+        desktop.wait_for_timeout(2000)
+        capture(desktop,"11-world")
+        desktop.get_by_role("button",name="Ganze Strecke zeigen").click()
         desktop.get_by_role("button",name="5 Mitglieder").click()
         assert desktop.get_by_role("button",name="Profil von Alva Licht").is_visible()
         desktop.get_by_role("button",name="5 Mitglieder").click()
@@ -163,6 +243,18 @@ def main():
           const el=document.querySelector('.map-scale');
           return parseFloat(el.textContent)*(el.textContent.includes('km')?1:.001)/el.querySelector('i').getBoundingClientRect().width<initial*.8;
         }""",arg=overview_scale)
+        mobile.get_by_text("Atlasorte",exact=True).tap()
+        mobile.get_by_role("button",name="Rapperswil · Start / Ziel",exact=True).tap()
+        mobile.wait_for_timeout(250)
+        start_index=mobile.evaluate("window.draws.length")
+        for start_gap,end_gap in [(24,94),(24,94),(82,31)]:
+            for step in range(29):
+                gap=start_gap+(end_gap-start_gap)*step/28
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchMove" if step else "touchStart","touchPoints":[
+                    {"x":200-gap+step*.12,"y":398,"id":1},{"x":200+gap+step*.12,"y":398,"id":2}]})
+                mobile.wait_for_timeout(14)
+            cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+        metrics["emulatedPhonePinch"]=summary(mobile.evaluate("(i)=>window.draws.slice(i)",start_index))
         mobile.get_by_role("button",name="Ganze Strecke zeigen").tap()
         mobile.locator(".pin").first.tap()
         mobile.wait_for_selector('[data-phase="focus"]')
@@ -182,7 +274,9 @@ def main():
         phone.close()
         browser.close()
         assert not errors, errors
-        print("Desktop controls, mobile pinch, roster, reduced motion and context-loss fallback passed.")
+        if args.evidence: (args.evidence/"measurements.json").write_text(json.dumps(metrics,ensure_ascii=False,indent=2),encoding="utf-8")
+        print(json.dumps(metrics,ensure_ascii=False),flush=True)
+        print("Bend handoff, international pan, moving zoom, desktop controls, pinch, reduced motion and 2D fallback passed.")
 
 
 if __name__ == "__main__":
