@@ -15,6 +15,18 @@ For development, run `./start.sh` and open [Lago with live reload](http://127.0.
 
 On first startup with a loopback PostgreSQL database, Lago adds sample events, guests, replies, chat history and Crew race points for the local owner. Your edits and read state persist across restarts. Set `LAGO_DEV_SEED=false` in `.env` before starting with a fresh database to start without sample data. The original design exploration is available in [preview](preview/index.html).
 
+### Swiss crew race, without a database
+
+Run `npm ci` and then `npm run demo:race`. Open **[the local race](http://127.0.0.1:5183/?view=race)**. This serves the actual app and Lago Nostre Standings page with five fictitious racers, including a tie. The loopback-only Vite demo reads and writes no database and does not forward API requests. Stop it with Ctrl+C. In the regular app, use **Crew → Lago Nostre Standings**, or `/?view=race` after signing in with access to that crew.
+
+The flight goes from orbit to Rapperswil, follows the circuit past each occupied position, and finishes at the overview. **Flug überspringen** skips it; **Rundflug starten** replays it. Drag to rotate; Shift-drag, two-finger drag or arrow keys pan; wheel, pinch and +/− zoom. **Pos1** fits the route. Tap the ticker for the full standings and select a rider to centre the view on their position. Reduced motion starts at the overview. WebGL 2 is required for 3D; if unavailable or lost, the page keeps the illustrated race and standings.
+
+The atlas is a race visualisation, not a navigation map: the road follows the existing standings spline, relief is exaggerated 1.8×, and trees and landmark models use cartographic scale. All imagery and elevation are bundled locally. The national view uses about 3 MB of imagery and height data; sharper aerial tiles are fetched from the app only near the camera. The idle overview does not run a render loop. The demo needs no map account, token or internet tile service.
+
+**Geographic sources.** Aerial imagery: [©swisstopo, SWISSIMAGE](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices). Elevation: [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) ([source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)): Europe terrain data produced using Copernicus data and information funded by the European Union – EU-DEM layers; Austria terrain data © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich; GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey; global ETOPO1 terrain data, U.S. National Oceanic and Atmospheric Administration. Globe: [NASA Blue Marble via GIBS](https://earthdata.nasa.gov/gibs); clouds are illustrative. Boundary and lake geometry: BFS / GEOSTAT via [Swiss Maps 2021](https://github.com/interactivethings/swiss-maps). Tree placement is sampled from aerial colours, not an individual-tree inventory.
+
+Normal builds use the checked-in assets. To regenerate them, run `python scripts/prepare-race-landscape.py` with NumPy and Pillow installed (downloads source data). `node --test tests/crew-race.test.js` checks the route and timings. With the demo running, `python scripts/check-race.py` exercises the full real-time tour and controls in Chromium (Python Playwright with `playwright install chromium`); add `--evidence <directory>` to capture screenshots.
+
 ### Local database on the setup machine
 
 This checkout has a dedicated PostgreSQL instance on `127.0.0.1:5433`. Its data is in the ignored `.lago-local/postgres` directory, and the ignored `.env` contains the connection and local administrator credentials. `./start.sh` starts this database if needed and leaves it running when the app stops.

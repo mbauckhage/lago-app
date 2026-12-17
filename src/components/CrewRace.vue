@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { DateTime } from 'luxon';
 import Icon from '../Icon.vue';
 import AppSheet from './ui/AppSheet.vue';
+import RaceFlight from './RaceFlight.vue';
 import { createRaceMap } from '../crew-race/illustration.js';
 
 const props = defineProps({
@@ -17,6 +18,10 @@ const date = ref(today());
 const dayProgress = computed(() => date.value.ordinal / date.value.daysInYear);
 const canvas = ref(null);
 const leaderboard = ref(null);
+const flight = ref(null);
+const fallback = ref(false);
+const useFlight = computed(() => props.showCityStages && !fallback.value);
+const sheetOpen = ref(false);
 const following = ref(null);
 const colors = ['#ff866a', '#ffd66d', '#87e3ad', '#91d7ff', '#e5b4fd'];
 const pointColumns = [
@@ -120,6 +125,7 @@ function syncStandings(rows) {
 watch(standings, syncStandings, { immediate: true });
 
 function resize() {
+  if (!canvas.value) return;
   const bounds = canvas.value.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   width = bounds.width;
@@ -138,11 +144,15 @@ function refreshDate() {
   clearTimeout(timer);
   timer = setTimeout(refreshDate, next.plus({ days: 1 }).startOf('day').toMillis() - next.toMillis());
 }
-onMounted(() => {
-  map = createRaceMap(canvas.value, props.showCityStages);
+watch(canvas, element => {
+  observer?.disconnect();
+  if (!element) return;
+  map = createRaceMap(element, props.showCityStages);
   observer = new ResizeObserver(resize);
-  observer.observe(canvas.value);
+  observer.observe(element);
   resize();
+}, { flush: 'post' });
+onMounted(() => {
   refreshDate();
   if (props.members.some(member => member.race_year !== date.value.year)) emit('season-change');
   document.addEventListener('visibilitychange', refreshDate);
@@ -244,9 +254,12 @@ function closeOnBackdrop(event) {
 }
 
 function showRacer(id) {
-  follow(id);
   leaderboard.value.close();
-  canvas.value.focus({ preventScroll: true });
+  if (useFlight.value) flight.value?.focus(id);
+  else {
+    follow(id);
+    canvas.value.focus({ preventScroll: true });
+  }
 }
 
 </script>
@@ -254,18 +267,23 @@ function showRacer(id) {
 <template>
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
-      <canvas ref="canvas" tabindex="0" :aria-label="'Rennkarte. ' + (showCityStages ? 'Etappen in Luzern, Bern, Lausanne und St. Gallen sowie Autozug durch den Vereinatunnel. ' : '') +
+      <RaceFlight v-if="useFlight" ref="flight" :active="!showMembers && !sheetOpen" :standings="standings"
+        :season="date.year" @unavailable="fallback = true" />
+      <canvas v-else ref="canvas" tabindex="0" :aria-label="'Rennkarte. ' + (showCityStages ? 'Etappen in Luzern, Bern, Lausanne und St. Gallen sowie Autozug durch den Vereinatunnel. ' : '') +
           'Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen.'"
         class="absolute inset-0 block size-full touch-none cursor-grab active:cursor-grabbing"
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
         @pointercancel="pointers.delete($event.pointerId)" @lostpointercapture="pointers.delete($event.pointerId)"
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
-      <button v-if="showVereinaPreview" type="button" class="race-preview" @click="showVereina">
+      <p v-if="fallback" role="status" class="pointer-events-none absolute start-4 bottom-20 m-0 max-w-[85%] rounded bg-panel px-3 py-1 text-xs">
+        3D nicht verfügbar · Illustrierte Rennkarte
+      </p>
+      <button v-if="!useFlight && showVereinaPreview" type="button" class="race-preview" @click="showVereina">
         Autozug zeigen
       </button>
       <button type="button" class="race-ticker"
         aria-label="Crew Points" aria-haspopup="dialog" aria-controls="race-standings"
-        @click="leaderboard.showModal()">
+        @click="leaderboard.showModal(); sheetOpen = true">
         <span class="race-ticker-window" aria-hidden="true">
           <span v-if="standings.length" class="race-ticker-track"
             :class="{ 'race-ticker-moving': standings.length > 1 }"
@@ -282,7 +300,7 @@ function showRacer(id) {
           <span v-else class="race-ticker-entry">Keine Wertung</span>
         </span>
       </button>
-      <AppSheet id="race-standings" ref="leaderboard" class="race-standings" @click.self="closeOnBackdrop">
+      <AppSheet id="race-standings" ref="leaderboard" class="race-standings" @close="sheetOpen = false" @click.self="closeOnBackdrop">
         <template #title>Crew Points</template>
         <p class="mb-4 text-sm text-muted">Saison {{ date.year }}</p>
         <div v-if="standings.length">
