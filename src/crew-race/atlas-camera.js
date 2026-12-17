@@ -41,8 +41,8 @@ export function flightCamera(rail,field,home) {
   }
   return (shot,overview)=>{
     if(shot.kind==='orbit') return entry(shot.t);
-    if(shot.kind==='arrival') return between(entry(1),start,ease(shot.t),field);
-    if(shot.kind==='pullback') return between(road(1),overview,ease(shot.t),field);
+    if(shot.kind==='arrival') return between(entry(1),shot.rolling===undefined?start:road(shot.rolling),ease(shot.t),field);
+    if(shot.kind==='pullback') return between(road(shot.rolling??1),overview,ease(shot.t),field);
     if(shot.kind==='overview') return overview;
     return road(shot.progress);
   };

@@ -39,21 +39,58 @@ test('live score changes preserve current along-track distance without replaying
   }
 });
 
-test('a forward rail stays above terrain and turns at a bounded rate through bends and a tied stop',()=>{
+test('ordinary flight gains equal map distance on climbs, flats and bends with a high, quiet camera',()=>{
   const c=createRaceCourse(true),field=(x,z)=>1.4+.9*Math.sin(x*.31)*Math.cos(z*.27);
-  const rail=cameraRail(c,field),plan=makeFlightPlan(occupiedPositions([{id:1,progress:.80},{id:2,progress:.80}]),rail);
-  let last,change=0,framed=0;
-  for(let sec=0;sec<plan.duration;sec+=.07) {
-    const shot=flightAt(plan,sec);if(!['rider','course'].includes(shot.kind)) continue;
-    const q=rail.pose(shot.progress),[x,y,z]=q.eye,dx=q.anchor[0]-x,dz=q.anchor[2]-z;
-    assert.ok(y-field(x,z)>=.298);
-    if(Math.hypot(dx,dz)>.28) {
-      assert.ok(Math.cos(angleDelta(Math.atan2(dx,-dz),q.heading))>.94,'camera does not face the road ahead');framed++;
+  const rail=cameraRail(c,field),plan=makeFlightPlan([],rail.timing(.5)),shot=plan.shots.find(s=>s.kind==='course');
+  let last,totalYaw=0,peakYaw=0;
+  for(let t=0;t<shot.duration;t+=.1) {
+    const q=rail.pose(flightAt(plan,shot.start+t).progress),[x,y,z]=q.eye;
+    assert.ok(y-field(x,z)>3);
+    const toRider=Math.atan2(q.anchor[0]-x,z-q.anchor[2]);
+    assert.ok(Math.abs(angleDelta(q.heading,toRider))<.20,'keep the road in a narrow portrait view');
+    if(last) {
+      const speed=Math.hypot(x-last.eye[0],z-last.eye[2])/.1;
+      assert.ok(Math.abs(speed-5)<.065,`cruise ${speed} km/s`);
+      assert.ok(Math.abs(y-last.eye[1])/.1<.93,'do not bob over local terrain');
+      const turn=Math.abs(angleDelta(last.heading,q.heading));
+      totalYaw+=turn;peakYaw=Math.max(peakYaw,turn/.1);
     }
-    if(last!==undefined) change=Math.max(change,Math.abs(angleDelta(last,q.heading))/.07);
-    last=q.heading;
+    last=q;
   }
-  assert.ok(change<.95 && framed>1000);
+  assert.ok(totalYaw<16 && peakYaw<.47,'no street-by-street steering, including at the Sent reversal');
+});
+
+test('only an in-frame landmark moderates cruise; overlapping sights do not stack or stop it',()=>{
+  const course=createRaceCourse(true),ground=()=>0,p=.25;
+  const view=cameraRail(course,ground).pose(p),right=[Math.cos(view.heading),Math.sin(view.heading)];
+  const x=view.anchor[0]+right[0]*5.2,z=view.anchor[2]+right[1]*5.2;
+  const marker={name:'Spire',xz:[x,z],height:.16,reach:22};
+  const behind={...marker,name:'Behind',xz:[view.eye[0]-4*Math.sin(view.heading),view.eye[2]+4*Math.cos(view.heading)]};
+  const rail=cameraRail(course,ground,[marker,{...marker,name:'Second spire'},behind]);
+  const desktop=rail.timing(1.8),phone=rail.timing(.42);
+  const speed=t=>(rail.distanceAt(p+.0001)-rail.distanceAt(p-.0001))/(t.timeAt(p+.0001)-t.timeAt(p-.0001));
+  assert.equal(desktop.landmarkAt(p),'Spire');
+  assert.equal(phone.landmarkAt(p),null);
+  assert.ok(speed(desktop)>=3.84 && speed(desktop)<4.8);
+  assert.ok(Math.abs(speed(phone)-5)<.001);
+  const rx=.07*view.eye[0]+.93*x,rz=.07*view.eye[2]+.93*z;
+  const ridge=(x,z)=>Math.hypot(x-rx,z-rz)<.7?3:0;
+  assert.equal(cameraRail(course,ridge,[marker]).timing(1.8).landmarkAt(p),null,'do not slow for a spire behind a ridge');
+});
+
+test('only the short approach and departure around occupied positions interrupt cruise',()=>{
+  const pace={timeAt:p=>p*100,progressAt:s=>s/100};
+  const plan=makeFlightPlan(occupiedPositions([{progress:.1},{progress:.88},{progress:.8801}]),pace);
+  for(const s of plan.shots.filter(s=>s.kind==='course' && s.duration>4)) {
+    for(const t of [1.9,s.duration/2,s.duration-1.9]) {
+      const delta=flightAt(plan,s.start+t+.05).progress-flightAt(plan,s.start+t).progress;
+      assert.ok(Math.abs(delta-.0005)<1e-10,'cruise speed is independent of the spacing between members');
+    }
+  }
+  const tiny=plan.shots.find(s=>s.kind==='course' && s.from===.88);
+  assert.ok(tiny.duration<1);
+  const mid=tiny.start+tiny.duration/2;
+  assert.ok(flightAt(plan,mid+.01).progress-flightAt(plan,mid).progress<.00005,'no burst of speed between adjacent riders');
 });
 
 test('shot boundaries and the first manual orbit preserve the rendered eye and sightline',()=>{
@@ -66,6 +103,13 @@ test('shot boundaries and the first manual orbit preserve the rendered eye and s
     [at('course',.8,1),at('rider',.8,0)],[at('rider',.8,1),at('course',.8,0)],
     [at('course',1,1),at('pullback',1,0)],[at('pullback',1,1),overview]]) {
     assert.ok(a.eye.distanceTo(b.eye)<1e-6 && a.look.distanceTo(b.look)<1e-6);
+  }
+  const plan=makeFlightPlan([],rail.timing(1.7)),delta=.002;
+  for(const s of plan.shots.filter(s=>s.kind==='course'||s.kind==='pullback')) {
+    const eye=t=>fly(flightAt(plan,t),overview).eye;
+    const left=eye(s.start).sub(eye(s.start-delta)).divideScalar(delta);
+    const right=eye(s.start+delta).sub(eye(s.start)).divideScalar(delta);
+    assert.ok(left.distanceTo(right)<.12,'enter and leave the lap already moving at cruise speed');
   }
   const a=at('course',.80,.4),nav=explorer(field);
   nav.adopt(a.eye,a.look);

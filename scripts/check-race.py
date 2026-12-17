@@ -20,8 +20,10 @@ def main():
     if args.video:
         args.video.parent.mkdir(exist_ok=True, parents=True)
 
+    captures = {}
     def capture(page, name):
         if args.evidence:
+            captures[name]=round(page.evaluate("performance.now()")/1000,2)
             page.screenshot(path=args.evidence / f"{name}.jpg", quality=86)
 
     def summary(times):
@@ -51,8 +53,9 @@ def main():
                   const now=performance.now(), d=this.canvas.closest('.flight').dataset;
                   window.draws.push(now);
                   if(d.phase==='course') window.roadFrames.push(now);
-                  if(['course','rider'].includes(d.phase) && d.heading!==window.lastHeading) {
-                    window.cameraTrace.push([now,Number(d.heading),Number(d.clearance),d.phase]);window.lastHeading=d.heading;
+                  if(['course','rider'].includes(d.phase) && (d.progress!==window.lastProgress || d.phase!==window.lastPhase)) {
+                    window.cameraTrace.push([now,Number(d.heading),Number(d.clearance),d.phase,Number(d.courseKm??0),d.landmark??'']);
+                    window.lastProgress=d.progress;window.lastPhase=d.phase;
                   }
                 }
                 return clear.apply(this,args);
@@ -68,12 +71,12 @@ def main():
         atlas = desktop.locator(".flight")
         desktop.wait_for_selector('[data-phase="orbit"]')
         capture(desktop,"01-orbit")
-        phases, stops, regions = [], [], set()
+        phases, stops, regions, landmarks = [], [], set(), set()
         first = time.monotonic()
         bend_entry=False
         while time.monotonic()-first < 330:
-            phase, place, riders = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('h3')?.textContent,
-              [...el.querySelectorAll('.occupants span')].map(n=>n.textContent.split(' · ')[0])]""")
+            phase, place, riders, sight = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('h3')?.textContent,
+              [...el.querySelectorAll('.occupants span')].map(n=>n.textContent.split(' · ')[0]),el.dataset.landmark]""")
             if not phases or phase != phases[-1]:
                 phases.append(phase)
                 if phase == "arrival":
@@ -91,6 +94,9 @@ def main():
                 desktop.wait_for_timeout(1250);capture(desktop,"05b-sent-turn")
             if phase == "course":
                 regions.add(place)
+                if sight:
+                    if sight=="Bundeshaus" and sight not in landmarks: capture(desktop,"03a-landmark")
+                    landmarks.add(sight)
             if phase == "overview":
                 break
             desktop.wait_for_timeout(160)
@@ -102,13 +108,30 @@ def main():
         running=[0]
         for a,b in zip(road,road[1:]):
             if b-a<1000: running.append(running[-1]+b-a)
-        metrics={"roadFlight":summary(running),"visits":stops,"namedRegions":len(regions)}
+        metrics={"roadFlight":summary(running),"visits":stops,"namedRegions":len(regions),"landmarkPasses":sorted(landmarks)}
         trace=desktop.evaluate("window.cameraTrace")
         metrics["minimumFlightClearanceKm"]=round(min(row[2] for row in trace),3)
         # The HUD samples the real camera, independently of the timeline's claimed heading.
-        steps=[abs((b[1]-a[1]+180)%360-180) for a,b in zip(trace,trace[1:]) if b[0]-a[0]<170]
+        turns=[abs((b[1]-a[1]+180)%360-180) for a,b in zip(trace,trace[1:])]
+        steps=[s for s,a,b in zip(turns,trace,trace[1:]) if b[0]-a[0]<170]
         metrics["maxHeadingStepUnder170Ms"]=round(max(steps),2)
-        assert metrics["minimumFlightClearanceKm"]>.20 and max(steps)<16, metrics
+        metrics["totalHeadingChangeDegrees"]=round(sum(turns))
+        stops_at=[row[0] for row in trace if row[3]=='rider']
+        ordinary,scenic=[],[]
+        # Compare actual on-screen map distance against wall time over stable
+        # windows, excluding the brief approach/hold/departure at occupied positions.
+        j=0
+        for i,b in enumerate(trace):
+            while j+1<i and b[0]-trace[j+1][0]>900: j+=1
+            a=trace[j];ms=b[0]-a[0]
+            if not 900<=ms<1200 or any(a[0]-4800<t<b[0]+1900 for t in stops_at): continue
+            if any(row[3]!='course' or row[5]!=b[5] for row in trace[j:i+1]): continue
+            (scenic if b[5] else ordinary).append((b[4]-a[4])*1000/ms)
+        assert ordinary and scenic and len(landmarks)>=3
+        metrics["cruiseMapKmPerSecond"]=round(statistics.median(ordinary),2)
+        metrics["landmarkMapKmPerSecond"]=round(statistics.median(scenic),2)
+        assert 4.93<statistics.median(ordinary)<5.07 and 3.70<statistics.median(scenic)<4.85, metrics
+        assert metrics["minimumFlightClearanceKm"]>3 and max(steps)<5 and sum(turns)<900,metrics
         resources=desktop.evaluate("performance.getEntriesByType('resource').map(e=>e.name)")
         assert not any(any(old in r for old in ['blue-marble','swissimage','swiss-surface','rapperswil.webp']) for r in resources)
         assert not [r for r in resources if r.startswith('http') and not r.startswith('http://127.0.0.1:5183/')], "Tour made an external tile request"
@@ -274,7 +297,9 @@ def main():
         phone.close()
         browser.close()
         assert not errors, errors
-        if args.evidence: (args.evidence/"measurements.json").write_text(json.dumps(metrics,ensure_ascii=False,indent=2),encoding="utf-8")
+        if args.evidence:
+            (args.evidence/"measurements.json").write_text(json.dumps(metrics,ensure_ascii=False,indent=2),encoding="utf-8")
+            (args.evidence/"captures.json").write_text(json.dumps(captures,indent=2),encoding="utf-8")
         print(json.dumps(metrics,ensure_ascii=False),flush=True)
         print("Bend handoff, international pan, moving zoom, desktop controls, pinch, reduced motion and 2D fallback passed.")
 

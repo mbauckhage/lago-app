@@ -9,7 +9,9 @@ const sites = {
   abbey: ['Stiftsbezirk',[9.376,47.4234]], cathedral: ['Kathedrale Lausanne',[6.635,46.5226]],
   camp: ['Camping Tenero',[8.875,46.177]], horn: ['Matterhorn · 4478 m',[7.6586,45.9763]]
 };
-export const landmarks = Object.values(sites).map(([name,ll])=>({name,xz:worldXZ(ll)}));
+export const landmarks = Object.entries(sites).map(([key,[name,ll]])=>({
+  name,xz:worldXZ(ll),reach:key==='horn'?52:22,height:key==='horn'?.08:.16
+}));
 
 function randomSource(seed) {
   return () => (seed = seed * 16807 % 2147483647) / 2147483647;

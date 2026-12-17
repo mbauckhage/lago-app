@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { countryRings, project } from './illustration.js';
-import { cameraRail, coursePosition, flightAt, makeFlightPlan, nearestPlace, occupiedPositions, retimeFlight } from './flight-path.js';
+import { cameraRail, coursePosition, flightAt, flightFov, makeFlightPlan, nearestPlace, occupiedPositions, retimeFlight } from './flight-path.js';
 import { basis, clamp, ease, geographic, normal, radius, surfacePoint, worldXZ, wrap } from './geodesy.js';
 import { terrainField } from './earth-atlas.js';
 import { planetSurface } from './earth-surface.js';
@@ -23,10 +23,11 @@ function release(root) {
 
 export function createRaceScene(canvas,surface,images,course,places,{onView,onLost}) {
   const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:true,powerPreference:'high-performance'});
-  const scene=new T.Scene(), race=new T.Group(), camera=new T.PerspectiveCamera(51,1,.018,70000);
+  const aspect=canvas.clientWidth/Math.max(1,canvas.clientHeight)||1;
+  const scene=new T.Scene(), race=new T.Group(), camera=new T.PerspectiveCamera(flightFov,aspect,.018,70000);
   const small=canvas.clientWidth<700||matchMedia('(pointer: coarse)').matches;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const detail=worldDetail(schedule),field=terrainField(images,detail), rail=cameraRail(course,field.at), nav=explorer(field);
+  const detail=worldDetail(schedule),field=terrainField(images,detail), rail=cameraRail(course,field.at,landmarks), nav=explorer(field);
   const [hx,hz]=coursePosition(course,0), home=new T.Vector3(hx,field.at(hx,hz)+.14,hz);
   const director=flightCamera(rail,field,home);
   const overviewTarget=new T.Vector3(...surfacePoint(8.22,46.82,field.height(8.22,46.82)+.025));
@@ -38,7 +39,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const abort=new AbortController(), {signal}=abort;
   let frame=0,dead=false,active=false,playing=false,clock=0,previous=0,lastUI=-Infinity,lastInput=-Infinity;
   let frameSum=0,frames=0,width=1,height=1,density=1;
-  let mode='overview',focusId=null,groups=[],fleet,plan=makeFlightPlan([],rail),pose=overview;
+  let mode='overview',focusId=null,groups=[],fleet,timing=rail.timing(aspect),plan=makeFlightPlan([],timing),pose=overview;
   function schedule() {
     if(!dead && active && !frame && !document.hidden) frame=requestAnimationFrame(render);
   }
@@ -70,7 +71,11 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function replay() {clock=0;previous=0;playing=true;focusId=null;lastUI=-Infinity;schedule();}
   function focus(id) {
     const group=groups.find(g=>g.riders.some(r=>r.id===id));if(!group) return;
-    manual('focus');focusId=id;pose=director({kind:'rider',progress:group.progress,t:.5},overview);
+    manual('focus');focusId=id;
+    const look=group.anchor,eye=new T.Vector3(...rail.pose(group.progress).eye).sub(look).setLength(2.8).add(look);
+    const gap=clearance(eye,field);
+    if(gap<.25) eye.addScaledVector(pointer.copy(eye).sub(centre).normalize(),.25-gap);
+    pose={eye,look,anchor:look};
   }
   function locate(lon,lat,distance=14) {
     manual('explore');nav.set([lon,lat],distance,Math.PI+.20,1.02);
@@ -100,7 +105,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     groups=occupiedPositions(rows).map(g=>{
       const [x,z]=coursePosition(course,g.progress);return {...g,anchor:new T.Vector3(x,field.at(x,z)+.16,z)};
     });
-    plan=makeFlightPlan(groups,rail);if(playing) clock=retimeFlight(old,plan);
+    plan=makeFlightPlan(groups,timing);if(playing) clock=retimeFlight(old,plan);
     if(fleet) {race.remove(fleet);release(fleet);}
     fleet=vehicles(course,field,groups);race.add(fleet);renderer.shadowMap.needsUpdate=true;
     if(focusId!==null) {
@@ -113,7 +118,12 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     width=canvas.clientWidth;height=canvas.clientHeight;
     density=Math.min(devicePixelRatio||1,small?1.4:1.55,Math.sqrt(1350000/(width*height)));
     renderer.setPixelRatio(density);renderer.setSize(width,height,false);
-    camera.aspect=width/height;fit();lastUI=-Infinity;schedule();
+    if(camera.aspect!==width/height) {
+      const old=playing?flightAt(plan,clock):null;
+      camera.aspect=width/height;timing=rail.timing(camera.aspect);plan=makeFlightPlan(groups,timing);
+      if(old) clock=retimeFlight(old,plan);
+    }
+    fit();lastUI=-Infinity;schedule();
   }
   function budget(ms) {
     if(ms<=0||ms>150) return;
@@ -128,7 +138,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     detail.tick(dt||1/60);
     let shot;
     if(playing) {
-      clock+=dt;shot=flightAt(plan,clock);
+      clock+=elapsed/1000;shot=flightAt(plan,clock);
       if(shot.kind==='overview') reset();else pose=director(shot,overview);
     } else if(mode==='explore') pose=nav.pose(dt||1/60);
     if(playing||pose.moving||now-lastInput<160) budget(elapsed);
@@ -161,7 +171,8 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       lastUI=now;
       const kind=playing?shot.kind:mode, t=pose.anchor;
       const group=shot?.stop??(focusId===null?null:groups.find(g=>g.riders.some(r=>r.id===focusId)));
-      const {marks,labels}=annotations(t,range,kind,swissDistance);
+      const landmark=kind==='course'?timing.landmarkAt(shot.progress):null;
+      const {marks,labels}=annotations(t,range,kind,swissDistance,landmark);
       const [x,z]=worldXZ(ll), nearest=nearestPlace(places,x,z), country=field.country(...ll);
       const near=Math.abs(ll[0]-8)<5 && Math.hypot(nearest.xz[0]-x,nearest.xz[1]-z)<24;
       const p=group?.progress??(playing?shot.progress:null);
@@ -172,13 +183,14 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       const w=kmPerPixel*(width<600?42:78), unit=10**Math.floor(Math.log10(w)), km=unit*(w/unit>=5?5:w/unit>=2?2:1);
       ray.copy(pose.look).sub(pose.eye);
       const heading=wrap(Math.atan2(ray.dot(pointer.set(...b.east)),ray.dot(pointer.set(...b.north)))*180/Math.PI,360);
-      onView({kind,place,country,ll,heading,agl:clearance(pose.eye,field),range,immersion,detailStatus:detail.status,xy:project(ll),marks,labels,
-        courseProgress:shot?.progress, progress:playing?clock/plan.duration:1,riders:group?.riders??[],
+      onView({kind,place,country,ll,heading,landmark,agl:clearance(pose.eye,field),range,immersion,detailStatus:detail.status,xy:project(ll),marks,labels,
+        courseProgress:shot?.progress,courseKm:kind==='course'?rail.distanceAt(shot.progress):undefined,
+        progress:playing?clock/plan.duration:1,riders:group?.riders??[],
         scale:{km,width:km/kmPerPixel,label:km>=1?`${km} km`:`${Math.round(km*1000)} m`}});
     }
     if(playing || pose.moving) schedule();
   }
-  function annotations(t,range,kind,distance) {
+  function annotations(t,range,kind,distance,landmark) {
     const marks=[],labels=[],boxes=[];
     if(kind==='orbit'||distance>1200) return {marks,labels};
     const collides=(x,y,w,h)=>boxes.some(b=>Math.abs(x-b[0])<(w+b[2])/2+3 && Math.abs(y-b[1])<(h+b[3])/2+2);
@@ -201,9 +213,10 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       marks.push({racer,extra,x,y,stem,compact});
     }
     measure.font='italic 13px Georgia';
-    for(const {name,xz:[x,z]} of landmarks) {
+    for(const {name,xz:[x,z],height:heightAboveGround} of landmarks) {
+      if(kind==='course' && name!==landmark) continue;
       if(range>=100 && !['Matterhorn · 4478 m','Bundeshaus','Schloss Rapperswil','Camping Tenero'].includes(name)) continue;
-      if(!visibleAnchor(new T.Vector3(x,field.at(x,z)+.16,z),Math.max(10,range*.8))) continue;
+      if(!visibleAnchor(new T.Vector3(x,field.at(x,z)+heightAboveGround,z),name===landmark?Infinity:Math.max(10,range*.8))) continue;
       const sx=(1+pointer.x)*width/2,sy=(1-pointer.y)*height/2+10,w=measure.measureText(name).width+10;
       if(sx<60||sx>width-60||sy<90||sy>height-126||collides(sx,sy+8,w,17)) continue;
       boxes.push([sx,sy+8,w,17]);labels.push({name,x:sx,y:sy});

@@ -25,6 +25,7 @@ const wide = computed(()=>['overview','pullback'].includes(view.value.kind));
 const title = computed(()=>view.value.kind==='orbit'?'Planet Erde':wide.value?'Die ganze Tour':view.value.place.name);
 const subtitle = computed(()=>({
   orbit:'Europa · Kurs auf Rapperswil', arrival:'Start / Ziel · Zürichsee', overview:'Schweiz · Gesamter Rundkurs',
+  course:view.value.landmark?`${view.value.landmark} im Blick`:view.value.place.region,
   pullback:'Zurück zur Streckenübersicht', explore:view.value.place.name===view.value.country?'Topografischer Weltatlas':`${view.value.place.region} · ${view.value.country}`
 })[view.value.kind] ?? view.value.place.region);
 const coordinate = computed(()=>{
@@ -87,7 +88,7 @@ defineExpose({ focus });
 
 <template>
   <div class="flight" :class="{ space: ['loading','orbit'].includes(view.kind) }" :data-phase="view.kind"
-    :data-progress="view.courseProgress" :data-heading="view.heading" :data-clearance="view.agl" :data-distance="view.range" :data-country="view.country">
+    :data-progress="view.courseProgress" :data-course-km="view.courseKm" :data-heading="view.heading" :data-clearance="view.agl" :data-distance="view.range" :data-country="view.country" :data-landmark="view.landmark">
     <div ref="surface" class="gesture-surface" @pointerdown.capture="startTap" @pointermove.capture="moveTap"
       @pointerup.capture="finishTap" @pointercancel="tap=null">
       <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
