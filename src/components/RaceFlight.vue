@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { countryRings, createRaceCourse, project } from '../crew-race/illustration.js';
 import { coursePlaces, occupiedPositions } from '../crew-race/flight-path.js';
 
-const props = defineProps({ standings: { type: Array, required: true }, active: Boolean, season: Number });
+const props = defineProps({ standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean, season: Number });
 const emit = defineEmits(['unavailable']);
 const canvas = ref(null), surface = ref(null), ready = ref(false);
 const course = createRaceCourse(true), places = coursePlaces(course);
@@ -14,7 +14,9 @@ const initialPlace = places[0];
 const view = shallowRef({ kind:'loading',place:initialPlace,ll:[8.815,47.226],xy:initialPlace.xy,marks:[],riders:[],veil:0,progress:0 });
 const line = points => points.map(([x,y],i) => `${i ? 'L' : 'M'}${Math.round(x)},${Math.round(y)}`).join('');
 const border = line(countryRings[0].filter((_,i)=>i%4===0).map(project))+'Z';
-const circuit = line(course.path.filter((_,i)=>i%12===0))+'Z';
+const circuit = computed(()=>props.routeEnd>0?line(course.prefix(props.routeEnd,12)):'');
+const sent=places.find(p=>p.name==='Sent');
+const sentReached=computed(()=>sent.progress<=props.routeEnd);
 const dots = computed(()=>occupiedPositions(props.standings).map(g=>({...course.pose(g.progress),color:g.riders[0].color})));
 const phases = {
   loading:'Atlas wird geladen', orbit:'01 / Erdorbit', arrival:'02 / Landeanflug', course:'03 / Streckenflug',
@@ -22,9 +24,9 @@ const phases = {
 };
 const inTour = computed(()=>['orbit','arrival','course','rider','pullback'].includes(view.value.kind));
 const wide = computed(()=>['overview','pullback'].includes(view.value.kind));
-const title = computed(()=>view.value.kind==='orbit'?'Planet Erde':wide.value?'Die ganze Tour':view.value.place.name);
+const title = computed(()=>view.value.kind==='orbit'?'Planet Erde':wide.value?(props.routeEnd===1?'Die ganze Tour':'Bisherige Strecke'):view.value.place.name);
 const subtitle = computed(()=>({
-  orbit:'Europa · Kurs auf Rapperswil', arrival:'Start / Ziel · Zürichsee', overview:'Schweiz · Gesamter Rundkurs',
+  orbit:'Europa · Kurs auf Rapperswil', arrival:'Start / Ziel · Zürichsee', overview:props.routeEnd===1?'Schweiz · Gesamter Rundkurs':props.routeEnd>0?'Von Rapperswil bis zur Spitze':'Start in Rapperswil',
   course:!view.value.tunnel && view.value.landmark?`${view.value.landmark} im Blick`:view.value.place.region,
   pullback:'Zurück zur Streckenübersicht', explore:view.value.place.name===view.value.country?'Topografischer Weltatlas':`${view.value.place.region} · ${view.value.country}`
 })[view.value.kind] ?? view.value.place.region);
@@ -39,13 +41,13 @@ const weatherText=computed(()=>{
   const s=w.sample;
   return w.label+(s?.poh>=80?` · ${s.poh} %`:'')+(s?.temperature!=null?` · ${Math.round(s.temperature)}°`:'');
 });
-const atlasPlaces=[
-  ['Rapperswil · Start / Ziel',8.815,47.226,4],['Sent · Wendepunkt',10.336,46.817,5],
+const atlasPlaces=computed(()=>[
+  ['Rapperswil · Start / Ziel',8.815,47.226,4],...(sentReached.value?[['Sent · Wendepunkt',10.336,46.817,5]]:[]),
   ['Rheintal · Vaduz',9.52,47.14,16],['Genfersee · Évian',6.59,46.40,19],
   ['Comersee · Italien',9.24,46.00,16],['Schwarzwald · Deutschland',8.13,47.88,20],
   ['Innsbruck · Österreich',11.40,47.27,18],['Fuji · Japan',138.73,35.36,35],
   ['Weltkugel',8.22,46.82,18000]
-];
+]);
 function goPlace(event,entry) {scene.locate(...entry.slice(1));event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function weatherPlace(event,r) {scene.locate(r.lon,r.lat,9,r.name);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function goPortal(event,kind) {scene.locatePortal(kind);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
@@ -82,14 +84,14 @@ onMounted(async()=>{
     scene = createRaceScene(canvas.value,surface.value,images,course,places,{
       onView: state=>{ view.value=state; }, onLost:()=>failed('WebGL-Kontext verloren')
     });
-    scene.updateRows(props.standings);
+    scene.updateRows(props.standings,props.routeEnd);
     if (pendingFocus!==null) scene.focus(pendingFocus);
     else if (!motion.matches) scene.replay();
     ready.value=true;scene.setActive(props.active);
     motion.addEventListener('change',reducedChanged);
   } catch (problem) { failed(problem); }
 });
-watch(()=>props.standings,rows=>scene?.updateRows(rows));
+watch([()=>props.standings,()=>props.routeEnd],([rows,end])=>scene?.updateRows(rows,end));
 watch(()=>props.active,value=>scene?.setActive(value));
 onBeforeUnmount(()=>{ abort.abort();motion.removeEventListener('change',reducedChanged);scene?.dispose(); });
 defineExpose({ focus });
@@ -135,10 +137,10 @@ defineExpose({ focus });
     <div v-if="!ready" class="loading" role="status">Das Schweizer Relief wird aufgebaut …</div>
     <template v-else>
       <aside class="locator" aria-label="Positionskarte">
-        <div class="locator-title"><span>Rundkurs</span><span>↑ N</span></div>
-        <svg viewBox="55 55 1460 940" role="img" aria-label="Schweizer Rundkurs mit Fahrerpositionen und aktuellem Kartenausschnitt">
+        <div class="locator-title"><span>Rennstrecke</span><span>↑ N</span></div>
+        <svg viewBox="55 55 1460 940" role="img" aria-label="Schweizer Rennstrecke mit Fahrerpositionen und aktuellem Kartenausschnitt">
           <path :d="border" fill="#334e53" stroke="#79918e" stroke-width="8" />
-          <path :d="circuit" fill="none" stroke="#ef9a73" stroke-width="13" stroke-linejoin="round" />
+          <path v-if="circuit" :d="circuit" fill="none" stroke="#ef9a73" stroke-width="13" stroke-linejoin="round" />
           <circle v-for="(dot,i) in dots" :key="i" :cx="dot.x" :cy="dot.y" r="20" :fill="dot.color" stroke="#183039" stroke-width="8" />
           <g v-if="view.kind!=='orbit' && !wide" :transform="`translate(${view.xy[0]},${view.xy[1]})`">
             <circle r="49" fill="#fcf6d620" stroke="#fff9df" stroke-width="8"/>
@@ -151,10 +153,11 @@ defineExpose({ focus });
         <div v-if="view.heading!==undefined" class="course-bearing">Kurs {{ String(Math.round(view.heading)%360).padStart(3,'0') }}°</div>
         <details class="credits places" name="race-atlas-panel">
           <summary>Atlasorte</summary>
-          <div><button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
-            <button type="button" @click="goPortal($event,'road')">Streckentunnel · Tessin</button>
-            <button type="button" @click="goPortal($event,'rail')">Vereina · Südportal</button>
-            <button type="button" @click="scene.flyStage('Sent'); $event.currentTarget.closest('details').open=false">Wendekurve abfliegen</button></div>
+          <div><slot name="route-preview" />
+            <button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
+            <button v-if="view.roadPortal" type="button" @click="goPortal($event,'road')">Streckentunnel · Tessin</button>
+            <button v-if="view.railPortal" type="button" @click="goPortal($event,'rail')">Vereina · Südportal</button>
+            <button v-if="sentReached" type="button" @click="scene.flyStage('Sent'); $event.currentTarget.closest('details').open=false">Wendekurve abfliegen</button></div>
         </details>
         <details class="credits" name="race-atlas-panel">
           <summary>Kartendaten</summary>
@@ -191,7 +194,7 @@ defineExpose({ focus });
           <div class="nav">
             <button type="button" aria-label="Verkleinern" title="Verkleinern" @click="scene.zoom(1.38)">−</button>
             <button type="button" aria-label="Vergrössern" title="Vergrössern" @click="scene.zoom(.72)">+</button>
-            <button type="button" aria-label="Ganze Strecke zeigen" title="Ganze Strecke zeigen" @click="scene.reset()">
+            <button type="button" aria-label="Ganze Strecke zeigen" title="Streckenübersicht" @click="scene.reset()">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M8 14l3-5 2 3 2-1 2 3z"/></svg>
             </button>
           </div>

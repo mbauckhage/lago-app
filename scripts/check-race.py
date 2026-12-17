@@ -70,6 +70,10 @@ def main():
         desktop.goto(url, wait_until="networkidle")
         atlas = desktop.locator(".flight")
         desktop.wait_for_selector('[data-phase="orbit"]')
+        desktop.locator(".places summary").click()
+        preview=desktop.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen")
+        assert not preview.is_checked()
+        preview.check();desktop.locator(".places summary").click()
         capture(desktop,"01-orbit")
         phases, stops, regions, landmarks, sunlight = [], [], set(), set(), set()
         first = time.monotonic()
@@ -298,6 +302,7 @@ def main():
         # A lost or disabled WebGL context must leave an operable race and standings sheet.
         mobile.locator(".viewport").evaluate("c=>c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
         mobile.get_by_text("3D nicht verfügbar · Illustrierte Rennkarte").wait_for()
+        mobile.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen").check()
         fallback = mobile.get_by_role("button",name="Autozug zeigen")
         fallback.tap()
         mobile.get_by_role("button",name="Crew Points").tap()

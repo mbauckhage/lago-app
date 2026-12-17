@@ -45,6 +45,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   let frame=0,wake,dead=false,active=false,playing=false,clock=0,previous=0,lastUI=-Infinity,lastInput=-Infinity;
   let frameSum=0,frames=0,width=1,height=1,density=1,uiDirty=true,lastMinute=-1,selectedRegion=null;
   let mode='overview',focusId=null,groups=[],fleet,timing=rail.timing(aspect),plan=makeFlightPlan([],timing),pose=overview;
+  let routeEnd=0,courseLayer,trace=()=>{},reachedPlaces=[places[0]],reachedMouths=[],lastRows;
   function schedule() {
     if(!dead && active && !frame && !document.hidden) frame=requestAnimationFrame(render);
   }
@@ -65,7 +66,10 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   Object.assign(light.shadow.camera,{left:-10,right:10,top:10,bottom:-10,near:1,far:170});
   light.shadow.camera.updateProjectionMatrix();light.shadow.bias=-.00028;light.shadow.normalBias=.014;light.shadow.intensity=.44;
   const tunnels=courseTunnels(course,field);
-  const trace=buildCourse(race,course,field,night,tunnels),symbols=worldSymbols(scene,field,course,schedule,small,night,tunnels.covered);
+  const symbols=worldSymbols(scene,field,course,schedule,small,night,tunnels.covered);
+  const nearTicino=m=>Math.hypot((m.ll[0]-8.90)*76,(m.ll[1]-46.425)*111.2);
+  const bookmarks={rail:tunnels.mouths.find(m=>m.bore.kind==='rail'),
+    road:tunnels.mouths.filter(m=>m.bore.kind==='road').reduce((a,b)=>nearTicino(a)<nearTicino(b)?a:b)};
   race.add(scenery(field,course,night));
   scene.fog=new T.FogExp2('#c3d6d5',.003);
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();onLost();},{signal});
@@ -96,21 +100,14 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(regionName) selectedRegion={name:regionName,region:'Wetterregion',lon,lat};
   }
   function locatePortal(kind) {
-    const mouths=tunnels.mouths.filter(m=>m.bore.kind===kind);
-    const near=m=>Math.hypot((m.ll[0]-8.90)*76,(m.ll[1]-46.425)*111.2);
-    const m=kind==='rail'?mouths[0]:mouths.reduce((a,b)=>near(a)<near(b)?a:b);
+    const m=bookmarks[kind];if(!reachedMouths.includes(m)) return;
     const ll=geographic(m.x,m.y,m.z);
     manual('explore');nav.set(ll,.85,-m.angle,.28);
-    selectedRegion={name:m.bore.name,region:kind==='rail'?'Autozug · Südportal':'Tunnelportal · schematische Rennstrecke',lon:ll[0],lat:ll[1]};
+    selectedRegion={name:m.bore.name,region:kind==='rail'?'Autozug · Südportal':'Tunnelportal · schematische Rennstrecke',lon:ll[0],lat:ll[1],progress:course.progressAtIndex(m.index)};
   }
   function flyStage(name) {
-    const place=places.find(p=>p.name===name);if(!place) return;
-    let best=Infinity,progress=0;
-    for(let i=0;i<2400;i++) {
-      const [x,z]=coursePosition(course,i/2400),d=Math.hypot(x-place.xz[0],z-place.xz[1]);
-      if(d<best) {best=d;progress=i/2400;}
-    }
-    replay();clock=retimeFlight({kind:'course',progress:Math.max(0,progress-.006),t:0},plan);
+    const place=reachedPlaces.find(p=>p.name===name);if(!place) return;
+    replay();clock=retimeFlight({kind:'course',progress:Math.max(0,place.progress-.006),t:0},plan);
   }
   function begin() {
     if(!active) return;
@@ -123,14 +120,27 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   gestures(surface,canvas,{begin,reset,zoom,pan:(x,y)=>{begin();nav.pan(x,y,height);},
     rotate:(x,y)=>{begin();nav.rotate(x,y,height);}},signal);
 
-  function updateRows(rows) {
+  function updateRows(rows,end) {
     const old=flightAt(plan,clock);
-    groups=occupiedPositions(rows).map(g=>{
-      const [x,z]=coursePosition(course,g.progress);return {...g,bore:tunnels.at(g.progress),anchor:new T.Vector3(x,field.at(x,z)+.16,z)};
-    });
-    plan=makeFlightPlan(groups,timing);if(playing) clock=retimeFlight(old,plan);
-    if(fleet) {race.remove(fleet);release(fleet);}
-    fleet=vehicles(course,field,groups);race.add(fleet);renderer.shadowMap.needsUpdate=true;
+    if(end!==routeEnd || !courseLayer) {
+      routeEnd=end;reachedPlaces=places.filter(p=>p.progress<=end);
+      reachedMouths=tunnels.mouths.filter(m=>course.progressAtIndex(m.index)<=end);
+      if(selectedRegion?.progress>end) selectedRegion=null;
+      if(courseLayer) {race.remove(courseLayer);release(courseLayer);}
+      courseLayer=new T.Group();race.add(courseLayer);
+      trace=buildCourse(courseLayer,course,field,night,tunnels,end);symbols.setEnd(end);
+    }
+    if(lastRows!==rows) {
+      lastRows=rows;groups=occupiedPositions(rows).map(g=>{
+        const [x,z]=coursePosition(course,g.progress);return {...g,bore:tunnels.at(g.progress),anchor:new T.Vector3(x,field.at(x,z)+.16,z)};
+      });
+      if(fleet) {race.remove(fleet);release(fleet);}
+      fleet=vehicles(course,field,groups);race.add(fleet);
+    }
+    plan=makeFlightPlan(groups,timing,routeEnd);
+    if(playing && old.kind==='pullback' && old.progress!==routeEnd) reset();
+    else if(playing) clock=retimeFlight(old,plan);
+    renderer.shadowMap.needsUpdate=true;
     if(focusId!==null) {
       if(rows.some(r=>r.id===focusId)) focus(focusId);else reset();
     }
@@ -144,7 +154,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     renderer.setPixelRatio(density);renderer.setSize(width,height,false);
     if(camera.aspect!==width/height) {
       const old=playing?flightAt(plan,clock):null;
-      camera.aspect=width/height;timing=rail.timing(camera.aspect);plan=makeFlightPlan(groups,timing);
+      camera.aspect=width/height;timing=rail.timing(camera.aspect);plan=makeFlightPlan(groups,timing,routeEnd);
       if(old) clock=retimeFlight(old,plan);
     }
     fit();lastUI=-Infinity;invalidate();
@@ -212,18 +222,20 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       const landmark=kind==='course'?timing.landmarkAt(shot.progress):null;
       const kmPerPixel=2*range*Math.tan(T.MathUtils.degToRad(camera.fov*.5))/height;
       const {marks,labels}=annotations(t,range,kind,swissDistance,landmark,ll,kmPerPixel,now);
-      const [x,z]=worldXZ(ll), nearest=nearestPlace(places,x,z), country=field.country(...ll);
+      const [x,z]=worldXZ(ll), nearest=nearestPlace(reachedPlaces,x,z), country=field.country(...ll);
       const near=Math.abs(ll[0]-8)<5 && Math.hypot(nearest.xz[0]-x,nearest.xz[1]-z)<24;
       const p=group?.progress??(playing?shot.progress:null);
       const bore=p!==null?tunnels.at(p):null,railLeg=p!==null && p>=course.railStart && p<=course.railEnd;
       if(selectedRegion && Math.hypot((ll[0]-selectedRegion.lon)*76,(ll[1]-selectedRegion.lat)*111.2)>2) selectedRegion=null;
-      const place=kind==='explore' && selectedRegion?selectedRegion:bore?{name:bore.name,region:bore.kind==='rail'?'Im Tunnel · Autozug Sagliains–Klosters':'Unterirdisch · schematische Rennstrecke'}:railLeg?{name:'Vereina',region:'Autozug · Sagliains–Klosters'}:
+      const shuttle=routeEnd>=course.railEnd?'Autozug · Sagliains–Klosters':'Autozug ab Sagliains';
+      const place=kind==='explore' && selectedRegion?selectedRegion:bore?{name:bore.name,region:bore.kind==='rail'?`Im Tunnel · ${shuttle}`:'Unterirdisch · schematische Rennstrecke'}:railLeg?{name:'Vereina',region:shuttle}:
         near && (kind!=='explore'||country==='Schweiz')?nearest:{name:country,region:'Topografischer Weltatlas'};
       const w=kmPerPixel*(small||width<600?42:78), unit=10**Math.floor(Math.log10(w)), km=unit*(w/unit>=5?5:w/unit>=2?2:1);
       ray.copy(pose.look).sub(pose.eye);
       const heading=wrap(Math.atan2(ray.dot(pointer.set(...b.east)),ray.dot(pointer.set(...b.north)))*180/Math.PI,360);
       onView({kind,place,country,ll,heading,landmark,tunnel:bore?.name,agl:clearance(pose.eye,field),range,immersion:Math.max(immersion,wx.mist),detailStatus:detail.status,xy:project(ll),marks,labels,
         weather:feed.info(...ll,real),solarTime:solar.time,solarMode:solar.mode,solarPhase:solar.phase,sunAltitude:Math.asin(lightLevel.sine)*180/Math.PI,night:lightLevel.night,
+        roadPortal:reachedMouths.includes(bookmarks.road),railPortal:reachedMouths.includes(bookmarks.rail),
         courseProgress:shot?.progress,courseKm:kind==='course'?rail.distanceAt(shot.progress):undefined,
         progress:playing?clock/plan.duration:1,riders:group?.riders??[],
         scale:{km,width:km/kmPerPixel,label:km>=1?`${km} km`:`${Math.round(km*1000)} m`}});
@@ -265,7 +277,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       marks.push({racer,extra,x,y,stem,compact});
     }
     measure.font='italic 13px Georgia';
-    if(range<26) for(const {x,y,z,bore,index} of tunnels.mouths) {
+    if(range<26) for(const {x,y,z,bore,index} of reachedMouths) {
       if(!visibleAnchor(markerPoint.set(x,y+.01+.22*portalScale(range),z),Math.max(4,range*.8))) continue;
       const name=bore.kind==='rail'?'Vereina · Tunnelportal':'Tunnelportal',sx=(1+pointer.x)*width/2,sy=(1-pointer.y)*height/2-16,w=measure.measureText(name).width+14;
       if(sx<w/2||sx>width-w/2||sy<10||sy>height-36||collides(sx,sy+8,w,17) ||

@@ -118,16 +118,36 @@ for (let i = 0; i < corners.length; i++) {
   }
 }
 append(path[0]);
-function pose(progress) {
-  const s = Math.min(1, Math.max(0, progress)) * length;
+function indexAt(progress) {
+  if(progress>=1) return path.length-1;
   let l = 0, r = dist.length - 1;
   while (r - l > 1) {
     const m = (l + r) >> 1;
-    if (dist[m] <= s) l = m;
+    if (dist[m]/length <= progress) l = m;
     else r = m;
   }
+  return l;
+}
+function pose(progress) {
+  const s = Math.min(1, Math.max(0, progress)) * length;
+  const l=Math.min(indexAt(progress),path.length-2),r=l+1;
   const [x, y] = path[l], dx = path[r][0] - x, dy = path[r][1] - y, t = (s - dist[l]) / (dist[r] - dist[l]);
   return { x: x + t * dx, y: y + t * dy, a: Math.atan2(dy, dx) };
+}
+function prefix(end,step=1) {
+  const points=[],last=indexAt(end);
+  for(let i=0;i<=last;i+=step) points.push(path[i]);
+  if(last%step) points.push(path[last]);
+  if(end>dist[last]/length) {const {x,y}=pose(end);points.push([x,y]);}
+  return points;
+}
+function progressNear([x,y]) {
+  let best=Infinity,index=0;
+  for(let i=0;i<path.length;i++) {
+    const d=(x-path[i][0])**2+(y-path[i][1])**2;
+    if(d<best) {best=d;index=i;}
+  }
+  return dist[index]/length;
 }
 const waterEnd=dist[dockIndex*32]/length;
 const railStartIndex = corners.indexOf(sagliains) * 32;
@@ -140,11 +160,11 @@ const vereina = showCityStages ? {
   end: railEnd + stationApproach,
   ...pose((railStart + railEnd) / 2)
 } : null;
-return { path, pose, progressAtIndex:i=>dist[i]/length, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
+return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
   places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, klosters, sagliains, stGallen, bendel } };
 }
 
-export function createRaceMap(canvas, showCityStages = false) {
+export function createRaceMap(canvas, showCityStages, routeEnd) {
   const map = document.createElement('canvas');
   map.width = 3200;
   map.height = 2000;
@@ -176,8 +196,9 @@ function caption(x, y, label) {
   lines.forEach((text, index) => g.fillText(text, x, top + 16 + index * lineHeight));
 }
 const border = countryRings.map(ring => ring.map(project));
-const { path, pose, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
-  places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, stGallen, bendel } } = createRaceCourse(showCityStages);
+const course=createRaceCourse(showCityStages),path=course.prefix(routeEnd);
+const { pose, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
+  places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, stGallen, bendel } } = course;
 const meadow='#adc58c', ink='#344f49';
 for(let i=0;i<3500;i++){let x=rand()*1600,y=rand()*1000;rect(x,y,1+rand()*2,1,'rgba(255,255,255,.08)')}
 function traceRings(rings){
@@ -252,10 +273,11 @@ const roads = vereina
   ? [path.slice(dockIndex * 32, railStartIndex + 1), path.slice(railEndIndex)]
   : [path.slice(dockIndex * 32)];
 for (const road of roads) {
+  if(road.length<2) continue;
   line(road,'#576d5b',15);line(road,'#f7e4b7',12);line(road,'#a35845',8);line(road,'#f9ae75',4);
 }
 const water = path.slice(0, dockIndex * 32 + 1);
-if (vereina) {
+if (vereina && routeEnd>=railStart) {
   const tracks = path.slice(railStartIndex, railEndIndex + 1);
   line(tracks, '#71826d', 12);
   g.setLineDash([1, 5]);
@@ -265,6 +287,7 @@ if (vereina) {
   line(tracks, '#a7aa92', 4);
 
   for (const station of [railStart, railEnd]) {
+    if(station>routeEnd) continue;
     const { x, y, a } = pose(station);
     g.save();
     g.translate(x, y);
@@ -276,7 +299,7 @@ if (vereina) {
     g.restore();
   }
 }
-g.setLineDash([4,6]);line(water,'#146683',5);g.setLineDash([]);
+if(water.length>1) {g.setLineDash([4,6]);line(water,'#146683',5);g.setLineDash([]);}
 function drawIbex([x, y], facing) {
   g.save();
   g.translate(x, y);
@@ -331,6 +354,7 @@ function drawMarmot([x, y], facing) {
 
 const stopCaptions = [];
 function stop([x, y], label, dx, dy) {
+  if(course.progressNear([x,y])>routeEnd) return;
   line([[x, y], [x + dx, y + dy]], ink, 1.5);
   ellipse(x, y, 5, 5, ink);
   ellipse(x, y, 2.5, 2.5, '#fff2cf');
@@ -426,6 +450,7 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boa
 
   function train(progress) {
     const station = Math.max(railStart, Math.min(railEnd, progress));
+    if(station>routeEnd) return;
     const distance = Math.abs(station - progress);
     if (distance >= stationApproach - 1e-9) return;
     const { x, y, a } = pose(station);
@@ -529,5 +554,5 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boa
       g.fillText(name, left + labelWidth / 2, y + 13, labelWidth - 8);
     }
   }
-  return { draw, kart, vereina };
+  return { draw, kart, vereina,dispose(){map.width=0;map.height=0;} };
 }

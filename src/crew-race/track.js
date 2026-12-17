@@ -2,11 +2,13 @@ import * as T from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { clamp } from './geodesy.js';
+import { clamp,worldXZ } from './geodesy.js';
+import { unproject } from './illustration.js';
 import { roadLamps } from './night-lights.js';
 import { portalScale } from './tunnels.js';
 
 function tunnelPortals(scene,mouths) {
+  if(!mouths.length) return ()=>{};
   const pos=[],rgb=[],ink=new T.Color(),matrix=new T.Object3D();
   function tri(a,b,c,colour) {pos.push(...a,...b,...c);ink.set(colour);for(let i=0;i<3;i++) rgb.push(ink.r,ink.g,ink.b);}
   function quad(a,b,c,d,colour) {tri(a,b,c,colour);tri(a,c,d,colour);}
@@ -53,8 +55,11 @@ function tunnelPortals(scene,mouths) {
   };
 }
 
-export function buildCourse(scene,course,field,night,network) {
-  const {points}=network,dock=course.dockIndex*32,legs=[[0,dock,'water']];
+export function buildCourse(scene,course,field,night,network,end) {
+  if(end===0) return ()=>{};
+  const reached=course.indexAt(end);
+  const points=course.prefix(end).map((xy,i)=>i<=reached?network.points[i]:worldXZ(unproject(xy)));
+  const dock=course.dockIndex*32,legs=[[0,dock,'water']];
   let cursor=dock;
   for(const bore of network.spans) {
     if(cursor<bore.first) legs.push([cursor,bore.first,'road']);
@@ -62,9 +67,10 @@ export function buildCourse(scene,course,field,night,network) {
   }
   legs.push([cursor,points.length-1,'road']);
   const lines=[], widthUniform={value:1};
-  const lamps=roadLamps(scene,points,field,night,network.covered),portals=tunnelPortals(scene,network.mouths);
+  const lamps=roadLamps(scene,points,field,night,network.covered),portals=tunnelPortals(scene,network.mouths.filter(m=>m.index<=reached));
   const batches=new Map(),traces=new Map();
-  for(const [first,last,kind,bore] of legs) {
+  for(const [first,legEnd,kind,bore] of legs) {
+    const last=Math.min(legEnd,points.length-1);if(last<=first) continue;
     if(!batches.has(kind)) batches.set(kind,{vertices:[],spine:[],uv:[],indices:[]});
     const {vertices,spine,uv,indices}=batches.get(kind),offset=vertices.length/3,style=bore?'tunnel':kind;
     if(!traces.has(style)) traces.set(style,[]);
@@ -75,7 +81,7 @@ export function buildCourse(scene,course,field,night,network) {
       const dx=after[0]-before[0],dz=after[1]-before[1],len=Math.hypot(dx,dz)||1;
       if(i>first) km+=Math.hypot(x-before[0],z-before[1]);
       const width=kind==='road'?.065:kind==='rail'?.046:.032;
-      const p=course.progressAtIndex(i),ground=field.at(x,z),y=bore?network.floor(bore,p,ground):ground;
+      const p=Math.min(end,course.progressAtIndex(i)),ground=field.at(x,z),y=bore?network.floor(bore,p,ground):ground;
       for(const side of [-1,1]) {
         const px=x-side*width*dz/len,pz=z+side*width*dx/len;
         const gy=field.at(px,pz);

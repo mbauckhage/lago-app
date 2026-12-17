@@ -7,7 +7,7 @@ export function coursePosition(course, progress) {
   return worldXZ(unproject([x, y]));
 }
 
-export function coursePlaces({ places }) {
+export function coursePlaces({ places,progressNear }) {
   return [
     ['Rapperswil', 'Start / Ziel · Zürichsee', places.home],
     ['Insel Lützelau', 'Seeetappe · Zürichsee', places.island],
@@ -29,7 +29,7 @@ export function coursePlaces({ places }) {
     ['Klosters', 'Prättigau · GR', places.klosters],
     ['St. Gallen', 'Stiftsbezirk · SG', places.stGallen],
     ['Bendel', 'Toggenburg · SG', places.bendel]
-  ].map(([name, region, xy]) => ({ name, region, xy, xz: worldXZ(unproject(xy)) }));
+  ].map(([name, region, xy]) => ({ name, region, xy,progress:progressNear(xy), xz: worldXZ(unproject(xy)) }));
 }
 
 export function nearestPlace(places, x, z) {
@@ -214,7 +214,7 @@ function travelTime(s,t) {
   if(t>s.duration-s.leave) return s.cruiseTo-s.peak*rampArea(s.duration-t,s.leave);
   return s.cruiseFrom+s.peak*(t-s.enter/2);
 }
-export function makeFlightPlan(groups, timing=uniformPace) {
+export function makeFlightPlan(groups, timing=uniformPace, end=groups.at(-1)?.progress??0) {
   const shots = [];
   let clock = 0, progress = 0;
   function add(kind, duration, to, extra={}) {
@@ -224,7 +224,8 @@ export function makeFlightPlan(groups, timing=uniformPace) {
   }
   function travel(to,approach) {
     const cruiseFrom=timing.timeAt(progress),cruiseTo=timing.timeAt(to),span=cruiseTo-cruiseFrom;
-    let enter=shots.at(-1)?.kind==='rider'?1.65:0, leave=approach?1.65:0;
+    const previous=shots.at(-1)?.kind;
+    let enter=previous==='rider'||previous==='arrival' && end<1?1.65:0, leave=approach?1.65:0;
     const peak=(enter+leave)>0?Math.min(1,Math.sqrt(2*span/(enter+leave))):1;
     enter*=peak;leave*=peak;
     add('course',span/peak+(enter+leave)/2,to,{cruiseFrom,cruiseTo,enter,leave,peak});
@@ -232,25 +233,26 @@ export function makeFlightPlan(groups, timing=uniformPace) {
   add('orbit', 6.2, 0);
   add('arrival', 4.2, 0);
   for (const stop of groups) {
+    if(stop.progress>end) break;
     if (stop.progress > progress) travel(stop.progress,true);
     add('rider', 2.8, stop.progress, {stop});
   }
-  if (progress < 1) travel(1,false);
-  add('pullback', 5, 1);
-  return { shots, duration: clock, timing };
+  if (progress < end) travel(end,end<1);
+  add('pullback', 5, end);
+  return { shots, duration: clock, timing,end };
 }
 
 export function flightAt(plan, seconds) {
   const shot = plan.shots.find(s => seconds < s.start + s.duration);
-  if (!shot) return { kind: 'overview', progress: 1, t: 1 };
+  if (!shot) return { kind: 'overview', progress: plan.end, t: 1 };
   const t = clamp((seconds - shot.start) / shot.duration, 0, 1);
   const progress=shot.kind==='course' ? plan.timing.progressAt(travelTime(shot,t*shot.duration)) : shot.to;
   // Match cruise velocity at the ends without inserting an extra slowdown on
   // the road. Pre/post-roll belongs to the descent and pullback, not the lap.
   let rolling;
-  if(shot.kind==='arrival' && plan.shots[2].kind==='course') {
+  if(plan.end===1 && shot.kind==='arrival' && plan.shots[2].kind==='course') {
     rolling=plan.timing.progressAt(plan.timing.timeAt(1)-(1-t)*t**3*shot.duration*plan.shots[2].peak);
-  } else if(shot.kind==='pullback' && plan.shots.at(-2).kind==='course') {
+  } else if(plan.end===1 && shot.kind==='pullback' && plan.shots.at(-2).kind==='course') {
     rolling=plan.timing.progressAt(t*(1-t)**3*shot.duration*plan.shots.at(-2).peak);
   }
   return { kind:shot.kind,progress,t,stop:shot.stop,rolling };
@@ -258,6 +260,10 @@ export function flightAt(plan, seconds) {
 
 // A live score update must not send an in-progress flight back to orbit.
 export function retimeFlight(old, plan) {
+  if(old.progress>plan.end) {
+    const stop=plan.shots.at(-2);
+    return (stop.kind==='rider'?stop:plan.shots.at(-1)).start;
+  }
   const shot = plan.shots.find(s => s.kind === old.kind &&
     (s.kind === 'rider' ? s.to === old.progress : s.kind !== 'course'));
   if (shot) return shot.start + old.t * shot.duration;

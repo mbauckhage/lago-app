@@ -88,6 +88,8 @@ def main():
                  "pinchP95FrameMs":round(sorted(ms)[int(.95*(len(ms)-1))],1),"maxFrameMs":round(max(ms),1),"canvasPixels":w*h,
                  "labelCounts":[wide,close],"precipitationDraws":page.evaluate("window.wetPoints")}
         page.locator(".places summary").tap()
+        assert page.get_by_role("button",name="Wendekurve abfliegen").count()==0
+        page.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen").check()
         page.get_by_role("button",name="Wendekurve abfliegen").tap()
         page.wait_for_selector('[data-phase="course"]')
         start=page.evaluate("window.frames.length");page.wait_for_timeout(4400)
@@ -152,7 +154,12 @@ def main():
             faded.append(side.evaluate("cloudDraws.AtlasCloudDeck??0"))
         assert any(0<a<1 for a in faded) and faded[-1]==0 and not side.evaluate("cloudDraws"),faded
         for name,title in [("Weltkugel",None),("Streckentunnel · Tessin","Streckentunnel"),("Vereina · Südportal","Vereinatunnel")]:
-            side.locator(".places summary").tap();side.get_by_role("button",name=name,exact=True).tap()
+            side.locator(".places summary").tap()
+            if name=="Streckentunnel · Tessin":
+                assert side.get_by_role("button",name=name,exact=True).count()==0
+                assert side.get_by_role("button",name="Vereina · Südportal",exact=True).count()==0
+                side.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen").check()
+            side.get_by_role("button",name=name,exact=True).tap()
             if title:
                 side.get_by_role("heading",name=title,exact=True).wait_for()
                 side.locator(".atlas-label-portal").first.wait_for()

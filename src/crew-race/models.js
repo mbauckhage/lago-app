@@ -163,11 +163,15 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
   const kit={material:new T.MeshLambertMaterial({flatShading:true}),facade:facadeMaterial(night),templates:new Map()};
   const forest=['#406c58','#557b60','#678963','#74986d','#4d785b'];
   const walls=['#e3cfac','#e0c3a0','#ede0bb','#d8b49a'],roofs=['#b67052','#bd795a','#8e8176','#a25e48'];
-  const cell=(x,z)=>Math.round(x/.20)+','+Math.round(z/.20), lane=new Set(), cache=new Map();
+  const cell=(x,z)=>Math.round(x/.20)+','+Math.round(z/.20), lane=new Map(), cache=new Map();
+  let routeEnd=0;
   for(const [i,pt] of course.path.entries()) {
     if(covered[i]) continue;
     const [x,z]=worldXZ(unproject(pt));
-    for(const dx of [-.1,.1]) for(const dz of [-.1,.1]) lane.add(cell(x+dx,z+dz));
+    for(const dx of [-.1,.1]) for(const dz of [-.1,.1]) {
+      const key=cell(x+dx,z+dz);
+      if(!lane.has(key)) lane.set(key,course.progressAtIndex(i));
+    }
   }
   const degrees=.026,reach=2;
   let lastRevision=0,lastCell='',mapped=null,mesh;
@@ -179,7 +183,7 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
     const rand=randomSource(1+(i*11383+j*7351)%2147483629),batch=workshop(Infinity,kit);
     const size=small?8:11,rotation=rand()*Math.PI,alpine=mid[0]>5&&mid[0]<11&&mid[1]>45&&mid[1]<49;
     function stand(lon,lat,ang) {
-      if(alpine) {const [x,z]=worldXZ([lon,lat]);if(lane.has(cell(x,z))) return false;}
+      if(alpine) {const [x,z]=worldXZ([lon,lat]);if(lane.get(cell(x,z))<=routeEnd) return false;}
       const el=field.height(lon,lat);
       batch.base(...surfacePoint(lon,lat,el-.005),ang,1,tangent);return true;
     }
@@ -205,6 +209,10 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
     return batch.finish();
   }
   function discard(group) {root.remove(group);group.traverse(o=>{if(o.isInstancedMesh) o.dispose();});}
+  function setEnd(end) {
+    if(routeEnd===end) return;
+    routeEnd=end;for(const g of cache.values()) discard(g);cache.clear();lastCell='';
+  }
   function update(ll,range,revision,footprints) {
     if(lastRevision!==revision || Boolean(mapped)!==Boolean(footprints)) {for(const g of cache.values()) discard(g);cache.clear();lastCell='';}
     if(mapped!==footprints || lastRevision!==revision) {
@@ -239,7 +247,7 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
     if(!incomplete) lastCell=cellKey;
     return built>0;
   }
-  return {update,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();kit.facade.dispose();}};
+  return {update,setEnd,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();kit.facade.dispose();}};
 }
 
 export function vehicles(course, field, groups) {

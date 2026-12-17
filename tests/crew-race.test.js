@@ -1,12 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRaceCourse, project, unproject } from '../src/crew-race/illustration.js';
-import { Vector3 } from 'three';
+import { Group,Vector3 } from 'three';
 import { cameraRail, coursePosition, flightAt, makeFlightPlan, occupiedPositions, retimeFlight, worldXZ } from '../src/crew-race/flight-path.js';
 import { angleDelta, geographic, radius, surfacePoint } from '../src/crew-race/geodesy.js';
 import { explorer, flightCamera } from '../src/crew-race/atlas-camera.js';
 import { courseTunnels } from '../src/crew-race/tunnels.js';
 import { vehicles } from '../src/crew-race/models.js';
+import { buildCourse } from '../src/crew-race/track.js';
+
+test('the inset and uploaded boat, road and tunnel geometry end at the exact leader, not the next sample',()=>{
+  const c=createRaceCourse(true),field={at:()=>0,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
+  const key=(x,z)=>`${Math.fround(x)},${Math.fround(z)}`;
+  for(const end of [0,c.waterEnd*.43,.21,c.railStart+(c.railEnd-c.railStart)*.347,1]) {
+    const group=new Group(),trace=buildCourse(group,c,field,{value:0},net,end);trace(20);
+    if(!end) {assert.equal(group.children.length,0);continue;}
+    const {x,y}=c.pose(end),last=worldXZ(unproject([x,y])),tip=key(...last),allowed=new Set(c.prefix(end).map(pt=>key(...worldXZ(unproject(pt)))));
+    assert.deepEqual(c.prefix(end,12).at(-1),[x,y]);
+    let ribbonTip=false,lineTip=false,mouths=0;
+    for(const obj of group.children) {
+      if(obj.isInstancedMesh) mouths+=obj.count;
+      const {spine,instanceStart,instanceEnd}=obj.geometry.attributes;
+      for(const attr of [spine,instanceStart,instanceEnd].filter(Boolean)) for(let i=0;i<attr.count;i++) {
+        const k=key(attr.getX(i),attr.getZ(i));assert.ok(allowed.has(k),'route vertex beyond the leader');
+        if(k===tip) {if(attr===spine) ribbonTip=true;else lineTip=true;}
+      }
+    }
+    assert.ok(ribbonTip && lineTip);
+    assert.equal(mouths,net.mouths.filter(m=>c.progressAtIndex(m.index)<=end).length);
+  }
+});
 
 test('ridge crossings have paired portals, a buried floor and no surface kart; mountain passes stay open',()=>{
   const c=createRaceCourse(true),field={at:()=>1},net=courseTunnels(c,field);
@@ -51,17 +74,33 @@ test('the camera reaches every occupied distance in order, holds ties together a
 
 test('live score changes preserve current along-track distance without replaying the opening', () => {
   const next=makeFlightPlan(occupiedPositions([{id:1,progress:.75}]));
-  for (const progress of [.05,.4,.76,.999]) {
+  for (const progress of [.05,.4,.74]) {
     const t=retimeFlight({kind:'rider',progress,t:.5},next);
     const shot=flightAt(next,t);
     assert.equal(shot.kind,'course');
     assert.ok(Math.abs(shot.progress-progress)<1e-8);
   }
+  const back=flightAt(next,retimeFlight({kind:'course',progress:.91,t:.2},next));
+  assert.equal(back.kind,'rider');assert.equal(back.progress,.75);
+});
+
+test('seasonal flights stop at tied leaders and pull back from there; only an explicit full preview continues',()=>{
+  const groups=occupiedPositions([{id:1,progress:.1623},{id:2,progress:.1623},{id:3,progress:.05}]);
+  const hidden=makeFlightPlan(groups),full=makeFlightPlan(groups,undefined,1);
+  for(let t=0;t<=hidden.duration+1;t+=.037) {
+    const shot=flightAt(hidden,t);assert.ok(shot.progress<=.1623+1e-10 && shot.rolling===undefined);
+  }
+  assert.equal(hidden.shots.at(-2).stop.riders.length,2);
+  assert.equal(hidden.shots.at(-1).from,.1623);assert.equal(full.shots.at(-2).to,1);
+  assert.ok(!makeFlightPlan([]).shots.some(s=>s.kind==='course'));
+  const c=createRaceCourse(true),field={height:()=>.4},rail=cameraRail(c,()=>.4),[x,z]=coursePosition(c,0);
+  const fly=flightCamera(rail,field,new Vector3(x,.53,z)),overview={eye:new Vector3(0,320,65),look:new Vector3(),anchor:new Vector3()};
+  assert.ok(fly(flightAt(hidden,hidden.shots.at(-1).start),overview).eye.distanceTo(new Vector3(...rail.pose(.1623).eye))<1e-8);
 });
 
 test('ordinary flight gains equal map distance on climbs, flats and bends with a high, quiet camera',()=>{
   const c=createRaceCourse(true),field=(x,z)=>1.4+.9*Math.sin(x*.31)*Math.cos(z*.27);
-  const rail=cameraRail(c,field),plan=makeFlightPlan([],rail.timing(.5)),shot=plan.shots.find(s=>s.kind==='course');
+  const rail=cameraRail(c,field),plan=makeFlightPlan([],rail.timing(.5),1),shot=plan.shots.find(s=>s.kind==='course');
   let last,totalYaw=0,peakYaw=0;
   for(let t=0;t<shot.duration;t+=.1) {
     const q=rail.pose(flightAt(plan,shot.start+t).progress),[x,y,z]=q.eye;
@@ -124,7 +163,7 @@ test('shot boundaries and the first manual orbit preserve the rendered eye and s
     [at('course',1,1),at('pullback',1,0)],[at('pullback',1,1),overview]]) {
     assert.ok(a.eye.distanceTo(b.eye)<1e-6 && a.look.distanceTo(b.look)<1e-6);
   }
-  const plan=makeFlightPlan([],rail.timing(1.7)),delta=.002;
+  const plan=makeFlightPlan([],rail.timing(1.7),1),delta=.002;
   for(const s of plan.shots.filter(s=>s.kind==='course'||s.kind==='pullback')) {
     const eye=t=>fly(flightAt(plan,t),overview).eye;
     const left=eye(s.start).sub(eye(s.start-delta)).divideScalar(delta);
