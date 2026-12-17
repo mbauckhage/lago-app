@@ -1,7 +1,9 @@
 import { DateTime } from 'luxon';
+import { weatherService,weatherPaths } from '../server/race-weather.js';
 
 // Vite serve-only middleware. No database, credentials, proxy or production API access.
 export function raceDemo() {
+  const weather=weatherService();
   const group = { id: 'Lago Nostre', name: 'Lago Nostre', photo: null };
   const fixtures = [
     ['Alva Licht', 32, 25, 16], ['Nilo Bergwind', 24, 21, 12], ['Lumi See', 24, 21, 12],
@@ -25,6 +27,12 @@ export function raceDemo() {
       });
       server.middlewares.use('/api', (req, res) => {
         const path = new URL(req.url, 'http://localhost').pathname;
+        if(req.method==='GET' && Object.hasOwn(weatherPaths,path)) {
+          void weather.get(weatherPaths[path]).then(({body,status})=>{
+            res.writeHead(200,{'Content-Type':'application/json','Content-Encoding':'gzip','Cache-Control':'no-store','X-Lago-Weather':status}).end(body);
+          }).catch(()=>res.writeHead(503,{'Content-Type':'application/json'}).end(JSON.stringify({message:'Wetterdaten nicht verfügbar.'})));
+          return;
+        }
         if (req.method === 'GET' && path === '/events/live') {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
           res.write(': demo\n\n');

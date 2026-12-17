@@ -9,6 +9,10 @@ import { clearance, explorer, flightCamera, gestures } from './atlas-camera.js';
 import { atmosphere } from './sky.js';
 import { buildCourse } from './track.js';
 import { landmarks, scenery, vehicles, worldSymbols } from './models.js';
+import { liveWeather } from './live-weather.js';
+import { weatherEffects } from './weather-effects.js';
+import { sceneDay,sunHeight } from './sun.js';
+import { atlasNames } from './map-names.js';
 
 function release(root) {
   const geometries=new Set(),materials=new Set(),textures=new Set();
@@ -22,12 +26,12 @@ function release(root) {
 }
 
 export function createRaceScene(canvas,surface,images,course,places,{onView,onLost}) {
-  const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:true,powerPreference:'high-performance'});
+  const small=images.compact;
+  const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:!small,powerPreference:'high-performance'});
   const aspect=canvas.clientWidth/Math.max(1,canvas.clientHeight)||1;
   const scene=new T.Scene(), race=new T.Group(), camera=new T.PerspectiveCamera(flightFov,aspect,.018,70000);
-  const small=canvas.clientWidth<700||matchMedia('(pointer: coarse)').matches;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const detail=worldDetail(schedule),field=terrainField(images,detail), rail=cameraRail(course,field.at,landmarks), nav=explorer(field);
+  const detail=worldDetail(invalidate),field=terrainField(images,detail), rail=cameraRail(course,field.at,landmarks), nav=explorer(field);
   const [hx,hz]=coursePosition(course,0), home=new T.Vector3(hx,field.at(hx,hz)+.14,hz);
   const director=flightCamera(rail,field,home);
   const overviewTarget=new T.Vector3(...surfacePoint(8.22,46.82,field.height(8.22,46.82)+.025));
@@ -37,23 +41,30 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const pointer=new T.Vector3(),centre=new T.Vector3(0,-radius,0),ray=new T.Vector3();
   const measure=document.createElement('canvas').getContext('2d');
   const abort=new AbortController(), {signal}=abort;
-  let frame=0,dead=false,active=false,playing=false,clock=0,previous=0,lastUI=-Infinity,lastInput=-Infinity;
-  let frameSum=0,frames=0,width=1,height=1,density=1;
+  let frame=0,wake,dead=false,active=false,playing=false,clock=0,previous=0,lastUI=-Infinity,lastInput=-Infinity;
+  let frameSum=0,frames=0,width=1,height=1,density=1,uiDirty=true,lastMinute=-1,selectedRegion=null;
   let mode='overview',focusId=null,groups=[],fleet,timing=rail.timing(aspect),plan=makeFlightPlan([],timing),pose=overview;
   function schedule() {
     if(!dead && active && !frame && !document.hidden) frame=requestAnimationFrame(render);
   }
-  const relief=planetSurface(scene,images,schedule,small,detail,field), sky=atmosphere(scene,images.vapour);
+  function invalidate() {uiDirty=true;schedule();}
+  const dayClock=sceneDay(),sun={value:new T.Vector3()},night={value:0},feed=liveWeather(invalidate);
+  const weather=weatherEffects(scene,field,feed,small),names=atlasNames(field,invalidate);
+  const relief=planetSurface(scene,images,schedule,small,detail,field,sun,weather.uniforms);
+  const sky=atmosphere(scene,images.vapour,weather.uniforms,sun,feed,field,small);
   const hemisphere=new T.HemisphereLight('#fff8e4','#adc0bc',.80);
-  scene.add(race,new T.AmbientLight('#f0eddd',.68),hemisphere);
+  const ambient=new T.AmbientLight('#f0eddd',.55);
+  scene.add(race,ambient,hemisphere);
   const light=new T.DirectionalLight('#fff0d6',1.47), lightOffset=new T.Vector3(-62,95,43);
+  const dusk=new T.Color('#ff9a5c'),noon=new T.Color('#fff1d2'),fogDay=new T.Color('#b7cfd2'),fogNight=new T.Color('#202e49');
+  const lastSun=new T.Vector3();let lastShadow=-Infinity;
   light.position.copy(lightOffset);scene.add(light,light.target);
   renderer.shadowMap.enabled=true;renderer.shadowMap.autoUpdate=false;
   light.castShadow=true;light.shadow.mapSize.setScalar(small?512:1024);
   Object.assign(light.shadow.camera,{left:-10,right:10,top:10,bottom:-10,near:1,far:170});
   light.shadow.camera.updateProjectionMatrix();light.shadow.bias=-.00028;light.shadow.normalBias=.014;light.shadow.intensity=.44;
-  const trace=buildCourse(race,course,field), symbols=worldSymbols(scene,field,course,schedule,small);
-  race.add(scenery(field,course));
+  const trace=buildCourse(race,course,field,night), symbols=worldSymbols(scene,field,course,schedule,small,night);
+  race.add(scenery(field,course,night));
   scene.fog=new T.FogExp2('#c3d6d5',.003);
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();onLost();},{signal});
 
@@ -66,9 +77,10 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     }));
     overview.eye.copy(overviewTarget).addScaledVector(overhead,distance);
   }
-  function manual(next) {playing=false;mode=next;focusId=null;lastUI=-Infinity;schedule();}
-  function reset() {manual('overview');pose=overview;}
-  function replay() {clock=0;previous=0;playing=true;focusId=null;lastUI=-Infinity;schedule();}
+  function manual(next) {if(playing) dayClock.hold(Date.now());playing=false;mode=next;focusId=null;selectedRegion=null;lastUI=-Infinity;invalidate();}
+  function nowLight() {dayClock.live();lastUI=-Infinity;invalidate();}
+  function reset() {manual('overview');nowLight();pose=overview;}
+  function replay() {dayClock.begin();clock=0;previous=0;playing=true;focusId=null;lastUI=-Infinity;schedule();}
   function focus(id) {
     const group=groups.find(g=>g.riders.some(r=>r.id===id));if(!group) return;
     manual('focus');focusId=id;
@@ -77,8 +89,9 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(gap<.25) eye.addScaledVector(pointer.copy(eye).sub(centre).normalize(),.25-gap);
     pose={eye,look,anchor:look};
   }
-  function locate(lon,lat,distance=14) {
+  function locate(lon,lat,distance=14,regionName=null) {
     manual('explore');nav.set([lon,lat],distance,Math.PI+.20,1.02);
+    if(regionName) selectedRegion={name:regionName,region:'Wetterregion',lon,lat};
   }
   function flyStage(name) {
     const place=places.find(p=>p.name===name);if(!place) return;
@@ -94,7 +107,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(playing||mode!=='explore') {
       nav.adopt(pose.eye,pose.look);manual('explore');
     }
-    lastInput=performance.now();schedule();
+    lastInput=performance.now();invalidate();
   }
   function zoom(factor,instant=reduced.matches) {begin();nav.zoom(factor,instant);schedule();}
   gestures(surface,canvas,{begin,reset,zoom,pan:(x,y)=>{begin();nav.pan(x,y,height);},
@@ -111,11 +124,12 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(focusId!==null) {
       if(rows.some(r=>r.id===focusId)) focus(focusId);else reset();
     }
-    lastUI=-Infinity;schedule();
+    lastUI=-Infinity;invalidate();
   }
   function resize() {
     if(!canvas.clientWidth||!canvas.clientHeight) return;
     width=canvas.clientWidth;height=canvas.clientHeight;
+    camera.userData.height=height;
     density=Math.min(devicePixelRatio||1,small?1.4:1.55,Math.sqrt(1350000/(width*height)));
     renderer.setPixelRatio(density);renderer.setSize(width,height,false);
     if(camera.aspect!==width/height) {
@@ -123,21 +137,23 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       camera.aspect=width/height;timing=rail.timing(camera.aspect);plan=makeFlightPlan(groups,timing);
       if(old) clock=retimeFlight(old,plan);
     }
-    fit();lastUI=-Infinity;schedule();
+    fit();lastUI=-Infinity;invalidate();
   }
   function budget(ms) {
-    if(ms<=0||ms>150) return;
-    frameSum+=ms;frames++;
+    if(ms<=0||ms>1000) return;
+    frameSum+=Math.min(ms,150);frames++;
     if(frames<18) return;
     if(frameSum/frames>30 && density>.73) {density=Math.max(.72,density*.82);renderer.setPixelRatio(density);}
     frames=0;frameSum=0;
   }
   function render(now) {
     frame=0;if(!active||document.hidden||dead) return;
+    clearTimeout(wake);
     const elapsed=previous?now-previous:0,dt=!playing&&elapsed>180?1/60:Math.min(.18,elapsed/1000);previous=now;
     detail.tick(dt||1/60);
     let shot;
     if(playing) {
+      dayClock.advance(elapsed/1000,plan.duration-clock);
       clock+=elapsed/1000;shot=flightAt(plan,clock);
       if(shot.kind==='overview') reset();else pose=director(shot,overview);
     } else if(mode==='explore') pose=nav.pose(dt||1/60);
@@ -151,55 +167,81 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     camera.near=clamp(Math.max(.02,seaAltitude)*.0004,.012,6);
     camera.far=Math.max(280,Math.sqrt(Math.max(0,seaAltitude)*(2*radius+Math.max(0,seaAltitude)))+1600,45000*(1-clamp((140-seaAltitude)/110,0,1)));
     camera.updateProjectionMatrix();camera.updateMatrixWorld();
-    const {day,immersion}=sky.update(camera,seaAltitude);
-    scene.fog.density=day*.006/(1+Math.max(0,seaAltitude)/8);
+    const real=Date.now(),solar=dayClock.sample(real),lightLevel=sunHeight(solar.direction,up);
+    sun.value.set(...solar.direction);night.value=lightLevel.night;
+    const wx=weather.update(camera,ll,range,lightLevel,real,now,reduced.matches);
+    const {air,immersion}=sky.update(camera,seaAltitude,lightLevel,wx.local,real);
+    const cloud=wx.local?.cover??0,groundFog=wx.local?.fog??0;
+    scene.fog.color.copy(fogNight).lerp(fogDay,lightLevel.lit);
+    scene.fog.density=air*(.0048+cloud*.002+groundFog*.012+(wx.local?.intensity??0)*.006)/(1+Math.max(0,seaAltitude)/7);
     detail.update(ll,range,!playing);
     relief.update(camera,pose.anchor,range);
     const added=symbols.update(ll,range,detail.revision,detail.footprints);
     hemisphere.position.set(...up);
-    if(added||light.target.position.distanceToSquared(pose.anchor)>(range<70?.72:140)) {
-      light.target.position.copy(pose.anchor);
-      light.position.copy(pose.anchor).addScaledVector(pointer.set(...b.east),lightOffset.x)
-        .addScaledVector(pointer.set(...up),lightOffset.y).addScaledVector(pointer.set(...b.north),lightOffset.z);
-      renderer.shadowMap.needsUpdate=range<70;
+    ambient.intensity=.22+.40*lightLevel.lit*air+.23*(1-air);
+    hemisphere.intensity=.15+.70*lightLevel.lit;
+    light.color.copy(dusk).lerp(noon,1-air*(1-ease(clamp((lightLevel.sine+.01)/.36,0,1))));
+    light.intensity=1.85*(1-air*(1-ease(clamp((lightLevel.sine+.035)/.115,0,1))))*(1-air*.64*cloud);
+    light.shadow.intensity=.51*(1-cloud*.65)*lightLevel.lit;
+    light.target.position.copy(pose.anchor);light.position.copy(pose.anchor).addScaledVector(sun.value,125);
+    if(range<70 && lightLevel.sine>-.025 && now-lastShadow>(small?180:95) &&
+      (added||lastSun.distanceToSquared(sun.value)>.000025||lastShadowAnchor.distanceToSquared(pose.anchor)>.58)) {
+      lastSun.copy(sun.value);lastShadowAnchor.copy(pose.anchor);lastShadow=now;renderer.shadowMap.needsUpdate=true;
     }
     const swissDistance=pose.eye.distanceTo(home);
     race.visible=swissDistance<2400;
     if(race.visible) trace(range);
     renderer.render(scene,camera);
-    if(!playing||now-lastUI>=55) {
-      lastUI=now;
+    const moving=playing||pose.moving,interval=small?80:55,minute=Math.floor(real/60000);
+    const due=uiDirty||moving||minute!==lastMinute;
+    const throttle=moving||now-lastInput<160;
+    if(due && (!throttle||now-lastUI>=interval)) {
+      lastUI=now;lastMinute=minute;uiDirty=false;
       const kind=playing?shot.kind:mode, t=pose.anchor;
       const group=shot?.stop??(focusId===null?null:groups.find(g=>g.riders.some(r=>r.id===focusId)));
       const landmark=kind==='course'?timing.landmarkAt(shot.progress):null;
-      const {marks,labels}=annotations(t,range,kind,swissDistance,landmark);
+      const kmPerPixel=2*range*Math.tan(T.MathUtils.degToRad(camera.fov*.5))/height;
+      const {marks,labels}=annotations(t,range,kind,swissDistance,landmark,ll,kmPerPixel,now);
       const [x,z]=worldXZ(ll), nearest=nearestPlace(places,x,z), country=field.country(...ll);
       const near=Math.abs(ll[0]-8)<5 && Math.hypot(nearest.xz[0]-x,nearest.xz[1]-z)<24;
       const p=group?.progress??(playing?shot.progress:null);
       const railLeg=p!==null && p>=course.railStart && p<=course.railEnd;
-      const place=railLeg?{name:'Vereina',region:'Autozug · Sagliains–Klosters'}:
+      if(selectedRegion && Math.hypot((ll[0]-selectedRegion.lon)*76,(ll[1]-selectedRegion.lat)*111.2)>2) selectedRegion=null;
+      const place=kind==='explore' && selectedRegion?selectedRegion:railLeg?{name:'Vereina',region:'Autozug · Sagliains–Klosters'}:
         near && (kind!=='explore'||country==='Schweiz')?nearest:{name:country,region:'Topografischer Weltatlas'};
-      const kmPerPixel=2*range*Math.tan(T.MathUtils.degToRad(camera.fov*.5))/height;
-      const w=kmPerPixel*(width<600?42:78), unit=10**Math.floor(Math.log10(w)), km=unit*(w/unit>=5?5:w/unit>=2?2:1);
+      const w=kmPerPixel*(small||width<600?42:78), unit=10**Math.floor(Math.log10(w)), km=unit*(w/unit>=5?5:w/unit>=2?2:1);
       ray.copy(pose.look).sub(pose.eye);
       const heading=wrap(Math.atan2(ray.dot(pointer.set(...b.east)),ray.dot(pointer.set(...b.north)))*180/Math.PI,360);
-      onView({kind,place,country,ll,heading,landmark,agl:clearance(pose.eye,field),range,immersion,detailStatus:detail.status,xy:project(ll),marks,labels,
+      onView({kind,place,country,ll,heading,landmark,agl:clearance(pose.eye,field),range,immersion:Math.max(immersion,wx.mist),detailStatus:detail.status,xy:project(ll),marks,labels,
+        weather:feed.info(...ll,real),solarTime:solar.time,solarMode:solar.mode,solarPhase:solar.phase,sunAltitude:Math.asin(lightLevel.sine)*180/Math.PI,night:lightLevel.night,
         courseProgress:shot?.progress,courseKm:kind==='course'?rail.distanceAt(shot.progress):undefined,
         progress:playing?clock/plan.duration:1,riders:group?.riders??[],
         scale:{km,width:km/kmPerPixel,label:km>=1?`${km} km`:`${Math.round(km*1000)} m`}});
     }
-    if(playing || pose.moving) schedule();
+    if(moving) {uiDirty=true;schedule();}
+    else if(due && throttle && now-lastUI<interval && uiDirty) wake=setTimeout(schedule,interval-(now-lastUI)+1);
+    else wake=setTimeout(schedule,wx.animate?(small?66:42):60000-real%60000+20);
   }
-  function annotations(t,range,kind,distance,landmark) {
-    const marks=[],labels=[],boxes=[];
-    if(kind==='orbit'||distance>1200) return {marks,labels};
+  const lastShadowAnchor=new T.Vector3(Infinity,Infinity,Infinity);
+  let reserved=[],hudTime=-Infinity;
+  function hud(now) {
+    if(now-hudTime>260) {
+      const bounds=canvas.getBoundingClientRect(),root=surface.parentElement;
+      const nodes=[...root.querySelectorAll('.mast,.locator,.caption,.tools,.weather-pop[open] .weather-card,.credits[open] div'),root.parentElement.querySelector('.race-ticker')];
+      reserved=nodes.filter(Boolean).map(el=>{const r=el.getBoundingClientRect();return [r.left-bounds.left+r.width/2,r.top-bounds.top+r.height/2,r.width,r.height];});
+      hudTime=now;
+    }
+    return reserved;
+  }
+  function annotations(t,range,kind,distance,landmark,ll,scale,now) {
+    const marks=[],labels=[],boxes=[],reserved=hud(now);
     const collides=(x,y,w,h)=>boxes.some(b=>Math.abs(x-b[0])<(w+b[2])/2+3 && Math.abs(y-b[1])<(h+b[3])/2+2);
     const visibleAnchor=(v,max)=>{
       if(range<70 && v.distanceToSquared(t)>max*max) return false;
       pointer.copy(v).project(camera);
       return Math.abs(pointer.x)<.97 && pointer.y>-.8 && pointer.y<.85 && pointer.z>-1 && pointer.z<1;
     };
-    const ordered=groups.slice().sort((a,b)=>kind==='overview'?a.riders[0].rank-b.riders[0].rank:
+    const ordered=kind==='orbit'||distance>1200?[]:groups.slice().sort((a,b)=>kind==='overview'?a.riders[0].rank-b.riders[0].rank:
       a.anchor.distanceToSquared(t)-b.anchor.distanceToSquared(t));
     measure.font=`650 ${width<=600?10:12}px system-ui`;
     for(const g of ordered) {
@@ -214,26 +256,30 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     }
     measure.font='italic 13px Georgia';
     for(const {name,xz:[x,z],height:heightAboveGround} of landmarks) {
-      if(kind==='course' && name!==landmark) continue;
-      if(range>=100 && !['Matterhorn · 4478 m','Bundeshaus','Schloss Rapperswil','Camping Tenero'].includes(name)) continue;
+      if(name!==landmark && (kind==='course'||kind==='orbit'||range>35||distance>1200)) continue;
       if(!visibleAnchor(new T.Vector3(x,field.at(x,z)+heightAboveGround,z),name===landmark?Infinity:Math.max(10,range*.8))) continue;
       const sx=(1+pointer.x)*width/2,sy=(1-pointer.y)*height/2+10,w=measure.measureText(name).width+10;
-      if(sx<60||sx>width-60||sy<90||sy>height-126||collides(sx,sy+8,w,17)) continue;
-      boxes.push([sx,sy+8,w,17]);labels.push({name,x:sx,y:sy});
+      if(sx<60||sx>width-60||sy<90||sy>height-126||collides(sx,sy+8,w,17) ||
+        reserved.some(b=>Math.abs(sx-b[0])<(w+b[2])/2+3 && Math.abs(sy+8-b[1])<(17+b[3])/2+2)) continue;
+      boxes.push([sx,sy+8,w,17]);labels.push({name,key:'site/'+name,type:'site',x:sx,y:sy});
     }
+    labels.push(...names.layout({camera,ll,range,width,height,scale,boxes,reserved,featured:labels,guided:playing,extra:detail.labels,revision:detail.revision}));
     return {marks,labels};
   }
   function setActive(value) {
     active=value;previous=0;
-    if(!value) {cancelAnimationFrame(frame);frame=0;}else schedule();
+    feed.setActive(value&&!document.hidden);
+    if(!value) {clearTimeout(wake);cancelAnimationFrame(frame);frame=0;}else invalidate();
   }
   document.addEventListener('visibilitychange',()=>{
-    previous=0;if(document.hidden){cancelAnimationFrame(frame);frame=0;}else schedule();
+    previous=0;feed.setActive(active&&!document.hidden);if(document.hidden){clearTimeout(wake);cancelAnimationFrame(frame);frame=0;}else invalidate();
   },{signal});
+  surface.parentElement.addEventListener('toggle',()=>{hudTime=-Infinity;invalidate();},{capture:true,signal});
+  window.addEventListener('online',feed.retry,{signal});
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();reset();
   function dispose() {
-    dead=true;abort.abort();cancelAnimationFrame(frame);observer.disconnect();detail.dispose();symbols.dispose();relief.dispose();sky.dispose();
+    dead=true;abort.abort();clearTimeout(wake);cancelAnimationFrame(frame);observer.disconnect();feed.dispose();names.dispose();weather.dispose();detail.dispose();symbols.dispose();relief.dispose();sky.dispose();
     light.shadow.dispose();release(scene);renderer.dispose();if(!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
-  return {updateRows,focus,locate,flyStage,reset,replay,zoom,setActive,dispose};
+  return {updateRows,focus,locate,flyStage,reset,replay,zoom,nowLight,setActive,dispose};
 }

@@ -13,17 +13,22 @@ import alpineShade from './assets/alpine-shade.webp';
 import { clamp, ease, lonLat, mix, radius, wrap } from './geodesy.js';
 
 const sources={worldField,alpineField,worldChart,alpineChart,startChart,borders,localBorders,vapour,worldShade,alpineShade};
+const mobile=import.meta.glob('./assets/mobile/*',{query:'?url',import:'default',eager:true});
+const mobilePlates={worldField:'world-field.webp',alpineField:'alpine-field.webp',worldChart:'world-chart.png',
+  alpineChart:'alpine-chart.png',worldShade:'world-shade.webp',alpineShade:'alpine-shade.webp',vapour:'clouds.webp'};
 export const worldBounds=[-180,-90,180,90];
 export const reliefScale=.00145;
 export { meta };
 
 export async function loadAtlas(signal) {
+  const compact=matchMedia('(max-width: 700px), (pointer: coarse)').matches||Boolean(navigator.connection?.saveData);
   const entries=await Promise.all(Object.entries(sources).map(async ([name,url])=>{
     const img=new Image();
-    img.src=url;await img.decode();signal.throwIfAborted();
+    img.src=compact && mobilePlates[name]?mobile[`./assets/mobile/${mobilePlates[name]}`]:url;
+    await img.decode();signal.throwIfAborted();
     return [name,img];
   }));
-  return Object.fromEntries(entries);
+  return {...Object.fromEntries(entries),compact};
 }
 
 export function raster(image) {
@@ -86,5 +91,5 @@ export function terrainField(images,detail) {
     const j=clamp(Math.floor((90-lat)*countries.h/180),0,countries.h-1);
     return meta.countries[countries.bytes[(j*countries.w+i)*4]];
   }
-  return {at,height,cover,country};
+  return {at,height,cover,country,coordinates:lonLat};
 }

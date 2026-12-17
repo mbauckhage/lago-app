@@ -2,6 +2,7 @@ import * as T from 'three';
 import { coursePosition, worldXZ } from './flight-path.js';
 import { unproject } from './illustration.js';
 import { basis, radians, surfacePoint, wrap } from './geodesy.js';
+import { facadeMaterial } from './night-lights.js';
 
 const sites = {
   castle: ['Schloss Rapperswil',[8.8146,47.2281]], palace: ['Bundeshaus',[7.4443,46.9466]],
@@ -48,8 +49,9 @@ function workshop(cellSize = Infinity,kit=null) {
     const root = new T.Group();
     const material=kit?.material??new T.MeshLambertMaterial({flatShading:true}),templates=kit?.templates??new Map();
     for (const {type,items} of batches.values()) {
-      if (!templates.has(type)) templates.set(type,parts[type]());
-      const mesh = new T.InstancedMesh(templates.get(type),material,items.length);
+      const shape=type==='facade'?'box':type;
+      if (!templates.has(shape)) templates.set(shape,parts[shape]());
+      const mesh = new T.InstancedMesh(templates.get(shape),type==='facade'?kit.facade:material,items.length);
       items.forEach(([matrix,color],i) => { mesh.setMatrixAt(i,matrix); mesh.setColorAt(i,new T.Color(color)); });
       mesh.computeBoundingSphere();
       mesh.castShadow=true;
@@ -60,19 +62,19 @@ function workshop(cellSize = Infinity,kit=null) {
   return { base,part,finish };
 }
 
-export function scenery(field,course) {
-  const { base,part,finish } = workshop();
+export function scenery(field,course,night) {
+  const {base,part,finish}=workshop(Infinity,{facade:facadeMaterial(night)});
   const stone = '#e8d9ae', white = '#f2e7cb', tile = '#aa503a', slate = '#53656b', copper = '#71a298';
   const set = (ll,angle,scale=1) => {
     const [x,z] = worldXZ(ll);
     base(x,field.at(x,z),z,angle,scale*.32);
   };
   const house = (x,z,w,h,d,wall,cap) => {
-    part('box',x,0,z,w,h,d,wall);
+    part('facade',x,0,z,w,h,d,wall);
     part('roof',x,h,z,w*1.14,w*.46,d*1.1,cap);
   };
   function tower(x,z,w,h,top,color=tile) {
-    part('box',x,0,z,w,h,w,white);
+    part('facade',x,0,z,w,h,w,white);
     part('box',x,h*.72,z+w*.51,w*.19,h*.15,.025,slate);
     part('spire',x,h,z,w*1.64,top,w*1.64,color);
   }
@@ -94,7 +96,7 @@ export function scenery(field,course) {
   }
   // Federal Palace: domed central block, lantern, colonnade and two parliamentary wings.
   set(sites.palace[1],.15);
-  part('box',0,0,0,1.8,.34,.61,stone);
+  part('facade',0,0,0,1.8,.34,.61,stone);
   for (const x of [-.71,.71]) {
     part('box',x,.34,0,.4,.18,.6,white); part('spire',x,.52,0,.6,.18,.87,copper);
   }
@@ -130,11 +132,11 @@ export function scenery(field,course) {
   return finish();
 }
 
-function closeBuildings(footprints,field) {
-  const vertices=[],colors=[];
+function closeBuildings(footprints,field,night) {
+  const vertices=[],colors=[],uv=[];
   const wall=new T.Color('#e3d3b6'),cap=new T.Color('#aa7864');
   let corners=0;
-  function tri(a,b,c,color) {vertices.push(...a,...b,...c);for(let i=0;i<3;i++) colors.push(color.r,color.g,color.b);}
+  function tri(a,b,c,color,coords=[0,-1,0,-1,0,-1]) {vertices.push(...a,...b,...c);uv.push(...coords);for(let i=0;i<3;i++) colors.push(color.r,color.g,color.b);}
   for(const {rings,h} of footprints) {
     corners+=rings.reduce((sum,r)=>sum+r.length,0);
     if(corners>6500) break;
@@ -148,21 +150,23 @@ function closeBuildings(footprints,field) {
     let offset=0;
     for(const ring of poly) {
       for(let j=0;j<ring.length;j++) {
-        const a=offset+j,b=offset+(j+1)%ring.length;tri(bottom[a],bottom[b],top[b],wall);tri(bottom[a],top[b],top[a],wall);
+        const a=offset+j,b=offset+(j+1)%ring.length,w=Math.hypot(...bottom[a].map((v,i)=>v-bottom[b][i])),hh=h/1000;
+        tri(bottom[a],bottom[b],top[b],wall,[0,0,w,0,w,hh]);tri(bottom[a],top[b],top[a],wall,[0,0,w,hh,0,hh]);
       }
       offset+=ring.length;
     }
     for(const [a,b,c] of T.ShapeUtils.triangulateShape(poly[0],poly.slice(1))) tri(top[a],top[b],top[c],cap);
   }
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.computeVertexNormals();
-  const mesh=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
+  const mesh=new T.Mesh(g,facadeMaterial(night,true));
   mesh.castShadow=true;return mesh;
 }
 
-export function worldSymbols(scene,field,course,invalidate,small) {
+export function worldSymbols(scene,field,course,invalidate,small,night) {
   const root=new T.Group();scene.add(root);
-  const kit={material:new T.MeshLambertMaterial({flatShading:true}),templates:new Map()};
+  const kit={material:new T.MeshLambertMaterial({flatShading:true}),facade:facadeMaterial(night),templates:new Map()};
   const forest=['#406c58','#557b60','#678963','#74986d','#4d785b'];
   const walls=['#e3cfac','#e0c3a0','#ede0bb','#d8b49a'],roofs=['#b67052','#bd795a','#8e8176','#a25e48'];
   const cell=(x,z)=>Math.round(x/.20)+','+Math.round(z/.20), lane=new Set(), cache=new Map();
@@ -199,7 +203,7 @@ export function worldSymbols(scene,field,course,invalidate,small) {
       } else if(!mapped && (zone===6 || (zone===5 && rand()<.025))) {
         if(!stand(lon,lat,rotation+Math.floor(rand()*2)*Math.PI/2)) continue;
         const w=.033+rand()*.043,d=w*(1.1+rand()),h=.035+rand()*.064;
-        batch.part('box',0,0,0,w,h,d,walls[Math.floor(rand()*4)]);
+        batch.part('facade',0,0,0,w,h,d,walls[Math.floor(rand()*4)]);
         batch.part('roof',0,h,0,w*1.1,w*.38,d*1.04,roofs[Math.floor(rand()*4)]);
       }
     }
@@ -211,7 +215,7 @@ export function worldSymbols(scene,field,course,invalidate,small) {
     if(mapped!==footprints || lastRevision!==revision) {
       if(mesh) {scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();mesh=null;}
       mapped=footprints;
-      if(mapped) {mesh=closeBuildings(mapped,field);scene.add(mesh);}
+      if(mapped) {mesh=closeBuildings(mapped,field,night);scene.add(mesh);}
     }
     lastRevision=revision;
     root.visible=range<64;if(!root.visible) return;
@@ -240,7 +244,7 @@ export function worldSymbols(scene,field,course,invalidate,small) {
     if(!incomplete) lastCell=cellKey;
     return built>0;
   }
-  return {update,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();}};
+  return {update,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();kit.facade.dispose();}};
 }
 
 export function vehicles(course, field, groups) {

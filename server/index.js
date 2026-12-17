@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import { setupCarpools } from './carpools.js';
 import { setupCrewScoring } from './crew-scoring.js';
+import { setupRaceWeather } from './race-weather.js';
 import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
@@ -138,7 +139,10 @@ await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
 setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
-if (crewEnabled) setupCrewScoring(app, db, member, error);
+if (crewEnabled) {
+  setupCrewScoring(app, db, member, error);
+  setupRaceWeather(app,member);
+}
 
 app.get('/api/me/groups', async req => {
   const user = await member(req);

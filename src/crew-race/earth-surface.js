@@ -34,7 +34,7 @@ function patchMesh(n,capacity) {
   return {geo,cells};
 }
 
-export function planetSurface(scene,images,invalidate,small,detail,field) {
+export function planetSurface(scene,images,invalidate,small,detail,field,solar,weather) {
   const base=imageTexture(images.worldChart,true), regional=imageTexture(images.alpineChart,true), start=imageTexture(images.startChart,true);
   const world=imageTexture(images.worldField), alps=imageTexture(images.alpineField);
   const shade=imageTexture(images.worldShade), localShade=imageTexture(images.alpineShade);
@@ -42,7 +42,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field) {
   base.wrapS=T.RepeatWrapping;
   const U={earthDEM:{value:world},alpsDEM:{value:alps},region:{value:extent(meta.alps)},alpineMap:{value:regional},
     startMap:{value:start},homeRect:{value:extent(meta.start)},viewRange:{value:200},
-    printShade:{value:shade},localShade:{value:localShade},...detail.uniforms};
+    printShade:{value:shade},localShade:{value:localShade},sunDirection:solar,...weather,...detail.uniforms};
   const tiles=Array.from({length:slots},(_,i)=>{
     const map={value:base}, rect={value:new T.Vector4(500,500,1,1)};
     U[`ink${i}`]=map;U[`rect${i}`]=rect;
@@ -82,7 +82,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field) {
     float edge=min(min(local.x,local.y),min(1.-local.x,1.-local.y));`;
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,U);
-    shader.vertexShader=`attribute vec4 cell; varying vec2 vLL; varying float vHeight; varying float vZone;
+    shader.vertexShader=`attribute vec4 cell; varying vec2 vLL; varying float vHeight; varying float vZone;varying float vSun;uniform vec3 sunDirection;
       uniform vec4 region,extraBounds; uniform sampler2D earthDEM,alpsDEM,extraDEM;uniform float detailMix;
       vec3 field(sampler2D tex,vec2 uv) {vec2 sz=vec2(textureSize(tex,0));return texture2D(tex,(uv*(sz-1.)+.5)/sz).rgb;}
       vec2 dataAt(vec2 ll) {
@@ -106,6 +106,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field) {
         float c=cos(rad.y),s=sin(rad.y),cl=cos(rad.x),sl=sin(rad.x);
         float dp=radians(ll.y-${parallel}),halfSin=sin(rad.x*.5),haversine=2.*halfSin*halfSin;
         vec3 up=normalize(vec3(c*sl,cos(dp)-${cp}*c*haversine,-sin(dp)-${sp}*c*haversine));
+        vSun=dot(up,sunDirection);
         vec3 east=vec3(cl,-${cp}*sl,-${sp}*sl),north=cross(up,east);
         vec2 data=dataAt(ll);vHeight=data.x;vZone=data.y;
         float dh=max(.004,cell.z/${small?18:24}.);
@@ -119,7 +120,8 @@ export function planetSurface(scene,images,invalidate,small,detail,field) {
     const detailUniforms=tiles.map((_,i)=>`uniform sampler2D ink${i};uniform vec4 rect${i};`).join('\n');
     const sampleDetail=tiles.map((_,i)=>`vec2 a${i}=(ll-rect${i}.xy)/rect${i}.zw;
       if(all(greaterThanEqual(a${i},vec2(0.))) && all(lessThan(a${i},vec2(1.)))) col=texture2D(ink${i},a${i}).rgb;`).join('\n');
-    shader.fragmentShader=`varying vec2 vLL;varying float vHeight;varying float vZone;
+    shader.fragmentShader=`varying vec2 vLL;varying float vHeight;varying float vZone;varying float vSun;
+      uniform vec4 wxRect;uniform sampler2D localWet,localCloud,earthDEM,alpsDEM;
       uniform vec4 region,homeRect,inkBounds;uniform sampler2D alpineMap,startMap,globalInk,printShade,localShade;uniform float viewRange;
       ${detailUniforms}
       float inkLine(float value,float weight) {
@@ -147,6 +149,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field) {
           }
         }
         bool water=col.b>col.r*1.35 && col.g>col.r*1.35;
+        vec3 chartColour=col;
         vec2 km=vec2(ll.x*111.2*cos(radians(ll.y)),ll.y*111.2);
         if(!water) {
           float etched=texture2D(printShade,atlasUV).r;
@@ -163,7 +166,28 @@ export function planetSurface(scene,images,invalidate,small,detail,field) {
         }
         float grid=max(inkLine(ll.x/15.,.8),inkLine(ll.y/15.,.8));
         col=mix(col,vec3(.8,.86,.72),grid*.12*smoothstep(1800.,6000.,viewRange));
-        diffuseColor.rgb*=col;`);
+        vec2 wxUV=(ll-wxRect.xy)/wxRect.zw;
+        if(all(greaterThanEqual(wxUV,vec2(0.))) && all(lessThanEqual(wxUV,vec2(1.)))) {
+          vec4 wet=texture2D(localWet,wxUV),sky=texture2D(localCloud,wxUV);
+          col*=1.-.13*wet.r-.12*sky.r*sky.a;
+          if(!water) col=mix(col,vec3(.8,.87,.88),.17*wet.g);
+        }
+        diffuseColor.rgb*=col;`)
+      .replace('#include <opaque_fragment>',`float night=1.-smoothstep(-.12,.04,vSun);
+        if(night>0.) {
+        float paved=1.-smoothstep(.008,.055,distance(chartColour,vec3(.738,.672,.474)));
+        float landCode=edge>0.?texture2D(alpsDEM,local).b*255.:texture2D(earthDEM,atlasUV).b*255.;
+        float built=max(1.-smoothstep(.12,.48,abs(landCode-6.)),1.-smoothstep(.01,.07,distance(chartColour,vec3(.651,.468,.356))));
+        vec2 block=mat2(.91,.42,-.42,.91)*km*7.7;
+        float lit=step(.24,fract(sin(dot(mod(floor(block),4096.),vec2(23.19,63.73)))*43758.54));
+        float dots=exp(-19.*dot(fract(block)-.5,fract(block)-.5))*lit;
+        float aggregate=smoothstep(.22,1.1,max(fwidth(block.x),fwidth(block.y)));
+        float towns=built*mix(dots,.23,aggregate)*mix(.15,1.,smoothstep(3.,35.,viewRange));
+        outgoingLight*=mix(vec3(1.),vec3(.28,.43,.70),night);
+        outgoingLight+=night*(diffuseColor.rgb*vec3(.018,.035,.065)+vec3(1.,.51,.17)*
+          (towns*.95+(water?0.:paved*(.018+.43*built))));
+        }
+        #include <opaque_fragment>`);
   };
   const capacity=490, grid=small?18:24, {geo,cells}=patchMesh(grid,capacity);
   const mesh=new T.Mesh(geo,material);mesh.frustumCulled=false;mesh.receiveShadow=true;scene.add(mesh);

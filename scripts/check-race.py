@@ -71,12 +71,18 @@ def main():
         atlas = desktop.locator(".flight")
         desktop.wait_for_selector('[data-phase="orbit"]')
         capture(desktop,"01-orbit")
-        phases, stops, regions, landmarks = [], [], set(), set()
+        phases, stops, regions, landmarks, sunlight = [], [], set(), set(), set()
         first = time.monotonic()
         bend_entry=False
         while time.monotonic()-first < 330:
-            phase, place, riders, sight = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('h3')?.textContent,
-              [...el.querySelectorAll('.occupants span')].map(n=>n.textContent.split(' · ')[0]),el.dataset.landmark]""")
+            phase, place, riders, sight, solar_phase, altitude = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('h3')?.textContent,
+              [...el.querySelectorAll('.occupants span')].map(n=>n.textContent.split(' · ')[0]),el.dataset.landmark,
+              Number(el.dataset.solarPhase),Number(el.dataset.sunElevation)]""")
+            if not phases: assert solar_phase<.04,(phase,solar_phase)
+            if phase=="course" and (altitude>9 or altitude<-12):
+                shot="daylight" if altitude>9 else "night"
+                if shot not in sunlight:
+                    sunlight.add(shot);capture(desktop,"sun-"+shot)
             if not phases or phase != phases[-1]:
                 phases.append(phase)
                 if phase == "arrival":
@@ -98,6 +104,9 @@ def main():
                     if sight=="Bundeshaus" and sight not in landmarks: capture(desktop,"03a-landmark")
                     landmarks.add(sight)
             if phase == "overview":
+                assert solar_phase==0 and sunlight=={"daylight","night"},(solar_phase,sunlight)
+                assert atlas.locator("time").inner_text()==desktop.evaluate("""new Intl.DateTimeFormat('en-GB',{
+                  timeZone:'Europe/Zurich',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(Date.now())""")
                 break
             desktop.wait_for_timeout(160)
         assert phases[:3] == ["orbit","arrival","course"] and phases[-2:] == ["pullback","overview"], phases

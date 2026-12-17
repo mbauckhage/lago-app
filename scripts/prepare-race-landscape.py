@@ -2,6 +2,7 @@
 
 Python 3: numpy, Pillow, rasterio, certifi, mapbox-vector-tile. No reflectance bands or photographs are read.
 """
+import argparse
 import gzip
 import io
 import json
@@ -220,7 +221,28 @@ def clouds():
     Image.fromarray((density*255).astype("uint8")).save(OUT/"clouds.webp",quality=83)
 
 
+def mobile_plates():
+    dest=OUT/"mobile"
+    dest.mkdir(exist_ok=True)
+    for region in ("world","alpine"):
+        # Sample endpoints exactly. Filtering the two packed height bytes
+        # separately corrupts elevations at byte boundaries and mixes land classes.
+        field=np.asarray(Image.open(OUT/f"{region}-field.png").convert("RGB"))[::2,::2]
+        Image.fromarray(field).save(dest/f"{region}-field.webp",lossless=True,method=6)
+        chart=Image.open(OUT/f"{region}-chart.png")
+        chart.resize((chart.width//2,chart.height//2),Image.Resampling.NEAREST).save(dest/f"{region}-chart.png",optimize=True)
+        shade=Image.open(OUT/f"{region}-shade.webp")
+        shade.resize((field.shape[1],field.shape[0]),Image.Resampling.LANCZOS).save(dest/f"{region}-shade.webp",quality=82)
+    vapour=Image.open(OUT/"clouds.webp")
+    vapour.resize((vapour.width//2,vapour.height//2),Image.Resampling.LANCZOS).save(dest/"clouds.webp",quality=82)
+
+
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mobile-only",action="store_true",help="derive phone textures locally from the checked-in full-size plates")
+    if parser.parse_args().mobile_only:
+        mobile_plates()
+        return
     OUT.mkdir(exist_ok=True)
     rivers,borders,lakes=geo("rivers_lake_centerlines"),geo("admin_0_boundary_lines_land"),geo("lakes")
     world=land_classes()
@@ -251,6 +273,7 @@ def main():
         home.save(OUT/"start-chart.png",optimize=True)
     meta=dict(alps=ALPS,detail=DETAIL,cols=NX,rows=NY,start=NEAR,countries=countries())
     clouds()
+    mobile_plates()
     (OUT/"atlas.json").write_text(json.dumps(meta,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
     print("Schematic plates ready.",flush=True)
 

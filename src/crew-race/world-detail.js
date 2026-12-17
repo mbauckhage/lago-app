@@ -7,7 +7,7 @@ export function worldDetail(invalidate) {
   const uniforms={globalInk:{value:null},inkBounds:{value:none()},extraDEM:{value:null},extraBounds:{value:none()},detailMix:{value:0}};
   const current={},wanted={},failed=new Map();
   let offlineOnly=Boolean(navigator.connection?.saveData)||typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined';
-  let worker,busy=false,timer,dead=false,height,blend=0,revision=0,runningKey,footprints;
+  let worker,busy=false,timer,dead=false,height,blend=0,revision=0,runningKey,footprints,labels=[];
   function job(kind,z,lon,lat) {
     const n=2**z,x=Math.floor((lon+180)/360*n-.5),y=clamp(Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)*n/2-.5),0,n-2);
     return {kind,z,x,y,key:`${kind}/${z}/${x}/${y}`};
@@ -31,6 +31,7 @@ export function worldDetail(invalidate) {
             uniforms.globalInk.value?.image?.close?.();uniforms.globalInk.value?.dispose();
             uniforms.globalInk.value=imageTexture(data.bitmap,true);uniforms.inkBounds.value.set(...data.rect);
             footprints=data.buildings.length?data.buildings:null;
+            labels=data.labels;
           } else {
             const overlap=height && Math.abs(data.rect[0]-height.rect[0])<data.rect[2] && Math.abs(data.rect[1]-height.rect[1])<data.rect[3];
             height=data;blend=overlap?blend:0;
@@ -77,6 +78,7 @@ export function worldDetail(invalidate) {
   }
   return {uniforms,update,tick,elevation,hasHeight:()=>Boolean(height),get revision(){return revision;},
     get footprints(){return wanted.ink?.key===current.ink?footprints:null;},
+    get labels(){return wanted.ink?.key===current.ink?labels:[];},
     get status(){return offlineOnly||[wanted.height,wanted.ink].some(r=>r&&failed.has(r.key))?'Offline-Atlas':busy?'Kartendetails laden …':'';},dispose(){
     dead=true;clearTimeout(timer);worker?.terminate();uniforms.globalInk.value?.image?.close?.();
     uniforms.globalInk.value?.dispose();uniforms.extraDEM.value?.dispose();

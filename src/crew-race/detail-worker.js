@@ -67,7 +67,21 @@ function inkTile(tile,z,x,y) {
       }
     }
   }
-  return {bitmap:c.transferToImageBitmap(),buildings};
+  const labels=[];
+  for(const [layer,type] of [['place','place'],['mountain_peak','peak'],['water_name','water'],['waterway','river'],['poi','site'],['transportation_name','street']]) {
+    if(type==='street' && z<14) continue;
+    const l=tile.layers[layer];if(!l) continue;
+    let count=0;
+    for(let i=0;i<l.length&&count<55;i++) {
+      const f=l.feature(i),p=f.properties,name=p['name:de']||p.name;
+      if(!name||name.length>70 || (layer==='poi'&&!['attraction','castle','museum','viewpoint','place_of_worship','monument'].includes(p.class))) continue;
+      const line=f.loadGeometry()[0];if(!line?.length) continue;
+      const pt=line[Math.floor(line.length/2)],u=pt.x*factor/f.extent-ox,v=pt.y*factor/f.extent-oy;
+      if(u<0||u>=1||v<0||v>=1) continue;
+      labels.push({name,lon:(x+u)/n*360-180,lat:latitude((y+v)/n),type,level:type==='street'?5:4,priority:type==='street'?38:55,elevation:Number(p.ele)||0});count++;
+    }
+  }
+  return {bitmap:c.transferToImageBitmap(),buildings,labels};
 }
 async function tile(kind,z,x,y) {
   const n=2**z,col=((x%n)+n)%n,key=`${kind}/${z}/${col}/${y}`;
@@ -84,14 +98,14 @@ const latitude=v=>Math.atan(Math.sinh(Math.PI*(1-2*v)))*180/Math.PI;
 self.onmessage=async({data:{kind,z,x,y,key}})=>{
   try {
     const side=kind==='ink'?640:256,n=2**z,c=new OffscreenCanvas(2*side,2*side);
-    const ctx=c.getContext('2d',{willReadFrequently:kind==='height'}),buildings=[];
+    const ctx=c.getContext('2d',{willReadFrequently:kind==='height'}),buildings=[],labels=[];
     for(let j=0;j<2;j++) {
       const row=await Promise.all([tile(kind,z,x,y+j),tile(kind,z,x+1,y+j)]);
-      row.forEach((entry,i)=>{ctx.drawImage(entry.bitmap,i*side,j*side);if(entry.buildings) buildings.push(...entry.buildings);});
+      row.forEach((entry,i)=>{ctx.drawImage(entry.bitmap,i*side,j*side);if(entry.buildings) buildings.push(...entry.buildings);if(entry.labels) labels.push(...entry.labels);});
     }
     if(kind==='ink') {
       const bitmap=await createImageBitmap(c,{imageOrientation:'flipY',premultiplyAlpha:'none'});
-      self.postMessage({kind,key,bitmap,buildings,rect:[x/n,y/n,2/n,2/n]},[bitmap]);return;
+      self.postMessage({kind,key,bitmap,buildings,labels,rect:[x/n,y/n,2/n,2/n]},[bitmap]);return;
     }
     const w=2*side,src=ctx.getImageData(0,0,w,w).data,bytes=new Uint8Array(w*w*4);
     const south=latitude((y+2)/n),north=latitude(y/n);

@@ -32,6 +32,13 @@ const coordinate = computed(()=>{
   const [x,y]=view.value.ll;
   return `${Math.abs(y).toFixed(3)}° ${y>=0?'N':'S'}  /  ${Math.abs(x).toFixed(3)}° ${x>=0?'E':'W'}`;
 });
+const displayTime=new Intl.DateTimeFormat('de-CH',{timeZone:'Europe/Zurich',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const issued=t=>Number.isFinite(t)?displayTime.format(t):'–';
+const weatherText=computed(()=>{
+  const w=view.value.weather;if(!w) return 'Wetter wird geladen …';
+  const s=w.sample;
+  return w.label+(s?.poh>=80?` · ${s.poh} %`:'')+(s?.temperature!=null?` · ${Math.round(s.temperature)}°`:'');
+});
 const atlasPlaces=[
   ['Rapperswil · Start / Ziel',8.815,47.226,4],['Sent · Wendepunkt',10.336,46.817,5],
   ['Rheintal · Vaduz',9.52,47.14,16],['Genfersee · Évian',6.59,46.40,19],
@@ -40,6 +47,7 @@ const atlasPlaces=[
   ['Weltkugel',8.22,46.82,18000]
 ];
 function goPlace(event,entry) {scene.locate(...entry.slice(1));event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
+function weatherPlace(event,r) {scene.locate(r.lon,r.lat,9,r.name);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 
 function focus(id) {
   if (scene) scene.focus(id);
@@ -88,7 +96,9 @@ defineExpose({ focus });
 
 <template>
   <div class="flight" :class="{ space: ['loading','orbit'].includes(view.kind) }" :data-phase="view.kind"
-    :data-progress="view.courseProgress" :data-course-km="view.courseKm" :data-heading="view.heading" :data-clearance="view.agl" :data-distance="view.range" :data-country="view.country" :data-landmark="view.landmark">
+    :data-progress="view.courseProgress" :data-course-km="view.courseKm" :data-heading="view.heading" :data-clearance="view.agl" :data-distance="view.range" :data-country="view.country" :data-landmark="view.landmark"
+    :data-solar-time="view.solarTime" :data-solar-phase="view.solarPhase" :data-sun-elevation="view.sunAltitude"
+    :data-weather="view.weather?.label" :data-night="view.night">
     <div ref="surface" class="gesture-surface" @pointerdown.capture="startTap" @pointermove.capture="moveTap"
       @pointerup.capture="finishTap" @pointercancel="tap=null">
       <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
@@ -103,6 +113,23 @@ defineExpose({ focus });
     <div class="mast">
       <div class="eyebrow"><span class="swiss" aria-hidden="true">+</span> Rennatlas <i></i> {{ season }}</div>
       <h2>Tour de Suisse</h2>
+      <div v-if="ready && view.solarTime" class="sky-readout">
+        <div class="clock-line"><span aria-hidden="true">{{ view.night>.65?'☾':'☀' }}</span>
+          <time>{{ view.solarTime }}</time><small>CH · {{ view.solarMode==='tour'?'Sonnenlauf':view.solarMode==='held'?'Lichtpause':'Ortszeit' }}</small>
+          <button v-if="view.solarMode==='held'" type="button" @click="scene.nowLight()">Jetzt</button>
+        </div>
+        <details class="weather-pop" name="race-atlas-panel"><summary class="weather-line"><small>Wetter jetzt</small> {{ weatherText }}<span v-if="view.weather?.stale"> · verzögert</span><span aria-hidden="true">⌄</span></summary>
+          <div class="weather-card">
+            <strong>Wetterregionen</strong>
+            <p>MeteoSchweiz · Ortsprognose {{ issued(view.weather?.issuedAt) }} · Radar {{ view.weather?.radarTime?issued(view.weather.radarTime):'nicht verfügbar' }}.
+              <template v-if="view.weather?.sample?.radar || view.weather?.sample?.forecast">Niederschlag hier: {{ view.weather.sample.radar?'Radar':'Ortsprognose' }}.</template>
+              Das Wetter bleibt aktuell, auch während des Sonnenlaufs.</p>
+            <button v-for="r in view.weather?.regions" :key="r.name" type="button" :aria-label="`Wetter in ${r.name} zeigen`" @click="weatherPlace($event,r)">
+              <span>{{ r.name }}</span><span>{{ r.condition }}<template v-if="r.temperature!==null"> · {{ Math.round(r.temperature) }}°</template></span>
+            </button>
+          </div>
+        </details>
+      </div>
     </div>
     <div v-if="!ready" class="loading" role="status">Das Schweizer Relief wird aufgebaut …</div>
     <template v-else>
@@ -121,15 +148,20 @@ defineExpose({ focus });
           <i :style="{width:`${view.scale.width}px`}"></i> {{ view.scale.label }}
         </div>
         <div v-if="view.heading!==undefined" class="course-bearing">Kurs {{ String(Math.round(view.heading)%360).padStart(3,'0') }}°</div>
-        <details class="credits places">
+        <details class="credits places" name="race-atlas-panel">
           <summary>Atlasorte</summary>
           <div><button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
             <button type="button" @click="scene.flyStage('Sent'); $event.currentTarget.closest('details').open=false">Wendekurve abfliegen</button></div>
         </details>
-        <details class="credits">
+        <details class="credits" name="race-atlas-panel">
           <summary>Kartendaten</summary>
-          <div>Relief: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen und Datenpartner</a>.
-            Kartografie: Natural Earth; BFS / GEOSTAT. Landbedeckung: MODIS MCD12Q1 / NASA GIBS und
+          <div><strong>Wetter · Quelle: MeteoSchweiz</strong><br>
+            <a href="https://opendatadocs.meteoswiss.ch/e-forecast-data/e4-local-forecast-data" target="_blank" rel="noreferrer">Ortsprognose</a>: Lauf {{ issued(view.weather?.issuedAt) }} Uhr.
+            Niederschlagsradar: {{ view.weather?.radarTime?issued(view.weather.radarTime)+' Uhr':'nicht verfügbar' }}. {{ view.weather?.hailStatus==='off-season'?'Hagelradar nur April–September.':view.weather?.hailTime?`Hagelradar: ${issued(view.weather.hailTime)} Uhr (Anzeige ab 80 % Wahrscheinlichkeit).`:'Kein aktueller Hagelscan verfügbar.' }}
+            {{ view.weather?.stale?'Abruf verzögert; nur zeitlich gültige Daten werden gezeigt.':'' }}
+            Das Wetter bleibt aktuell; nur das Licht durchläuft 24 Stunden.<br>
+            Relief: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen und Datenpartner</a>.
+            Namen: ©swisstopo (swissNAMES3D), Natural Earth. Kartografie: Natural Earth; BFS / GEOSTAT. Landbedeckung: MODIS MCD12Q1 / NASA GIBS und
             <a href="https://doi.org/10.5281/zenodo.7254221" target="_blank" rel="noreferrer">© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium</a>.
             Strassen und Gebäude: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>,
             <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a>,
@@ -137,7 +169,7 @@ defineExpose({ focus });
             {{ view.detailStatus }}</div>
         </details>
       </aside>
-      <span v-for="label in view.labels" :key="label.name" class="landmark-label" aria-hidden="true"
+      <span v-for="label in view.labels" :key="label.key" class="atlas-label" :class="`atlas-label-${label.type}`" :data-kind="label.type" aria-hidden="true"
         :style="{left:`${label.x}px`,top:`${label.y}px`}">{{ label.name }}</span>
       <div class="instruments">
         <div class="caption">
@@ -167,7 +199,7 @@ defineExpose({ focus });
 </template>
 
 <style scoped>
-.flight { position:absolute; inset:0; overflow:hidden; isolation:isolate; color:#f9f4e4; background:radial-gradient(ellipse at 60% 19%,#879c9c 0,#475f67 42%,#1b303e 100%); }
+.flight { position:absolute; inset:0; overflow:hidden; isolation:isolate; container-type:size; color:#f9f4e4; background:radial-gradient(ellipse at 60% 19%,#879c9c 0,#475f67 42%,#1b303e 100%); }
 .flight.space { background:radial-gradient(ellipse at 68% 63%,#152a3a,#040b15 70%); }
 .gesture-surface,.viewport,.mist,.vignette { position:absolute; inset:0; width:100%; height:100%; }
 .gesture-surface { touch-action:none; }
@@ -183,6 +215,20 @@ defineExpose({ focus });
 .eyebrow i { display:inline-block; width:1.4rem; height:1px; background:#e2c29a; }
 .swiss { background:#be5945; color:white; width:1.03rem; height:1.03rem; display:grid; place-items:center; font:bold 1rem/1 system-ui; letter-spacing:0; }
 .mast h2,.caption h3 { margin:.25rem 0 0; font:normal clamp(1.7rem,3.8vw,3.65rem)/1 Georgia,'Times New Roman',serif; letter-spacing:-.043em; }
+.sky-readout { margin-top:.48rem; max-width:32ch; color:#f6f3e5; text-shadow:0 1px 5px #0a1a22; }
+.clock-line,.weather-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:.3rem; }
+.clock-line time { font:700 .95rem ui-monospace,monospace; }
+.sky-readout small { font:650 .61rem ui-monospace,monospace; text-transform:uppercase; letter-spacing:.06em; }
+.weather-line { margin-top:.15rem; font-size:.75rem; font-weight:600; }
+.weather-pop { position:relative; pointer-events:auto; }.weather-pop summary { cursor:pointer; padding-block:.28rem; width:fit-content; }
+.weather-card { position:absolute; z-index:4; inset:100% auto auto 0; width:min(17rem,calc(100vw - 5.3rem)); max-height:50dvh; overflow:auto;
+  background:#152e38; color:#f8f6e8; border:1px solid #718a88; border-radius:.3rem; padding:.65rem; font-size:.75rem; text-shadow:none; }
+.weather-card,.credits div { overscroll-behavior:contain; }
+.weather-card p { margin:.3rem 0; color:#d5e0dc; font-size:.67rem; line-height:1.45; }
+.weather-card button { width:100%; min-height:36px; display:flex; align-items:center; justify-content:space-between; gap:.3rem; border-top:1px solid #78918d4d; text-align:left; }
+.weather-card button:hover,.weather-card button:focus-visible { background:#294652; }
+.mast:has(.weather-pop[open]) { z-index:5; }
+.clock-line button { pointer-events:auto; text-decoration:underline; padding:.25rem .4rem; font-size:.72rem; }
 .loading { inset:48% 1rem auto; text-align:center; font:.82rem ui-monospace,monospace; }
 .locator { z-index:2; top:1.1rem; right:clamp(.85rem,2.4vw,2.25rem); width:clamp(7.7rem,15vw,12.5rem); background:#132a33e8; border:1px solid #c9dbc64d; border-radius:.3rem; padding:.65rem .8rem .27rem; }
 .locator-title { justify-content:space-between; color:#d5ddc9; font-size:.58rem; }
@@ -191,7 +237,7 @@ defineExpose({ focus });
 .map-scale i { height:4px; border:1px solid #c3d1c6; border-top:0; }
 .credits { position:relative; font-size:.62rem; color:#c2d7d4; }
 .credits summary { cursor:pointer; padding:.18rem 0 .22rem; }
-.credits div { position:absolute; right:-.8rem; top:100%; z-index:2; width:min(16rem,70vw); padding:.75rem; background:#152e38; border:1px solid #597076; line-height:1.5; border-radius:.25rem; }
+.credits div { position:absolute; right:-.8rem; top:100%; z-index:2; width:min(16rem,70vw); max-height:52dvh; overflow:auto; padding:.75rem; background:#152e38; border:1px solid #597076; line-height:1.5; border-radius:.25rem; }
 .credits a { text-decoration:underline; }
 .course-bearing { margin:.3rem 0; color:#f0d7ac; font:.6rem ui-monospace,monospace; text-transform:uppercase; }
 .places div { display:grid; padding:.3rem; max-height:54dvh; overflow:auto; }
@@ -202,7 +248,11 @@ defineExpose({ focus });
 .pin::after { content:''; position:absolute; left:50%; top:100%; height:var(--stem); width:2px; background:var(--rider); pointer-events:none; }
 .pin b { padding:.15rem .3rem; background:var(--rider); color:#172d32; border-radius:2px; }
 .pin span { max-width:9rem; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.landmark-label { position:absolute; pointer-events:none; transform:translateX(-50%); color:#fff9df; padding:.1rem .24rem; background:#24332f94; font:italic .77rem/1.1 Georgia,serif; white-space:nowrap; }
+.atlas-label { position:absolute; pointer-events:none; transform:translateX(-50%); color:#fff9e6; padding:.08rem .23rem; background:#1b3035a8; font:600 .72rem/1.1 system-ui,sans-serif; text-shadow:0 1px 3px #102127; white-space:nowrap; }
+.atlas-label-water,.atlas-label-river { color:#c6f5f6; font:italic .77rem/1.1 Georgia,serif; }
+.atlas-label-peak,.atlas-label-pass { color:#f1e7c7; }.atlas-label-peak::before { content:'▴ '; }
+.atlas-label-site,.atlas-label-land { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
+.atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .instruments { inset:auto clamp(.9rem,3.2vw,3rem) calc(5.2rem + env(safe-area-inset-bottom,0px)); display:flex; align-items:end; justify-content:space-between; gap:.75rem; pointer-events:none; }
 .caption { min-width:0; text-shadow:0 1px 8px #091c26; }
 .phase { color:#ffe2ae; font-size:.66rem; }
@@ -222,14 +272,30 @@ defineExpose({ focus });
 .nav { display:flex; overflow:hidden; }.nav button { width:42px; height:40px; font-size:1.25rem; }
 .nav button+button { border-left:1px solid #c7d9d13b; }.nav svg { width:1.15rem; display:inline; }
 .tools button:hover,.pin:hover { background:#34515b; }
-@media(max-width:600px) {
+@media(max-width:600px), (pointer:coarse) and (max-height:520px) {
   .mast { left:4.3rem; top:1rem; }.mast h2 { font-size:1.58rem; }.eyebrow { font-size:.53rem; gap:.31rem; }.eyebrow i { width:.67rem; }
+  .sky-readout { max-width:calc(100vw - 12.2rem); margin-top:.3rem; }.sky-readout small { font-size:.51rem; }.clock-line time { font-size:.8rem; }.weather-line { font-size:.65rem; }
+  .weather-pop summary,.weather-card button,.places button { min-height:44px; }
+  .locator summary { min-height:44px; align-content:center; }.locator .places button { min-height:44px; }
   .locator { width:6.25rem; top:.85rem; right:.7rem; padding:.45rem .45rem .1rem; }.locator-title { font-size:.48rem; }.credits { font-size:.56rem; }
   .instruments { inset-inline:.85rem; bottom:calc(4.95rem + env(safe-area-inset-bottom,0px)); gap:.4rem; }.coordinates { font-size:.51rem; letter-spacing:.08em; }
   .caption h3 { font-size:clamp(1.55rem,7.5vw,2.1rem); }.caption p { font-size:.72rem; }.tour { font-size:.69rem; padding:.32rem .48rem; min-height:44px; }.nav button { width:43px; height:44px; }
   .pin { font-size:.63rem; }.pin span { max-width:5.8rem; }
+  .atlas-label { font-size:.66rem; }
 }
 @media(max-height:520px) {
   .locator { width:6rem; top:.55rem; }.instruments { bottom:4.3rem; }.caption h3,.mast h2 { font-size:1.5rem; }.coordinates,.timeline { display:none; }
+  .weather-card { max-height:min(46dvh,calc(100cqh - 13rem)); }
+  .locator .credits div { max-height:min(45dvh,calc(100cqh - 12rem)); }
+}
+@media(pointer:coarse) and (max-height:520px) {
+  .locator { width:9.25rem; display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); align-items:center; gap:0 .25rem; }
+  .locator-title,.locator svg { grid-column:1/-1; }.locator svg { max-height:2.6rem; }.course-bearing { margin:.1rem 0; }
+  .locator .places div { right:-4.3rem; }.course-bearing { text-align:right; }
+}
+@media(pointer:coarse) and (min-width:540px) and (max-height:520px) {
+  .mast:has(.weather-pop[open]) { bottom:calc(4.5rem + env(safe-area-inset-bottom,0px)); }
+  .weather-pop[open] { position:static; }
+  .weather-card { inset:0 auto 0 calc(100% + .65rem); max-height:none; width:min(17rem,34vw); }
 }
 </style>

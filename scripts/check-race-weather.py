@@ -1,0 +1,141 @@
+"""Mobile stress/rare-condition checks for the real race renderer using explicitly synthetic provider responses."""
+import argparse
+import base64
+import statistics
+from datetime import datetime,timedelta,timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence",type=Path)
+    args=parser.parse_args()
+    if args.evidence: args.evidence.mkdir(exist_ok=True,parents=True)
+    url="http://127.0.0.1:5183/?view=race"
+    initial=datetime(2026,7,12,21,0,tzinfo=timezone.utc)
+    stamp=int(initial.timestamp()*1000)
+    def encoded(v):return base64.b64encode(v).decode()
+    def forecast():
+        frame=bytearray()
+        for j in range(76):
+            for i in range(122):
+                x,y=5.84+i*.04,45.68+j*.03
+                if x<6.9: values=[28,98,28,5,0,124]
+                elif x>9.6: values=[19,86,80,63,38,103]
+                elif x<8 and y<46.32: values=[18,82,91,68,31,112]
+                elif y<46.32: values=[24,91,97,90,64,142]
+                else: values=[17,74,85,55,47,131]
+                frame.extend(values)
+        return dict(version=1,start=stamp,issuedAt=stamp,hours=4,pointCount=5,usedPoints=5,values=encoded(frame*4))
+    f=forecast()
+    # This positive POH fixture is exclusively for the test browser. No fixture
+    # endpoint or weather override exists in the app or the local demo middleware.
+    def radar_grid(value):
+        x,y=8.951,46.006;p=(y*3600-169028.66)/10000;l=(x*3600-26782.5)/10000
+        east=2600072.37+211455.93*l-10938.51*l*p-.36*l*p*p-44.54*l**3
+        north=1200147.07+308807.95*p+3745.25*l*l+76.63*p*p-194.56*l*l*p+119.79*p**3
+        return dict(time=stamp,step=1000,west=int(east)-12000,north=int(north)+12000,width=24,height=24,values=encoded(bytes([value])*576))
+    radar=dict(version=1,rain=radar_grid(69),hail=radar_grid(93),hailStatus="available",rainStatus="available")
+    with sync_playwright() as pw:
+        b=pw.chromium.launch(channel="chromium")
+        ctx=b.new_context(**pw.devices["Pixel 7"]);page=ctx.new_page()
+        page.clock.set_fixed_time(initial)
+        errors=[];images=[];page.on("pageerror",lambda e: errors.append(str(e)))
+        page.on("request",lambda r:images.append(urlsplit(r.url).path) if r.resource_type=="image" else None)
+        page.on("console",lambda m:errors.append(m.text) if m.type=="error" else None)
+        page.route("**/api/race/weather/forecast",lambda r:r.fulfill(json=f))
+        page.route("**/api/race/weather/radar",lambda r:r.fulfill(json=radar))
+        page.add_init_script("""window.wetPoints=0;window.frames=[];const proto=WebGL2RenderingContext.prototype,bound=new WeakMap();
+          const inst=proto.drawArraysInstanced,clear=proto.clear,bind=proto.bindFramebuffer;
+          proto.bindFramebuffer=function(t,fb){if(t===this.FRAMEBUFFER||t===this.DRAW_FRAMEBUFFER)bound.set(this,fb);return bind.apply(this,arguments)};
+          proto.drawArraysInstanced=function(mode,start,count,instances){if(mode===this.POINTS && instances>0)window.wetPoints++;return inst.apply(this,arguments)};
+          proto.clear=function(){if(this.canvas.matches?.('.viewport')&&!bound.get(this))window.frames.push(performance.now());return clear.apply(this,arguments)};
+        """)
+        page.goto(url,wait_until="networkidle")
+        page.get_by_role("button",name="Flug überspringen").tap()
+        page.wait_for_selector('[data-phase="overview"]')
+        wide=page.locator(".atlas-label").count();assert wide<=6,wide
+        def place(name,expected,record=True):
+            page.locator("summary.weather-line").tap()
+            page.get_by_role("button",name=f"Wetter in {name} zeigen").tap()
+            page.wait_for_selector(f'[data-weather="{expected}"]')
+            page.wait_for_timeout(400)
+            assert page.locator(".caption h3").inner_text()==name
+            if record and args.evidence: page.screenshot(path=args.evidence/f"fixture-{name}.jpg",quality=82,scale="css")
+        for name,expected in [("Genève","Nebel"),("Scuol","Schnee"),("Zermatt","Schneeregen"),("Rapperswil","Regen"),("Lugano","Hagelsignal")]:
+            place(name,expected)
+        assert page.evaluate("window.wetPoints>0"),"No instanced precipitation draw reached WebGL"
+        assert page.evaluate("Number(document.querySelector('.flight').dataset.night)>.6")
+        first=page.evaluate("window.frames.length")
+        cdp=ctx.new_cdp_session(page)
+        for a,z in [(24,95),(26,88),(80,28),(24,94)]:
+            for i in range(30):
+                gap=a+(z-a)*i/29
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchMove" if i else "touchStart","touchPoints":[
+                    {"x":190-gap,"y":405+i*.15,"id":1},{"x":190+gap,"y":405+i*.15,"id":2}]})
+                page.wait_for_timeout(14)
+            cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+        times=page.evaluate("(i)=>window.frames.slice(i)",first)
+        ms=[v-u for u,v in zip(times,times[1:]) if v>u];assert len(ms)>60
+        assert page.evaluate("document.documentElement.scrollWidth===innerWidth")
+        close=page.locator(".atlas-label").count();assert close<=15
+        w,h=page.locator("canvas.viewport").evaluate("c=>[c.width,c.height]");assert w*h<=1355000
+        assert any(p.endswith('/mobile/alpine-field.webp') for p in images) and not any(p.endswith('/alpine-field.png') for p in images),images
+        if args.evidence: page.screenshot(path=args.evidence/"fixture-hail-close.jpg",quality=86,scale="css")
+        metrics={"fixture":"summer hail, overcast, lit streets","phone":"Pixel 7 emulation","meanPinchFPS":round(1000/statistics.mean(ms),1),
+                 "pinchP95FrameMs":round(sorted(ms)[int(.95*(len(ms)-1))],1),"maxFrameMs":round(max(ms),1),"canvasPixels":w*h,
+                 "labelCounts":[wide,close],"precipitationDraws":page.evaluate("window.wetPoints")}
+        page.locator(".places summary").tap()
+        page.get_by_role("button",name="Wendekurve abfliegen").tap()
+        page.wait_for_selector('[data-phase="course"]')
+        start=page.evaluate("window.frames.length");page.wait_for_timeout(4400)
+        times=page.evaluate("i=>window.frames.slice(i)",start)
+        assert len(times)>25 and float(page.locator(".flight").get_attribute("data-solar-phase"))>0
+        metrics["snowyFlightFPS"]=round(1000*(len(times)-1)/(times[-1]-times[0]),1)
+        print(metrics,flush=True)
+        if args.evidence: page.screenshot(path=args.evidence/"fixture-flight-snow.jpg",quality=86,scale="css")
+        page.locator("canvas.viewport").tap(position={"x":160,"y":330})
+        page.get_by_role("button",name="Jetzt",exact=True).wait_for()
+        held=page.locator(".clock-line time").inner_text();page.wait_for_timeout(420)
+        assert page.locator(".clock-line time").inner_text()==held
+        page.get_by_role("button",name="Jetzt",exact=True).tap()
+        page.wait_for_function("document.querySelector('.clock-line time').textContent==='23:00'")
+        page.clock.set_fixed_time(initial+timedelta(minutes=21))
+        page.get_by_role("button",name="Ganze Strecke zeigen").tap()
+        place("Lugano","Regen",False)  # expired hail disappears, but the currently valid forecast survives
+        page.clock.set_fixed_time(initial+timedelta(hours=7))
+        page.get_by_role("button",name="Ganze Strecke zeigen").tap()
+        page.wait_for_selector('[data-weather="Keine aktuellen Wetterdaten"]')
+        # A fresh load with no provider data must not fabricate conditions. Once
+        # connectivity resumes, the same view obtains both feeds without a reload.
+        landscape=b.new_context(viewport={"width":844,"height":390},device_scale_factor=2,is_mobile=True,has_touch=True,reduced_motion="reduce")
+        side=landscape.new_page();side.clock.set_fixed_time(initial);online=False
+        side.add_init_script("""window.renders=0;const clear=WebGL2RenderingContext.prototype.clear;
+          WebGL2RenderingContext.prototype.clear=function(){if(this.canvas.matches?.('.viewport'))window.renders++;return clear.apply(this,arguments)};""")
+        side.on("pageerror",lambda e: errors.append(str(e)))
+        def replay(r,data):
+            if online:r.fulfill(json=data)
+            else:r.fulfill(status=503,json={"message":"Weather fixture unavailable"})
+        side.route("**/api/race/weather/forecast",lambda r:replay(r,f))
+        side.route("**/api/race/weather/radar",lambda r:replay(r,radar))
+        side.goto(url,wait_until="networkidle");side.wait_for_selector('[data-weather="Keine aktuellen Wetterdaten"]')
+        online=True;side.evaluate("window.dispatchEvent(new Event('online'))")
+        side.wait_for_selector('[data-weather="Regen"]')
+        side.locator("summary.weather-line").tap()
+        link=side.get_by_role("button",name="Wetter in Scuol zeigen");link.scroll_into_view_if_needed();link.tap()
+        side.wait_for_selector('[data-weather="Schnee"]')
+        assert side.locator(".caption h3").inner_text()=="Scuol"
+        assert side.evaluate("document.documentElement.scrollWidth===innerWidth")
+        for el in side.locator(".locator summary,.course-bearing").all():
+            assert el.evaluate("""e=>{const t=document.createRange();t.selectNodeContents(e);
+                return t.getBoundingClientRect().right<=e.closest('.locator').getBoundingClientRect().right}"""),el.inner_text()
+        side.wait_for_timeout(1200);still=side.evaluate("window.renders");side.wait_for_timeout(700)
+        assert side.evaluate("window.renders")==still,"Reduced-motion snow kept the GPU active"
+        if args.evidence: side.screenshot(path=args.evidence/"fixture-landscape.jpg",quality=84,scale="css")
+        assert not errors,errors
+        landscape.close();ctx.close();b.close()
+
+
+if __name__=="__main__":main()
