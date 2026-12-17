@@ -62,7 +62,7 @@ def main():
             page.get_by_role("button",name=f"Wetter in {name} zeigen").tap()
             page.wait_for_selector(f'[data-weather="{expected}"]')
             page.wait_for_timeout(400)
-            assert page.locator(".caption h3").inner_text()==name
+            assert page.locator(".locator svg").get_attribute("aria-description")==f"Kameraposition: {name}"
             if record and args.evidence: page.screenshot(path=args.evidence/f"fixture-{name}.jpg",quality=82,scale="css")
         for name,expected in [("Genève","Nebel"),("Scuol","Schnee"),("Zermatt","Schneeregen"),("Rapperswil","Regen"),("Lugano","Hagelsignal")]:
             place(name,expected)
@@ -99,11 +99,13 @@ def main():
         print(metrics,flush=True)
         if args.evidence: page.screenshot(path=args.evidence/"fixture-flight-snow.jpg",quality=86,scale="css")
         page.locator("canvas.viewport").tap(position={"x":160,"y":330})
+        page.locator(".places summary").tap()
         page.get_by_role("button",name="Jetzt",exact=True).wait_for()
         held=page.locator(".clock-line time").inner_text();page.wait_for_timeout(420)
         assert page.locator(".clock-line time").inner_text()==held
         page.get_by_role("button",name="Jetzt",exact=True).tap()
         page.wait_for_function("document.querySelector('.clock-line time').textContent==='23:00'")
+        page.locator(".places summary").tap()
         page.clock.set_fixed_time(initial+timedelta(minutes=21))
         page.get_by_role("button",name="Ganze Strecke zeigen").tap()
         place("Lugano","Regen",False)  # expired hail disappears, but the currently valid forecast survives
@@ -137,11 +139,14 @@ def main():
         side.locator("summary.weather-line").tap()
         link=side.get_by_role("button",name="Wetter in Scuol zeigen");link.scroll_into_view_if_needed();link.tap()
         side.wait_for_selector('[data-weather="Schnee"]')
-        assert side.locator(".caption h3").inner_text()=="Scuol"
+        assert side.locator(".locator svg").get_attribute("aria-description")=="Kameraposition: Scuol"
         assert side.evaluate("document.documentElement.scrollWidth===innerWidth")
-        for el in side.locator(".locator summary,.course-bearing").all():
-            assert el.evaluate("""e=>{const t=document.createRange();t.selectNodeContents(e);
-                return t.getBoundingClientRect().right<=e.closest('.locator').getBoundingClientRect().right}"""),el.inner_text()
+        assert not side.locator(".locator").inner_text().strip()
+        side.get_by_label("Kartenquellen",exact=True).tap()
+        credit=side.get_by_role("link",name="© OpenStreetMap-Mitwirkende")
+        credit.scroll_into_view_if_needed()
+        assert credit.evaluate("""e=>{const r=e.getClientRects()[0];return e.contains(document.elementFromPoint(r.x+2,r.y+r.height/2))}""")
+        side.get_by_label("Kartenquellen",exact=True).tap()
         side.wait_for_timeout(1200);still=side.evaluate("window.renders");side.wait_for_timeout(700)
         assert side.evaluate("window.renders")==still,"Reduced-motion snow kept the GPU active"
         if args.evidence: side.screenshot(path=args.evidence/"fixture-landscape.jpg",quality=84,scale="css")
@@ -161,7 +166,7 @@ def main():
                 side.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen").check()
             side.get_by_role("button",name=name,exact=True).tap()
             if title:
-                side.get_by_role("heading",name=title,exact=True).wait_for()
+                side.locator(f'.locator svg[aria-description="Kameraposition: {title}"]').wait_for()
                 side.locator(".atlas-label-portal").first.wait_for()
                 assert side.evaluate("cloudDraws.AtlasCloudHigh===1")
             else:
@@ -169,8 +174,8 @@ def main():
                 assert not side.evaluate("cloudDraws")
         side.get_by_role("button",name="Crew Points").tap()
         side.get_by_role("button",name="Platz 1, Alva").tap()
-        side.wait_for_selector('[data-phase="focus"]');assert side.locator(".caption h3").inner_text()=="Streckentunnel"
-        assert "Alva Licht" in side.locator(".occupants").inner_text()
+        side.wait_for_selector('[data-phase="focus"]');assert side.locator(".locator svg").get_attribute("aria-description")=="Kameraposition: Streckentunnel"
+        assert "Alva Licht" in side.locator(".rider-status").text_content()
         assert not errors,errors
         landscape.close();ctx.close();b.close()
 

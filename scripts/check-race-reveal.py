@@ -50,6 +50,14 @@ def main():
                         if(src instanceof HTMLCanvasElement&&src.width===3200&&src.height===2000&&this.canvas.isConnected)window.plate=src;
                         return draw.call(this,src,...args)};""")
                     page.goto(url+"/?view=race",wait_until="networkidle");page.wait_for_selector('[data-phase="overview"]')
+                    assert not page.locator(".locator").inner_text().strip()
+                    assert page.locator(".locator :is(summary,button,a),.flight :is(h2,h3,.caption,.coordinates,.timeline)").count()==0
+                    assert page.locator(".weather-line").is_visible() and page.get_by_role("button",name="Crew Points").is_visible()
+                    sources=page.get_by_label("Kartenquellen",exact=True)
+                    sources.click()
+                    link=page.get_by_role("link",name="© OpenStreetMap-Mitwirkende");link.wait_for()
+                    link.focus();page.keyboard.press("Escape")
+                    assert not link.is_visible() and sources.evaluate("e=>e===document.activeElement")
                     path=page.locator('.locator svg path[stroke="#ef9a73"]')
                     limited=path.get_attribute("d");outlines.append(limited)
                     assert path.evaluate("""p=>{const d=p.parentNode.querySelectorAll(':scope > circle'),lead=d[d.length-1],tip=p.getPointAtLength(p.getTotalLength());
@@ -80,7 +88,7 @@ def main():
                             .observe(f,{attributes:true,attributeFilter:['data-progress','data-phase']})""")
                         page.get_by_role("button",name="Rundflug starten").click()
                         page.wait_for_selector('[data-phase="rider"]',timeout=25000)
-                        assert page.locator(".occupants span").count()==5
+                        assert page.locator(".rider-status span").count()==5
                         page.wait_for_selector('[data-phase="pullback"]')
                         page.wait_for_selector('[data-phase="overview"]')
                         assert abs(page.evaluate("window.farthest")-1/365)<1e-8

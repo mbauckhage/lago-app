@@ -1,6 +1,8 @@
 <script setup>
 defineProps({ name: String });
 const icons = {
+  info:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v5m0-9v.1',
+  weather:'M7 18a4.5 4.5 0 0 1-.7-8.95 6 6 0 0 1 11.6 1.1A4 4 0 1 1 18 18H7Z',
   bell:'M5 17h14l-2-3V9a5 5 0 0 0-10 0v5zM10 21h4',
   phone:'M7 2h10v20H7zM11 18h2',
   members:'M3 20v-2a6 6 0 0 1 12 0v2M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM17 5a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5',

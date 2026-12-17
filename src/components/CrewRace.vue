@@ -280,7 +280,7 @@ function showRacer(id) {
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
       <RaceFlight v-if="useFlight" ref="flight" :active="!showMembers && !sheetOpen" :standings="standings" :route-end="routeEnd"
-        :season="date.year" @unavailable="fallback = true">
+        @unavailable="fallback = true">
         <template #route-preview><RaceRoutePreview v-if="development" v-model="fullPreview" /></template>
       </RaceFlight>
       <canvas v-else ref="canvas" tabindex="0" aria-label="Rennkarte mit Fahrerpositionen. Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen."

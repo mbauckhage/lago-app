@@ -79,8 +79,8 @@ def main():
         first = time.monotonic()
         bend_entry=False
         while time.monotonic()-first < 330:
-            phase, place, riders, sight, solar_phase, altitude = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('h3')?.textContent,
-              [...el.querySelectorAll('.occupants span')].map(n=>n.textContent.split(' · ')[0]),el.dataset.landmark,
+            phase, place, riders, sight, solar_phase, altitude = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('.locator svg')?.getAttribute('aria-description')?.replace('Kameraposition: ',''),
+              [...el.querySelectorAll('.rider-status span')].map(n=>n.textContent.split(' · ')[0]),el.dataset.landmark,
               Number(el.dataset.solarPhase),Number(el.dataset.sunElevation)]""")
             if not phases: assert solar_phase<.04,(phase,solar_phase)
             if phase=="course" and (altitude>9 or altitude<-12):
@@ -109,7 +109,7 @@ def main():
                     landmarks.add(sight)
             if phase == "overview":
                 assert solar_phase==0 and sunlight=={"daylight","night"},(solar_phase,sunlight)
-                assert atlas.locator("time").inner_text()==desktop.evaluate("""new Intl.DateTimeFormat('en-GB',{
+                assert atlas.get_attribute("data-solar-time")==desktop.evaluate("""new Intl.DateTimeFormat('en-GB',{
                   timeZone:'Europe/Zurich',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(Date.now())""")
                 break
             desktop.wait_for_timeout(160)
@@ -159,17 +159,17 @@ def main():
         desktop.get_by_role("button", name="Platz 2, Nilo").click()
         desktop.wait_for_selector('[data-phase="focus"]')
         assert desktop.get_by_role("dialog").count() == 0
-        assert desktop.locator(".occupants").inner_text().count("57 Pkt.") == 2
+        assert desktop.locator(".rider-status").text_content().count("57 Pkt.") == 2
         canvas = desktop.locator(".viewport")
-        where = desktop.locator(".coordinates")
+        where = desktop.locator(".locator svg > g")
         desktop.mouse.move(655,380)
         desktop.mouse.down()
         desktop.mouse.move(736,408,steps=8)
         desktop.mouse.up()
         desktop.wait_for_selector('[data-phase="explore"]')
-        pos = where.inner_text()
+        pos = where.get_attribute("transform")
         canvas.press("ArrowRight")
-        desktop.wait_for_function("(old)=>document.querySelector('.coordinates')?.textContent!==old",arg=pos)
+        desktop.wait_for_function("(old)=>document.querySelector('.locator svg > g')?.getAttribute('transform')!==old",arg=pos)
         before = desktop.evaluate("window.draws.length")
         desktop.mouse.wheel(0,-230)
         desktop.wait_for_function("(n)=>window.draws.length>n",arg=before)
@@ -180,7 +180,7 @@ def main():
         desktop.get_by_role("button",name="Flug überspringen").click()
         desktop.wait_for_selector('[data-phase="overview"]')
         def place(label):
-            desktop.get_by_text("Atlasorte",exact=True).click()
+            desktop.locator(".places summary").click()
             desktop.get_by_role("button",name=label,exact=True).click()
         place("Wendekurve abfliegen")
         desktop.wait_for_selector('[data-phase="course"]')
@@ -200,7 +200,7 @@ def main():
         desktop.wait_for_function("document.querySelector('.flight').dataset.country!=='Liechtenstein'")
         place("Innsbruck · Österreich")
         desktop.wait_for_selector('[data-country="Österreich"]')
-        assert "11.400" in desktop.locator(".coordinates").inner_text(), "Clamped to the old Swiss bounds"
+        assert abs(where.evaluate("g=>g.transform.baseVal.getItem(0).matrix.e")-(80+(11.4-5.95)*310))<.1, "Clamped to the old Swiss bounds"
         capture(desktop,"09-austria")
         place("Rapperswil · Start / Ziel")
         desktop.wait_for_timeout(400)
@@ -245,15 +245,14 @@ def main():
         watch(mobile)
         mobile.goto(url,wait_until="networkidle")
         mobile.wait_for_selector('[data-phase="overview"]')
-        def km_per_pixel():
-            return mobile.locator(".map-scale").evaluate("""el=>parseFloat(el.textContent)*
-                (el.textContent.includes('km')?1:.001)/el.querySelector('i').getBoundingClientRect().width""")
-        overview_scale=km_per_pixel()
+        def camera_range():
+            return float(mobile.locator(".flight").get_attribute("data-distance"))
+        overview_range=camera_range()
         capture(mobile,"06-mobile")
         assert mobile.evaluate("document.documentElement.scrollWidth===innerWidth")
         mobile.get_by_role("button",name="Vergrössern").tap()
         mobile.wait_for_selector('[data-phase="explore"]')
-        assert km_per_pixel() < overview_scale*.8
+        assert camera_range() < overview_range*.8
         mobile.get_by_role("button",name="Ganze Strecke zeigen").tap()
         mobile.wait_for_selector('[data-phase="overview"]')
         # One finger starts on a real kart label; the other starts on the map.
@@ -275,11 +274,8 @@ def main():
             cdp.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":
                 [{"x":center+(x-center)*factor,"y":y,"id":i+1} for i,x in enumerate((x1,x2))] if factor else []})
         mobile.wait_for_selector('[data-phase="explore"]')
-        mobile.wait_for_function("""initial=>{
-          const el=document.querySelector('.map-scale');
-          return parseFloat(el.textContent)*(el.textContent.includes('km')?1:.001)/el.querySelector('i').getBoundingClientRect().width<initial*.8;
-        }""",arg=overview_scale)
-        mobile.get_by_text("Atlasorte",exact=True).tap()
+        mobile.wait_for_function("initial=>Number(document.querySelector('.flight').dataset.distance)<initial*.8",arg=overview_range)
+        mobile.locator(".places summary").tap()
         mobile.get_by_role("button",name="Rapperswil · Start / Ziel",exact=True).tap()
         mobile.wait_for_timeout(250)
         start_index=mobile.evaluate("window.draws.length")

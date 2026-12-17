@@ -230,15 +230,13 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       const shuttle=routeEnd>=course.railEnd?'Autozug · Sagliains–Klosters':'Autozug ab Sagliains';
       const place=kind==='explore' && selectedRegion?selectedRegion:bore?{name:bore.name,region:bore.kind==='rail'?`Im Tunnel · ${shuttle}`:'Unterirdisch · schematische Rennstrecke'}:railLeg?{name:'Vereina',region:shuttle}:
         near && (kind!=='explore'||country==='Schweiz')?nearest:{name:country,region:'Topografischer Weltatlas'};
-      const w=kmPerPixel*(small||width<600?42:78), unit=10**Math.floor(Math.log10(w)), km=unit*(w/unit>=5?5:w/unit>=2?2:1);
       ray.copy(pose.look).sub(pose.eye);
       const heading=wrap(Math.atan2(ray.dot(pointer.set(...b.east)),ray.dot(pointer.set(...b.north)))*180/Math.PI,360);
-      onView({kind,place,country,ll,heading,landmark,tunnel:bore?.name,agl:clearance(pose.eye,field),range,immersion:Math.max(immersion,wx.mist),detailStatus:detail.status,xy:project(ll),marks,labels,
+      onView({kind,place,country,heading,landmark,agl:clearance(pose.eye,field),range,immersion:Math.max(immersion,wx.mist),detailStatus:detail.status,xy:project(ll),marks,labels,
         weather:feed.info(...ll,real),solarTime:solar.time,solarMode:solar.mode,solarPhase:solar.phase,sunAltitude:Math.asin(lightLevel.sine)*180/Math.PI,night:lightLevel.night,
         roadPortal:reachedMouths.includes(bookmarks.road),railPortal:reachedMouths.includes(bookmarks.rail),
         courseProgress:shot?.progress,courseKm:kind==='course'?rail.distanceAt(shot.progress):undefined,
-        progress:playing?clock/plan.duration:1,riders:group?.riders??[],
-        scale:{km,width:km/kmPerPixel,label:km>=1?`${km} km`:`${Math.round(km*1000)} m`}});
+        riders:group?.riders??[]});
     }
     if(moving) {uiDirty=true;schedule();}
     else if(due && throttle && now-lastUI<interval && uiDirty) wake=setTimeout(schedule,interval-(now-lastUI)+1);
@@ -249,7 +247,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function hud(now) {
     if(now-hudTime>260) {
       const bounds=canvas.getBoundingClientRect(),root=surface.parentElement;
-      const nodes=[...root.querySelectorAll('.mast,.locator,.caption,.tools,.weather-pop[open] .weather-card,.credits[open] div'),root.parentElement.querySelector('.race-ticker')];
+      const nodes=[...root.querySelectorAll('.weather-pop,.locator,.tools,details[open] > .map-panel'),root.parentElement.querySelector('.race-ticker')];
       reserved=nodes.filter(Boolean).map(el=>{const r=el.getBoundingClientRect();return [r.left-bounds.left+r.width/2,r.top-bounds.top+r.height/2,r.width,r.height];});
       hudTime=now;
     }
@@ -288,7 +286,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       if(name!==landmark && (kind==='course'||kind==='orbit'||range>35||distance>1200)) continue;
       if(!visibleAnchor(markerPoint.set(x,field.at(x,z)+heightAboveGround,z),name===landmark?Infinity:Math.max(10,range*.8))) continue;
       const sx=(1+pointer.x)*width/2,sy=(1-pointer.y)*height/2+10,w=measure.measureText(name).width+10;
-      if(sx<60||sx>width-60||sy<90||sy>height-126||collides(sx,sy+8,w,17) ||
+      if(sx<w/2+4||sx>width-w/2-4||sy<8||sy>height-25||collides(sx,sy+8,w,17) ||
         reserved.some(b=>Math.abs(sx-b[0])<(w+b[2])/2+3 && Math.abs(sy+8-b[1])<(17+b[3])/2+2)) continue;
       boxes.push([sx,sy+8,w,17]);labels.push({name,key:'site/'+name,type:'site',x:sx,y:sy});
     }
