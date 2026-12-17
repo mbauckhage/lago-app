@@ -121,7 +121,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
     const sampleDetail=tiles.map((_,i)=>`vec2 a${i}=(ll-rect${i}.xy)/rect${i}.zw;
       if(all(greaterThanEqual(a${i},vec2(0.))) && all(lessThan(a${i},vec2(1.)))) col=texture2D(ink${i},a${i}).rgb;`).join('\n');
     shader.fragmentShader=`varying vec2 vLL;varying float vHeight;varying float vZone;varying float vSun;
-      uniform vec4 wxRect;uniform sampler2D localWet,localCloud,earthDEM,alpsDEM;
+      uniform vec4 wxRect,cloudRect;uniform float wxOpacity;uniform sampler2D localWet,localCloud,earthDEM,alpsDEM;
       uniform vec4 region,homeRect,inkBounds;uniform sampler2D alpineMap,startMap,globalInk,printShade,localShade;uniform float viewRange;
       ${detailUniforms}
       float inkLine(float value,float weight) {
@@ -168,9 +168,13 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
         col=mix(col,vec3(.8,.86,.72),grid*.12*smoothstep(1800.,6000.,viewRange));
         vec2 wxUV=(ll-wxRect.xy)/wxRect.zw;
         if(all(greaterThanEqual(wxUV,vec2(0.))) && all(lessThanEqual(wxUV,vec2(1.)))) {
-          vec4 wet=texture2D(localWet,wxUV),sky=texture2D(localCloud,wxUV);
-          col*=1.-.13*wet.r-.12*sky.r*sky.a;
+          vec4 wet=texture2D(localWet,wxUV);
+          col*=1.-.13*wet.r;
           if(!water) col=mix(col,vec3(.8,.87,.88),.17*wet.g);
+        }
+        vec2 cuv=(ll-cloudRect.xy)/cloudRect.zw;
+        if(wxOpacity>0. && all(greaterThan(cuv,vec2(0.))) && all(lessThan(cuv,vec2(1.)))) {
+          vec4 sky=texture2D(localCloud,cuv);col*=1.-.12*sky.r*sky.a*wxOpacity;
         }
         diffuseColor.rgb*=col;`)
       .replace('#include <opaque_fragment>',`float night=1.-smoothstep(-.12,.04,vSun);

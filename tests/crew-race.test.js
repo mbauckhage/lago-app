@@ -5,6 +5,26 @@ import { Vector3 } from 'three';
 import { cameraRail, coursePosition, flightAt, makeFlightPlan, occupiedPositions, retimeFlight, worldXZ } from '../src/crew-race/flight-path.js';
 import { angleDelta, geographic, radius, surfacePoint } from '../src/crew-race/geodesy.js';
 import { explorer, flightCamera } from '../src/crew-race/atlas-camera.js';
+import { courseTunnels } from '../src/crew-race/tunnels.js';
+import { vehicles } from '../src/crew-race/models.js';
+
+test('ridge crossings have paired portals, a buried floor and no surface kart; mountain passes stay open',()=>{
+  const c=createRaceCourse(true),field={at:()=>1},net=courseTunnels(c,field);
+  const nearest=ll=>{const [x,z]=worldXZ(ll);let best=Infinity,index=0;net.points.forEach(([a,b],i)=>{
+    const d=Math.hypot(a-x,b-z);if(d<best) {best=d;index=i;}
+  });return c.progressAtIndex(index);};
+  const road=net.at(nearest([8.9004,46.4281])),train=net.at((c.railStart+c.railEnd)/2);
+  assert.equal(road.kind,'road');assert.equal(train.kind,'rail');
+  for(const ll of [[8.385,46.478],[9.17,46.49],[9.728,46.472],[10.336,46.817]]) assert.equal(net.at(nearest(ll)),undefined);
+  for(const b of net.spans) {
+    assert.equal(net.mouths.filter(m=>m.bore===b).length,2);
+    assert.ok(b.start>=c.waterEnd && b.start<b.end);
+    assert.equal(net.floor(b,b.start,b.y0),b.y0);assert.equal(net.floor(b,b.end,b.y1),b.y1);
+    assert.ok(net.floor(b,(b.start+b.end)/2,2.75)<2.62);
+    assert.equal(net.covered[b.first],0);assert.equal(net.covered[b.first+1],1);
+  }
+  assert.equal(vehicles(c,field,[{progress:(road.start+road.end)/2,bore:road,riders:[{id:1,color:'#fff'}]}]).children.length,0);
+});
 
 test('the flight, kart map and inset meet at the start, dock and Vereina stations', () => {
   const c = createRaceCourse(true);

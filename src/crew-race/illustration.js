@@ -140,7 +140,7 @@ const vereina = showCityStages ? {
   end: railEnd + stationApproach,
   ...pose((railStart + railEnd) / 2)
 } : null;
-return { path, pose, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
+return { path, pose, progressAtIndex:i=>dist[i]/length, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
   places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, klosters, sagliains, stGallen, bendel } };
 }
 

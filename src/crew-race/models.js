@@ -123,12 +123,6 @@ export function scenery(field,course,night) {
   part('box',0,0,0,.52,.24,.21,'#c9533c'); part('box',0,.24,0,.51,.07,.22,white);
   for (const x of [-.14,0,.15]) part('box',x,.13,.107,.095,.075,.015,'#385763');
   for (const x of [-.36,.41,.69]) part('roof',x,0,-.34,.19,.15,.25,'#d7ad64');
-  for (const ll of [[10.096,46.762],[9.884,46.856]]) {
-    set(ll,-.55); part('box',0,0,0,.75,.1,.46,slate);
-    part('box',-.29,.1,0,.15,.43,.46,stone); part('box',.29,.1,0,.15,.43,.46,stone);
-    part('box',0,.53,0,.74,.14,.47,stone);
-  }
-
   return finish();
 }
 
@@ -164,13 +158,14 @@ function closeBuildings(footprints,field,night) {
   mesh.castShadow=true;return mesh;
 }
 
-export function worldSymbols(scene,field,course,invalidate,small,night) {
+export function worldSymbols(scene,field,course,invalidate,small,night,covered) {
   const root=new T.Group();scene.add(root);
   const kit={material:new T.MeshLambertMaterial({flatShading:true}),facade:facadeMaterial(night),templates:new Map()};
   const forest=['#406c58','#557b60','#678963','#74986d','#4d785b'];
   const walls=['#e3cfac','#e0c3a0','#ede0bb','#d8b49a'],roofs=['#b67052','#bd795a','#8e8176','#a25e48'];
   const cell=(x,z)=>Math.round(x/.20)+','+Math.round(z/.20), lane=new Set(), cache=new Map();
-  for(const pt of course.path) {
+  for(const [i,pt] of course.path.entries()) {
+    if(covered[i]) continue;
     const [x,z]=worldXZ(unproject(pt));
     for(const dx of [-.1,.1]) for(const dz of [-.1,.1]) lane.add(cell(x+dx,z+dz));
   }
@@ -249,7 +244,8 @@ export function worldSymbols(scene,field,course,invalidate,small,night) {
 
 export function vehicles(course, field, groups) {
   const {base,part,finish} = workshop();
-  for (const {progress,riders} of groups) {
+  for (const {progress,riders,bore} of groups) {
+    if(bore) continue; // Only the selectable surface pin is visible above a buried kart.
     const [x,z]=coursePosition(course,progress);
     const [ax,az]=coursePosition(course,Math.max(0,progress-.00012));
     const [bx,bz]=coursePosition(course,Math.min(1,progress+.00012));

@@ -23,10 +23,11 @@ export function facadeMaterial(night,mapped=false) {
   return m;
 }
 
-export function roadLamps(scene,points,field,night) {
+export function roadLamps(scene,points,field,night,covered) {
   const xyz=[],heat=[];
   let distance=0;
   for(let i=1;i<points.length;i++) {
+    if(covered[i]) continue;
     const [x,z]=points[i],dx=x-points[i-1][0],dz=z-points[i-1][1],len=Math.hypot(dx,dz);
     distance+=len;
     if(distance<.18||len===0) continue;

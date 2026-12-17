@@ -34,7 +34,7 @@ function inkTile(tile,z,x,y) {
       const f=l.feature(i),cls=f.properties.class,scale=size*factor/f.extent;
       const box=f.bbox(),cx=(box[0]+box[2])*.5*scale/size-ox,cy=(box[1]+box[3])*.5*scale/size-oy;
       if(box[2]*scale<ox*size||box[0]*scale>(ox+1)*size||box[3]*scale<oy*size||box[1]*scale>(oy+1)*size) continue;
-      let fill,stroke,width=1;
+      let fill,stroke,width=1,tunnel=false;
       if(name==='water') fill='#6db3be';
       else if(name==='waterway') {stroke='#76adb5';width=cls==='river'?2.1:1;}
       else if(name==='building') {fill='#bea08f';stroke='#9d887a';width=.55;}
@@ -42,6 +42,8 @@ function inkTile(tile,z,x,y) {
         if(['ferry','path','track','service','rail'].includes(cls)) continue;
         stroke=cls==='motorway'||cls==='trunk'?'#d9c9a7':'#eadfc1';
         width=(['motorway','primary','trunk'].includes(cls)?2.7:1.35)*Math.max(1,factor*.8);
+        tunnel=f.properties.brunnel==='tunnel';
+        if(tunnel) {stroke='#8b9594';width*=.74;}
       } else {
         fill=({wood:'#6d917c',forest:'#6d917c',farmland:'#c9c28e',grass:'#b5c99a',glacier:'#ecf0e2',
           residential:'#d2bda6',wetland:'#96b7a5',park:'#a7c494'})[cls];
@@ -57,7 +59,11 @@ function inkTile(tile,z,x,y) {
         if(f.type===3) ctx.closePath();
       }
       if(fill && f.type===3) {ctx.fillStyle=fill;ctx.fill('evenodd');}
-      if(stroke) {ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
+      if(stroke) {
+        ctx.strokeStyle=stroke;ctx.lineWidth=width;
+        if(tunnel) ctx.setLineDash([2.8*width,2.4*width]);
+        ctx.stroke();if(tunnel) ctx.setLineDash([]);
+      }
       if(name==='building' && z>=15 && cx>=0 && cx<1 && cy>=0 && cy<1 && buildings.length<230) {
         for(const polygon of classifyRings(geometry)) {
           if(polygon.reduce((s,r)=>s+r.length,0)>260) continue;

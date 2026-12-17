@@ -154,6 +154,16 @@ def roads(template,plate,bounds,zoom,budget):
     x0,x1=math.floor((w+180)/360*size),math.floor((e+180)/360*size)
     y0,y1=math.floor(my(n)),math.floor(my(s))
     draw=ImageDraw.Draw(plate)
+    def tunnel(line):
+        distance=0.
+        for a,b in zip(line,line[1:]):
+            dx,dy=b[0]-a[0],b[1]-a[1];length=math.hypot(dx,dy);pos=0.
+            while pos<length:
+                phase=distance%6;step=min(length-pos, (3-phase) if phase<3 else (6-phase))
+                if phase<3:
+                    draw.line([(a[0]+dx*pos/length,a[1]+dy*pos/length),
+                               (a[0]+dx*(pos+step)/length,a[1]+dy*(pos+step)/length)],14,width=1)
+                distance+=step;pos+=step
     def tile(ij):
         x,y=ij
         url=template.format(z=zoom,x=x,y=y)
@@ -178,7 +188,9 @@ def roads(template,plate,bounds,zoom,budget):
                     g=f["geometry"];coords=g["coordinates"]
                     if g["type"] in ("LineString","MultiLineString"):
                         for line in coords if g["type"]=="MultiLineString" else [coords]:
-                            if len(line)>1: draw.line([point(p) for p in line],13 if name=="waterway" else 15,width=1)
+                            pts=[point(p) for p in line]
+                            if name=="transportation" and f["properties"].get("brunnel")=="tunnel": tunnel(pts)
+                            elif len(pts)>1: draw.line(pts,13 if name=="waterway" else 15,width=1)
                     elif name=="building" and g["type"] in ("Polygon","MultiPolygon"):
                         for poly in coords if g["type"]=="MultiPolygon" else [coords]:
                             draw.polygon([point(p) for p in poly[0]],16)
@@ -240,25 +252,29 @@ def mobile_plates():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mobile-only",action="store_true",help="derive phone textures locally from the checked-in full-size plates")
-    if parser.parse_args().mobile_only:
+    parser.add_argument("--streets-only",action="store_true",help="rebuild just the Swiss detail and start plates")
+    args=parser.parse_args()
+    if args.mobile_only:
         mobile_plates()
         return
     OUT.mkdir(exist_ok=True)
     rivers,borders,lakes=geo("rivers_lake_centerlines"),geo("admin_0_boundary_lines_land"),geo("lakes")
-    world=land_classes()
-    measured=save_field("world",WORLD,(2049,1025),3,world)
-    depth=np.asarray(Image.fromarray(measured.astype("float32")).resize(world.size,Image.Resampling.BILINEAR))
-    ocean=np.asarray(world)==0
-    coloured=np.array(world)
-    for level,ink in [(-45,20),(-420,19),(-1600,18),(-3500,17)]: coloured[ocean&(depth<level)]=ink
-    chart(Image.fromarray(coloured),WORLD,rivers,borders,lakes).resize((3584,1792),Image.Resampling.NEAREST).save(OUT/"world-chart.png",optimize=True)
+    if not args.streets_only:
+        world=land_classes()
+        measured=save_field("world",WORLD,(2049,1025),3,world)
+        depth=np.asarray(Image.fromarray(measured.astype("float32")).resize(world.size,Image.Resampling.BILINEAR))
+        ocean=np.asarray(world)==0
+        coloured=np.array(world)
+        for level,ink in [(-45,20),(-420,19),(-1600,18),(-3500,17)]: coloured[ocean&(depth<level)]=ink
+        chart(Image.fromarray(coloured),WORLD,rivers,borders,lakes).resize((3584,1792),Image.Resampling.NEAREST).save(OUT/"world-chart.png",optimize=True)
     template=json.load(urlopen(Request("https://tiles.openfreemap.org/planet",headers={"User-Agent":"Lago-Rennatlas/1.0"})))["tiles"][0]
     budget=[0]
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",GDAL_HTTP_TIMEOUT="45",
                       GDAL_HTTP_MAX_RETRY="3",CURL_CA_BUNDLE=certifi.where()):
-        alps=worldcover(ALPS,(3584,3072))
-        chart(alps.filter(ImageFilter.MedianFilter(3)),ALPS,rivers,borders,lakes).resize((2560,2048),Image.Resampling.NEAREST).save(OUT/"alpine-chart.png",optimize=True)
-        save_field("alpine",ALPS,(2049,1793),9,alps)
+        if not args.streets_only:
+            alps=worldcover(ALPS,(3584,3072))
+            chart(alps.filter(ImageFilter.MedianFilter(3)),ALPS,rivers,borders,lakes).resize((2560,2048),Image.Resampling.NEAREST).save(OUT/"alpine-chart.png",optimize=True)
+            save_field("alpine",ALPS,(2049,1793),9,alps)
         dest=OUT/"landcover"
         dest.mkdir(exist_ok=True)
         w,s,e,n=DETAIL
@@ -271,6 +287,7 @@ def main():
         home=chart(worldcover(NEAR,(1536,1280)),NEAR,rivers,borders,lakes)
         roads(template,home,NEAR,13,budget)
         home.save(OUT/"start-chart.png",optimize=True)
+    if args.streets_only: return
     meta=dict(alps=ALPS,detail=DETAIL,cols=NX,rows=NY,start=NEAR,countries=countries())
     clouds()
     mobile_plates()

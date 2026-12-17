@@ -112,8 +112,17 @@ def main():
         # connectivity resumes, the same view obtains both feeds without a reload.
         landscape=b.new_context(viewport={"width":844,"height":390},device_scale_factor=2,is_mobile=True,has_touch=True,reduced_motion="reduce")
         side=landscape.new_page();side.clock.set_fixed_time(initial);online=False
-        side.add_init_script("""window.renders=0;const clear=WebGL2RenderingContext.prototype.clear;
-          WebGL2RenderingContext.prototype.clear=function(){if(this.canvas.matches?.('.viewport'))window.renders++;return clear.apply(this,arguments)};""")
+        # Inspect actual indexed WebGL submissions, not just the published camera range.
+        side.add_init_script("""window.renders=0;window.cloudDraws={};const gl=WebGL2RenderingContext.prototype;
+          const tags=new WeakMap(),active=new WeakMap(),link=gl.linkProgram,use=gl.useProgram,draw=gl.drawElements,clear=gl.clear;
+          gl.linkProgram=function(p){link.call(this,p);const src=this.getAttachedShaders(p).map(s=>this.getShaderSource(s)).join(' ');
+            const name=src.match(/#define SHADER_NAME (AtlasCloud\\w+)/)?.[1];
+            if(name)tags.set(p,{p,name,alpha:this.getUniformLocation(p,'wxOpacity')})};
+          gl.useProgram=function(p){active.set(this,tags.get(p));return use.apply(this,arguments)};
+          gl.drawElements=function(){const s=active.get(this);if(s)window.cloudDraws[s.name]=s.alpha?this.getUniform(s.p,s.alpha):1;
+            return draw.apply(this,arguments)};
+          gl.clear=function(){if(this.canvas.matches?.('.viewport')&&!this.getParameter(this.DRAW_FRAMEBUFFER_BINDING)){
+            window.renders++;window.cloudDraws={}}return clear.apply(this,arguments)};""")
         side.on("pageerror",lambda e: errors.append(str(e)))
         def replay(r,data):
             if online:r.fulfill(json=data)
@@ -134,6 +143,27 @@ def main():
         side.wait_for_timeout(1200);still=side.evaluate("window.renders");side.wait_for_timeout(700)
         assert side.evaluate("window.renders")==still,"Reduced-motion snow kept the GPU active"
         if args.evidence: side.screenshot(path=args.evidence/"fixture-landscape.jpg",quality=84,scale="css")
+        assert side.evaluate("cloudDraws.AtlasCloudDeck===1 && cloudDraws.AtlasCloudHigh===1"),side.evaluate("cloudDraws")
+        faded=[]
+        for _ in range(12):
+            before=float(side.locator(".flight").get_attribute("data-distance"))
+            side.locator("canvas.viewport").press("-")
+            side.wait_for_function("old=>+document.querySelector('.flight').dataset.distance>old*1.1",arg=before)
+            faded.append(side.evaluate("cloudDraws.AtlasCloudDeck??0"))
+        assert any(0<a<1 for a in faded) and faded[-1]==0 and not side.evaluate("cloudDraws"),faded
+        for name,title in [("Weltkugel",None),("Streckentunnel · Tessin","Streckentunnel"),("Vereina · Südportal","Vereinatunnel")]:
+            side.locator(".places summary").tap();side.get_by_role("button",name=name,exact=True).tap()
+            if title:
+                side.get_by_role("heading",name=title,exact=True).wait_for()
+                side.locator(".atlas-label-portal").first.wait_for()
+                assert side.evaluate("cloudDraws.AtlasCloudHigh===1")
+            else:
+                side.wait_for_function("+document.querySelector('.flight').dataset.distance>10000")
+                assert not side.evaluate("cloudDraws")
+        side.get_by_role("button",name="Crew Points").tap()
+        side.get_by_role("button",name="Platz 1, Alva").tap()
+        side.wait_for_selector('[data-phase="focus"]');assert side.locator(".caption h3").inner_text()=="Streckentunnel"
+        assert "Alva Licht" in side.locator(".occupants").inner_text()
         assert not errors,errors
         landscape.close();ctx.close();b.close()
 

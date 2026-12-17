@@ -1,11 +1,12 @@
 import * as T from 'three';
 import { meteoGrid,MINUTE } from '../../shared/race-weather.js';
 import { clamp,ease,geographic,surfacePoint } from './geodesy.js';
+import { cloudBase,cloudField,cloudGrid,cloudVisibility } from './cloud-field.js';
 
 const g=meteoGrid, span=[(g.width-1)*g.dx,(g.height-1)*g.dy];
 const cellCount=g.width*g.height;
-const cloudTexture=bytes=>{
-  const t=new T.DataTexture(bytes,g.width,g.height,T.RGBAFormat);
+const cloudTexture=(bytes,grid)=>{
+  const t=new T.DataTexture(bytes,grid.width,grid.height,T.RGBAFormat);
   t.minFilter=t.magFilter=T.LinearFilter;t.needsUpdate=true;return t;
 };
 const noiseGL=`
@@ -14,42 +15,44 @@ const noiseGL=`
     return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
   float billow(vec2 p){return .52*noise(p)+.29*noise(p*2.15+11.)+.14*noise(p*4.4-9.)+.05*noise(p*9.);}`;
 
-export function weatherEffects(scene,field,feed,small) {
-  const cloudBytes=new Uint8Array(cellCount*4),effectBytes=new Uint8Array(cellCount*4);
-  const cloud=cloudTexture(cloudBytes),effect=cloudTexture(effectBytes);
+export function weatherEffects(scene,field,feed,small,sun) {
+  const visual=cloudField(),effectBytes=new Uint8Array(cellCount*4);
+  const cloud=cloudTexture(visual.bytes,cloudGrid),effect=cloudTexture(effectBytes,g);
   const U={localCloud:{value:cloud},localWet:{value:effect},wxRect:{value:new T.Vector4(g.west,g.south,...span)},
-    wxLight:{value:1},wxTime:{value:0},wxOpacity:{value:1}};
-  const stride=small?2:1,cols=Math.ceil((g.width-1)/stride)+1,rows=Math.ceil((g.height-1)/stride)+1;
+    cloudRect:{value:new T.Vector4(cloudGrid.west,cloudGrid.south,(cloudGrid.width-1)*g.dx,(cloudGrid.height-1)*g.dy)},
+    cloudSun:sun,wxLight:{value:1},wxTime:{value:0},wxOpacity:{value:1}};
   const geometry=(level)=>{
+    const grid=level===0?g:cloudGrid,stride=small?2:1,cols=Math.ceil((grid.width-1)/stride)+1,rows=Math.ceil((grid.height-1)/stride)+1;
     const pos=[],uv=[],indices=[];
     for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) {
-      const i=Math.min(g.width-1,x*stride),j=Math.min(g.height-1,y*stride);
-      const lon=g.west+i*g.dx,lat=g.south+j*g.dy,z=field.height(lon,lat);
-      const h=level===0?z+.12:level===1?Math.max(1.05,z+.62):Math.max(3.65,z+1.15);
-      pos.push(...surfacePoint(lon,lat,h));uv.push(i/(g.width-1),j/(g.height-1));
+      const i=Math.min(grid.width-1,x*stride),j=Math.min(grid.height-1,y*stride);
+      const lon=grid.west+i*g.dx,lat=grid.south+j*g.dy;
+      pos.push(...surfacePoint(lon,lat,cloudBase(level,field.height(lon,lat),lon,lat)));uv.push(i/(grid.width-1),j/(grid.height-1));
       const a=y*cols+x;
       if(x+1<cols && y+1<rows) indices.push(a,a+1,a+cols,a+1,a+cols+1,a+cols);
     }
     const geo=new T.BufferGeometry();
     geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setIndex(indices);return geo;
   };
-  const layers=[];
+  const layers=[],present=[false,false,false];
   for(let level=0;level<3;level++) {
-    const mat=new T.ShaderMaterial({uniforms:U,side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
+    const mat=new T.ShaderMaterial({name:'AtlasCloudDeck',uniforms:U,side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
       vertexShader:`varying vec2 chart;varying vec3 wp;void main(){chart=uv;wp=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader:`uniform sampler2D localCloud,localWet;uniform float wxLight,wxTime,wxOpacity;varying vec2 chart;varying vec3 wp;${noiseGL}
+      fragmentShader:`uniform sampler2D localCloud,localWet;uniform vec3 cloudSun;uniform float wxLight,wxTime,wxOpacity;varying vec2 chart;varying vec3 wp;${noiseGL}
         void main(){
-          vec4 clouds=texture2D(localCloud,chart),wet=texture2D(localWet,chart);
-          float cover=${level===0?'wet.a':level===1?'clouds.r':'clouds.g'};
+          vec4 sampleWx=texture2D(${level===0?'localWet':'localCloud'},chart);
+          float cover=${level===0?'sampleWx.a':level===1?'sampleWx.r':'sampleWx.g'};
           if(cover<.015) discard;
-          vec2 p=chart*vec2(46.,30.)+vec2(wxTime*.0014,-wxTime*.0008)+${level.toFixed(1)}*13.;
-          float n=billow(p),volume=smoothstep(.86-cover*.83,1.02-cover*.73,n);
+          vec2 p=chart*${level===2?'vec2(32.,53.)':'vec2(53.,36.)'}+vec2(wxTime*.0014,-wxTime*.0008)+${level.toFixed(1)}*13.;
+          p+=vec2(noise(p*.43),noise(p*.43+19.))*1.6;
+          float n=billow(p),volume=smoothstep(.86-cover*.52,1.01-cover*.40,n);
           float near=smoothstep(.045,.65,distance(cameraPosition,wp));
           vec2 edge=min(chart,1.-chart)*vec2(60.,38.);
           float facing=abs(dot(normalize(cameraPosition-wp),normalize(wp+vec3(0.,6371.,0.))));
           float veil=smoothstep(0.,1.,min(edge.x,edge.y))*mix(.20,1.,smoothstep(.015,.23,facing));
-          float a=volume*min(.86,cover*1.35)*near*veil*wxOpacity*${level===0?'.76':'.75'};
-          vec3 tone=mix(vec3(.48,.57,.62),vec3(.99,.97,.91),smoothstep(.15,.83,n)-min(.34,(wet.r+wet.b)*.26));
+          float a=volume*near*veil*wxOpacity*${level===0?'cover*.84':'sampleWx.a*cover*.76'};
+          float rim=clamp(.65+1.5*(noise(p+vec2(cloudSun.x,-cloudSun.z)*.58)-n),0.,1.);
+          vec3 tone=mix(vec3(.50,.59,.67),vec3(.99,.97,.91),rim*(1.-volume*.27));
           tone=mix(vec3(.09,.13,.20),tone,wxLight);gl_FragColor=vec4(tone,a);
         }`});
     const mesh=new T.Mesh(geometry(level),mat);scene.add(mesh);layers.push(mesh);
@@ -103,20 +106,22 @@ export function weatherEffects(scene,field,feed,small) {
   const flakes=new T.Points(sheetGeometry(particleBase),dotMat);flakes.frustumCulled=false;scene.add(flakes);
   let revision=-1,bucket=-1,localKey='',fieldCount=0;
   function paint(now) {
-    const active=[false,false,false];
+    present.fill(false);visual.clear();
     for(let j=0;j<g.height;j++) for(let i=0;i<g.width;i++) {
-      const s=feed.sample(g.west+i*g.dx,g.south+j*g.dy,now),k=(j*g.width+i)*4;
-      cloudBytes[k]=Math.round(255*(s?.low??0));cloudBytes[k+1]=Math.round(255*(s?.mid??0));cloudBytes[k+2]=Math.round(255*(s?.high??0));cloudBytes[k+3]=s?.forecast?255:0;
+      const lon=g.west+i*g.dx,lat=g.south+j*g.dy,s=feed.sample(lon,lat,now),k=(j*g.width+i)*4;
+      visual.write(i,j,s,s?.low==null && s?.mid==null && s?.high==null && field.country(lon,lat)==='Schweiz');
       effectBytes[k]=Math.round(255*(s?.rain||(!s?.snow?s?.intensity:0)||0));
       effectBytes[k+1]=Math.round(255*(s?.snow??0));effectBytes[k+2]=Math.round(255*(s?.hail??0));
       effectBytes[k+3]=s?.fog?255:s?.stratus?105:0;
-      active[0]||=effectBytes[k+3]>3;active[1]||=cloudBytes[k]>3;active[2]||=cloudBytes[k+1]>3;
+      present[0]||=effectBytes[k+3]>3;present[1]||=s?.low>.015;present[2]||=s?.mid>.015;
     }
-    cloud.needsUpdate=effect.needsUpdate=true;layers.forEach((l,i)=>{l.visible=active[i];});
+    visual.finish();cloud.needsUpdate=effect.needsUpdate=true;
   }
   function update(camera,ll,range,solar,now,time,reduced) {
     const next=Math.floor(now/MINUTE);
     if(revision!==feed.revision||bucket!==next) {revision=feed.revision;bucket=next;localKey='';paint(now);}
+    const visibility=cloudVisibility(range);U.wxOpacity.value=visibility;
+    layers.forEach((l,i)=>{l.visible=present[i] && visibility>0;});
     const cx=Math.round((ll[0]-g.west)/g.dx),cy=Math.round((ll[1]-g.south)/g.dy);
     const key=range<83?`${cx}/${cy}`:'far';
     if(key!==localKey) {
@@ -135,7 +140,7 @@ export function weatherEffects(scene,field,feed,small) {
     U.wxTime.value=reduced?0:time/1000%4096;U.wxLight.value=.15+.85*solar.lit;
     dotMat.uniforms.pixels.value=camera.userData.height??700;
     const local=feed.sample(...ll,now),eye=geographic(camera.position.x,camera.position.y,camera.position.z),atEye=feed.sample(...eye,now);
-    const agl=camera.position.distanceTo(earthCentre)-6371-field.height(...eye);
+    const altitude=camera.position.distanceTo(earthCentre)-6371,ground=field.height(...eye),agl=altitude-ground;
     // At street scale a whole forecast cell would contain almost no visible drops.
     // Add one near-eye volume only inside a wet column, using the actual local radar pixel.
     const near=range<6 && agl<2.8 && atEye && (atEye.intensity>0||atEye.hail>0);
@@ -149,10 +154,11 @@ export function weatherEffects(scene,field,feed,small) {
     }
     flakes.geometry.instanceCount=fieldCount+(near?1:0);
     shafts.visible=fieldCount>0 && range<83;flakes.visible=flakes.geometry.instanceCount>0 && range<32;
-    const mist=atEye?(.78*atEye.fog*ease(clamp((.55-agl)/.48,0,1))+
-      .35*(atEye.low??0)*Math.exp(-((agl-.85)**2)/.36)):0;
-    return {local,mist:Math.min(.85,mist),animate:!reduced && flakes.visible};
+    const [eyeLow,,,weight]=visual.sample(...eye);
+    const mist=.78*(atEye?.fog??0)*ease(clamp((.55-agl)/.48,0,1))+
+      .35*eyeLow*weight*Math.exp(-((altitude-cloudBase(1,ground,...eye))**2)/.36);
+    return {local,mist:Math.min(.85,mist)*visibility,visibility,animate:!reduced && flakes.visible};
   }
   const earthCentre=new T.Vector3(0,-6371,0),vertical=new T.Vector3();
-  return {uniforms:U,update,dispose(){cloud.dispose();effect.dispose();}};
+  return {uniforms:U,cloudsAt:visual.sample,update,dispose(){cloud.dispose();effect.dispose();}};
 }

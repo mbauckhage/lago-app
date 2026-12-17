@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sceneDay,solarAt,sunHeight } from '../src/crew-race/sun.js';
 import { normal } from '../src/crew-race/geodesy.js';
+import { cloudBase,cloudField,cloudVisibility } from '../src/crew-race/cloud-field.js';
 import { conditions,forecastFields,HOUR,MINUTE,lv95,meteoGrid,missing,radarAt,wetByte } from '../shared/race-weather.js';
 import { liveWeather } from '../src/crew-race/live-weather.js';
 import { pointGrid } from '../server/race-weather-source.js';
@@ -17,6 +18,27 @@ function layer(lon,lat,value,time=now) {
   const [e,n]=lv95(lon,lat);
   return {time,west:e-500,north:n+500,width:1,height:1,step:1000,bytes:Uint8Array.of(value)};
 }
+
+test('only cloud appearance spills past the last forecast cell and it clears with its source',()=>{
+  const field=cloudField(),j=34,lat=g.south+j*g.dy,lon=g.west+(g.width-1)*g.dx;
+  field.write(g.width-1,j,{low:.8,mid:.4,high:.2},false);field.finish();
+  const edge=field.sample(lon,lat),near=field.sample(lon+.07,lat),far=field.sample(lon+.30,lat);
+  assert.ok(edge[3]>.999 && near[3]<edge[3] && near[3]>far[3] && far[3]>0);
+  assert.ok(Math.abs(near[0]-.8)<.01);assert.equal(field.sample(lon+.42,lat)[3],0);
+  assert.equal(conditions(forecast(),null,lon+.07,lat,now),null);
+  field.clear();field.write(g.width-1,j,null,true);field.finish();
+  assert.deepEqual(field.sample(lon+.07,lat).slice(0,3),[0,0,0]);
+});
+
+test('valley fog stays below raised cloud decks; map-scale visibility is smooth and reversible',()=>{
+  for(const ground of [.5,2.4,4.2]) {
+    const levels=[0,1,2].map(level=>cloudBase(level,ground,9,47));
+    assert.ok(levels[0]-ground<.2 && levels[1]-ground>.68 && levels[2]>levels[1]+.5);
+  }
+  const ramp=Array.from({length:351},(_,i)=>cloudVisibility(i));
+  assert.equal(ramp[30],1);assert.equal(ramp[240],0);
+  assert.ok(ramp.slice(1).every((v,i)=>v<=ramp[i] && ramp[i]-v<.01));
+});
 
 test('one lighting revolution closes on present Swiss time, including on a DST date and after retiming',()=>{
   const clock=sceneDay(),t=Date.UTC(2026,2,28,12,20),start=clock.sample(t);

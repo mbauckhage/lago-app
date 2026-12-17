@@ -25,7 +25,7 @@ const wide = computed(()=>['overview','pullback'].includes(view.value.kind));
 const title = computed(()=>view.value.kind==='orbit'?'Planet Erde':wide.value?'Die ganze Tour':view.value.place.name);
 const subtitle = computed(()=>({
   orbit:'Europa · Kurs auf Rapperswil', arrival:'Start / Ziel · Zürichsee', overview:'Schweiz · Gesamter Rundkurs',
-  course:view.value.landmark?`${view.value.landmark} im Blick`:view.value.place.region,
+  course:!view.value.tunnel && view.value.landmark?`${view.value.landmark} im Blick`:view.value.place.region,
   pullback:'Zurück zur Streckenübersicht', explore:view.value.place.name===view.value.country?'Topografischer Weltatlas':`${view.value.place.region} · ${view.value.country}`
 })[view.value.kind] ?? view.value.place.region);
 const coordinate = computed(()=>{
@@ -48,6 +48,7 @@ const atlasPlaces=[
 ];
 function goPlace(event,entry) {scene.locate(...entry.slice(1));event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function weatherPlace(event,r) {scene.locate(r.lon,r.lat,9,r.name);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
+function goPortal(event,kind) {scene.locatePortal(kind);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 
 function focus(id) {
   if (scene) scene.focus(id);
@@ -151,6 +152,8 @@ defineExpose({ focus });
         <details class="credits places" name="race-atlas-panel">
           <summary>Atlasorte</summary>
           <div><button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
+            <button type="button" @click="goPortal($event,'road')">Streckentunnel · Tessin</button>
+            <button type="button" @click="goPortal($event,'rail')">Vereina · Südportal</button>
             <button type="button" @click="scene.flyStage('Sent'); $event.currentTarget.closest('details').open=false">Wendekurve abfliegen</button></div>
         </details>
         <details class="credits" name="race-atlas-panel">
@@ -251,7 +254,7 @@ defineExpose({ focus });
 .atlas-label { position:absolute; pointer-events:none; transform:translateX(-50%); color:#fff9e6; padding:.08rem .23rem; background:#1b3035a8; font:600 .72rem/1.1 system-ui,sans-serif; text-shadow:0 1px 3px #102127; white-space:nowrap; }
 .atlas-label-water,.atlas-label-river { color:#c6f5f6; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-peak,.atlas-label-pass { color:#f1e7c7; }.atlas-label-peak::before { content:'▴ '; }
-.atlas-label-site,.atlas-label-land { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
+.atlas-label-site,.atlas-label-land,.atlas-label-portal { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .instruments { inset:auto clamp(.9rem,3.2vw,3rem) calc(5.2rem + env(safe-area-inset-bottom,0px)); display:flex; align-items:end; justify-content:space-between; gap:.75rem; pointer-events:none; }
 .caption { min-width:0; text-shadow:0 1px 8px #091c26; }
