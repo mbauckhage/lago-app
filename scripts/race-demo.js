@@ -1,9 +1,11 @@
 import { DateTime } from 'luxon';
 import { weatherService,weatherPaths } from '../server/race-weather.js';
+import { raceBuildingOverlay } from '../server/race-buildings.js';
 
 // Vite serve-only middleware. No database, credentials, proxy or production API access.
-export function raceDemo() {
+export function raceDemo(buildingSetting='["St. Gallerstrasse 40"]') {
   const weather=weatherService();
+  let overlay;
   const group = { id: 'Lago Nostre', name: 'Lago Nostre', photo: null };
   const fixtures = [
     ['Alva Licht', 32, 25, 16], ['Nilo Bergwind', 24, 21, 12], ['Lumi See', 24, 21, 12],
@@ -27,6 +29,18 @@ export function raceDemo() {
       });
       server.middlewares.use('/api', (req, res) => {
         const path = new URL(req.url, 'http://localhost').pathname;
+        if(req.method==='GET' && path==='/race/buildings') {
+          res.setHeader('Cache-Control','private, no-store');
+          res.setHeader('Content-Type','application/json');
+          const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) &&
+            /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(req.headers.host??'');
+          if(!local || req.headers['sec-fetch-site']==='cross-site' || (req.headers.origin && req.headers.origin!==`http://${req.headers.host}`)) {
+            res.writeHead(403).end(JSON.stringify({message:'Nur in der lokalen Renn-Demo verfügbar.'}));return;
+          }
+          try {res.end(JSON.stringify(overlay??=raceBuildingOverlay(buildingSetting)));}
+          catch(e) {server.config.logger.error(`Rennatlas: ${e.message}`);res.writeHead(500).end(JSON.stringify({message:'Gebäudeauswahl nicht verfügbar.'}));}
+          return;
+        }
         if(req.method==='GET' && Object.hasOwn(weatherPaths,path)) {
           void weather.get(weatherPaths[path]).then(({body,status})=>{
             res.writeHead(200,{'Content-Type':'application/json','Content-Encoding':'gzip','Cache-Control':'no-store','X-Lago-Weather':status}).end(body);

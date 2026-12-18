@@ -3,13 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import Icon from '../Icon.vue';
 import { countryRings, createRaceCourse, project } from '../crew-race/illustration.js';
 import { coursePlaces, occupiedPositions } from '../crew-race/flight-path.js';
+import { survey,surveyPlaces } from '../crew-race/rapperswil-data.js';
 
 const props = defineProps({ standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean });
 const emit = defineEmits(['unavailable']);
 const canvas = ref(null), surface = ref(null), ready = ref(false);
 const course = createRaceCourse(true), places = coursePlaces(course);
+const surveyYears=[...new Set(survey.modelItems.map(id=>id.split('_').at(-2)))].sort().join('/');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const abort = new AbortController();
+const buildingPlaces=shallowRef([]), buildingError=ref(false);
 let scene, pendingFocus = null;
 const vMapAnchor={
   mounted(el,{value}) {scene?.bindAnnotation(value,el);},
@@ -42,6 +45,18 @@ const atlasPlaces=computed(()=>[
 function goPlace(event,entry) {scene.locate(...entry.slice(1));event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function weatherPlace(event,r) {scene.locate(r.lon,r.lat,9,r.name);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function goPortal(event,kind) {scene.locatePortal(kind);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
+function goBuilding(event,egid) {scene.locateBuilding(egid);event.currentTarget.closest('.places').open=false;canvas.value.focus({preventScroll:true});}
+async function loadBuildingPlaces() {
+  buildingError.value=false;
+  try {
+    const response=await fetch('/api/race/buildings',{signal:abort.signal,cache:'no-store'});
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const places=surveyPlaces(await response.json());
+    if(!abort.signal.aborted) {scene.setBuildings(places);buildingPlaces.value=places;}
+  } catch(error) {
+    if(!abort.signal.aborted) {buildingError.value=true;console.warn('Rennatlas: Gebäudeauswahl nicht verfügbar.',error.message);}
+  }
+}
 function closeOutside(event) {
   const panel=event.currentTarget.querySelector('details[open]');
   if(panel && !panel.contains(event.target)) panel.open=false;
@@ -49,6 +64,22 @@ function closeOutside(event) {
 function closePanel(event) {
   const panel=event.target.closest('details[open]');
   if(panel) {panel.open=false;panel.querySelector('summary').focus({preventScroll:true});event.stopPropagation();}
+}
+
+// A pinch can suppress Chromium's next compatibility click. Use the actual
+// touch completion on the fixed controls; leave menu scrolling and keyboard activation native.
+let controlTap=null;
+function startControlTap(event) {
+  const el=event.target.closest('.nav > button,.tool-pop > summary'),t=event.touches[0];
+  controlTap=el&&event.touches.length===1?{el,id:t.identifier,x:t.clientX,y:t.clientY}:null;
+}
+function sameControlTouch(t) {
+  return controlTap&&t?.identifier===controlTap.id&&Math.hypot(t.clientX-controlTap.x,t.clientY-controlTap.y)<8;
+}
+function endControlTap(event) {
+  const el=sameControlTouch(event.changedTouches[0])&&controlTap.el;controlTap=null;
+  if(!el||event.touches.length||!event.cancelable) return;
+  event.preventDefault();el.focus({preventScroll:true});el.click();
 }
 
 function focus(id) {
@@ -87,6 +118,7 @@ onMounted(async()=>{
     if (pendingFocus!==null) scene.focus(pendingFocus);
     else if (!motion.matches) scene.replay();
     ready.value=true;scene.setActive(props.active);
+    void loadBuildingPlaces();
     motion.addEventListener('change',reducedChanged);
   } catch (problem) { failed(problem); }
 });
@@ -146,7 +178,8 @@ defineExpose({ focus });
       <div class="tools" role="group" aria-label="Kartensteuerung">
         <button v-if="inTour" type="button" class="tour" @click="scene.reset()">Flug überspringen <span aria-hidden="true">↗</span></button>
         <button v-else type="button" class="tour" @click="scene.replay()">Rundflug starten <span aria-hidden="true">▷</span></button>
-        <div class="nav">
+        <div class="nav" @touchstart.passive="startControlTap" @touchmove.passive="!sameControlTouch($event.touches[0]) && (controlTap=null)"
+          @touchend="endControlTap" @touchcancel="controlTap=null">
           <button type="button" aria-label="Verkleinern" title="Verkleinern" @click="scene.zoom(1.38)">−</button>
           <button type="button" aria-label="Vergrössern" title="Vergrössern" @click="scene.zoom(.72)">+</button>
           <button type="button" aria-label="Ganze Strecke zeigen" title="Streckenübersicht" @click="scene.reset()">
@@ -160,6 +193,11 @@ defineExpose({ focus });
                 <button v-if="view.solarMode==='held'" type="button" @click="scene.nowLight()">Jetzt</button>
               </div>
               <slot name="route-preview" />
+              <details v-if="buildingPlaces.length" class="building-places">
+                <summary>Gebäude in Rapperswil-Jona <Icon name="next"/></summary>
+                <div><button v-for="a in buildingPlaces" :key="a.egid" type="button" @click="goBuilding($event,a.egid)">{{ a.name }}</button></div>
+              </details>
+              <button v-else-if="buildingError" type="button" @click="loadBuildingPlaces">Gebäudeauswahl erneut laden</button>
               <button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
               <button v-if="view.roadPortal" type="button" @click="goPortal($event,'road')">Streckentunnel · Tessin</button>
               <button v-if="view.railPortal" type="button" @click="goPortal($event,'rail')">Vereina · Südportal</button>
@@ -175,6 +213,11 @@ defineExpose({ focus });
                 {{ view.weather?.stale?'Abruf verzögert; nur zeitlich gültige Daten werden gezeigt.':'' }}</p>
               <p>Relief: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen und Datenpartner</a>.
                 Namen: ©swisstopo (swissNAMES3D), Natural Earth. Kartografie: Natural Earth; BFS / GEOSTAT.</p>
+              <p>Rapperswil-Jona: ©swisstopo,
+                <a href="https://www.swisstopo.admin.ch/en/landscape-model-swissbuildings3d-3-0-beta" target="_blank" rel="noreferrer">swissBUILDINGS3D 3.0 Beta</a>
+                (Modellstände {{ surveyYears }}), swissALTI3D und swissBOUNDARIES3D. Die markierten Häuser sind über die EGID mit dem
+                <a href="https://www.swisstopo.admin.ch/en/official-directory-of-building-addresses" target="_blank" rel="noreferrer">Gebäudeadressverzeichnis</a>
+                verknüpft (Adressstand {{ survey.addressDate }}). Aussenhüllen in Originalgrösse, auf 5 cm kodiert. Das Nachtlicht ist illustrativ; keine Innenräume oder fotografischen Fassaden.</p>
               <p>Landbedeckung: MODIS MCD12Q1 / NASA GIBS und
                 <a href="https://doi.org/10.5281/zenodo.7254221" target="_blank" rel="noreferrer">© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium</a>.</p>
               <p>Strassen und Gebäude: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>,
@@ -231,6 +274,7 @@ details:not([open]) > .map-panel { display:none; }
 .atlas-label-water,.atlas-label-river { color:#c6f5f6; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-peak,.atlas-label-pass { color:#f1e7c7; }.atlas-label-peak::before { content:'▴ '; }
 .atlas-label-site,.atlas-label-land,.atlas-label-portal { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
+.atlas-label-address { color:#ddffff; background:#0b444fee; border-bottom:2px solid #62dfeb; }
 .atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .tools { position:absolute; z-index:2; right:var(--edge); bottom:calc(4.8rem + env(safe-area-inset-bottom,0px)); display:grid; justify-items:end; gap:.38rem; }
 .tour { padding:.55rem .8rem; min-height:40px; font-size:.77rem; font-weight:650; }
@@ -239,6 +283,9 @@ details:not([open]) > .map-panel { display:none; }
 .nav > * + * { border-left:1px solid #c7d9d13b; }.nav svg { width:1.15rem; }
 .tool-pop > .map-panel { right:0; bottom:calc(100% + .4rem); width:min(17rem,calc(100cqw - 2rem)); max-height:min(54cqh,calc(100cqh - 11.5rem - env(safe-area-inset-bottom,0px))); }
 .place-list { display:grid; padding:.3rem; }.place-list button { min-height:36px; padding:.25rem .5rem; text-align:left; }
+.building-places > summary { min-height:44px; padding:.3rem .5rem; display:flex; align-items:center; justify-content:space-between; color:#a0f1f3; }
+.building-places > summary svg { width:.85rem; }.building-places[open] > summary svg { transform:rotate(90deg); }
+.building-places[open] > div { display:grid; margin-left:.55rem; border-left:2px solid #54c2cb; }
 .tools button:hover,.tool-pop > summary:hover,.tool-pop[open] > summary,.weather-line:hover,.weather-card button:hover,.pin:hover { background:#34515b; }
 .flight :is(button,summary,a):focus-visible { outline:2px solid #ffc38c; outline-offset:-2px; }
 @media(max-width:600px), (pointer:coarse) and (max-height:520px) {

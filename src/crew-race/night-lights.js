@@ -1,7 +1,16 @@
 import * as T from 'three';
 
-// One emissive facade shader serves landmark walls, instances and mapped footprints;
-// no point light or draw call per window. Coordinates are wall kilometres.
+// Cartographic light, not surveyed windows or an occupancy feed. Coordinates are wall kilometres.
+export const facadeLightGLSL=`
+  vec3 atlasWindowLight(vec2 wallKm,vec2 pixelKm) {
+    vec2 pitch=vec2(.0046,.0042),unit=wallKm/pitch,pixel=pixelKm/pitch,cell=floor(unit);
+    float lit=step(.40,fract(sin(dot(mod(cell,4096.),vec2(12.9898,78.233)))*43758.54));
+    vec2 edge=abs(fract(unit)-vec2(.50,.54)),aa=min(pixel,vec2(.22));
+    vec2 win=1.-smoothstep(vec2(.20,.24)-aa*.5,vec2(.23,.27)+aa*.5,edge);
+    float far=smoothstep(.35,1.3,max(pixel.x,pixel.y));
+    return vec3(1.,.54,.19)*mix(win.x*win.y*lit,.11,far)*1.35;
+  }`;
+
 export function facadeMaterial(night,mapped=false) {
   const m=new T.MeshLambertMaterial({vertexColors:mapped,flatShading:!mapped,side:mapped?T.DoubleSide:T.FrontSide});
   m.onBeforeCompile=shader=>{
@@ -9,14 +18,8 @@ export function facadeMaterial(night,mapped=false) {
     shader.vertexShader='varying vec3 pane;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
       ${mapped?'pane=vec3(uv,uv.y>=0.?1.:0.);':`float wx=length(instanceMatrix[0].xyz),wy=length(instanceMatrix[1].xyz),wz=length(instanceMatrix[2].xyz);
         pane=vec3(abs(normal.x)>.5?(position.z+.5)*wz:(position.x+.5)*wx,position.y*wy,1.-abs(normal.y));`}`);
-    shader.fragmentShader='varying vec3 pane;uniform float streetNight;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
-      vec2 unit=pane.xy/vec2(.0046,.0042),cell=floor(unit);
-      float occupied=step(.40,fract(sin(dot(mod(cell,4096.),vec2(12.9898,78.233)))*43758.54));
-      vec2 edge=abs(fract(unit)-vec2(.50,.54)),aa=min(fwidth(unit),vec2(.22));
-      vec2 win=1.-smoothstep(vec2(.20,.24)-aa*.5,vec2(.23,.27)+aa*.5,edge);
-      float far=smoothstep(.35,1.3,max(fwidth(unit.x),fwidth(unit.y)));
-      float lit=mix(win.x*win.y*occupied,.11,far)*pane.z*streetNight;
-      outgoingLight+=vec3(1.,.54,.19)*lit*1.35;
+    shader.fragmentShader=facadeLightGLSL+'\nvarying vec3 pane;uniform float streetNight;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      outgoingLight+=atlasWindowLight(pane.xy,fwidth(pane.xy))*pane.z*streetNight;
       #include <opaque_fragment>`);
   };
   m.customProgramCacheKey=()=>`atlas-windows-${mapped?'survey':'symbol'}`;

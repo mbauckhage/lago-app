@@ -70,10 +70,10 @@ def main():
         desktop.goto(url, wait_until="networkidle")
         atlas = desktop.locator(".flight")
         desktop.wait_for_selector('[data-phase="orbit"]')
-        desktop.locator(".places summary").click()
+        desktop.locator(".places > summary").click()
         preview=desktop.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen")
         assert not preview.is_checked()
-        preview.check();desktop.locator(".places summary").click()
+        preview.check();desktop.locator(".places > summary").click()
         capture(desktop,"01-orbit")
         phases, stops, regions, landmarks, sunlight = [], [], set(), set(), set()
         first = time.monotonic()
@@ -180,7 +180,7 @@ def main():
         desktop.get_by_role("button",name="Flug überspringen").click()
         desktop.wait_for_selector('[data-phase="overview"]')
         def place(label):
-            desktop.locator(".places summary").click()
+            desktop.locator(".places > summary").click()
             desktop.get_by_role("button",name=label,exact=True).click()
         place("Wendekurve abfliegen")
         desktop.wait_for_selector('[data-phase="course"]')
@@ -211,7 +211,7 @@ def main():
           let previous=4;
           await new Promise(resolve=>{function tick(now){
             const s=(now-start)/1000;
-            const d=s<2.1 ? 4*Math.pow(.24/4,Math.min(1,s/2.1)) : .24*Math.exp(.77*(1-Math.cos((s-2.1)*3)));
+            const d=s<2.1 ? 4*Math.pow(.09/4,Math.min(1,s/2.1)) : .09*Math.exp(.77*(1-Math.cos((s-2.1)*3)));
             el.dispatchEvent(new WheelEvent('wheel',{deltaY:Math.log(d/previous)/.0019,bubbles:true,cancelable:true}));
             previous=d;if(s<5.4) requestAnimationFrame(tick);else resolve();
           }requestAnimationFrame(tick)});
@@ -220,7 +220,7 @@ def main():
         metrics["movingCloseZoom"]=summary(times)
         desktop.mouse.move(640,395)
         for _ in range(10): desktop.mouse.wheel(0,-270)
-        desktop.wait_for_function("Number(document.querySelector('.flight').dataset.distance)<.247")
+        desktop.wait_for_function("Number(document.querySelector('.flight').dataset.distance)<.096")
         desktop.wait_for_timeout(600)
         capture(desktop,"10-closest")
         metrics["closestRangeKm"]=round(float(atlas.get_attribute("data-distance")),3)
@@ -275,7 +275,10 @@ def main():
                 [{"x":center+(x-center)*factor,"y":y,"id":i+1} for i,x in enumerate((x1,x2))] if factor else []})
         mobile.wait_for_selector('[data-phase="explore"]')
         mobile.wait_for_function("initial=>Number(document.querySelector('.flight').dataset.distance)<initial*.8",arg=overview_range)
-        mobile.locator(".places summary").tap()
+        # Chromium can deliver touchend without a compatibility click directly
+        # after a map pinch. Exercise that sequence even on a fast test machine.
+        mobile.locator(".places > summary").evaluate("el=>el.addEventListener('touchend',e=>e.preventDefault(),{once:true,passive:false})")
+        mobile.locator(".places > summary").tap()
         mobile.get_by_role("button",name="Rapperswil · Start / Ziel",exact=True).tap()
         mobile.wait_for_timeout(250)
         start_index=mobile.evaluate("window.draws.length")

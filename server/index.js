@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { setupCarpools } from './carpools.js';
 import { setupCrewScoring } from './crew-scoring.js';
 import { setupRaceWeather } from './race-weather.js';
+import { setupRaceBuildings } from './race-buildings.js';
 import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
@@ -142,6 +143,7 @@ setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
 if (crewEnabled) {
   setupCrewScoring(app, db, member, error);
   setupRaceWeather(app,member);
+  setupRaceBuildings(app,db,member,error);
 }
 
 app.get('/api/me/groups', async req => {

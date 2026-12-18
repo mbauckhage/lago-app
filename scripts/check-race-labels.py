@@ -12,7 +12,7 @@ from PIL import Image
 ASSETS=Path(__file__).resolve().parents[1]/"src"/"crew-race"/"assets"
 
 
-def anchors(small):
+def anchors(small,places):
     """Ground survey points and model roof points are distinct, even when they share a name."""
     data=json.loads((ASSETS/"names"/"index.json").read_text(encoding="utf-8"))
     rows=list(data["core"])
@@ -20,15 +20,23 @@ def anchors(small):
         x,y=map(int,path.stem.split("-"))
         if 16<=x<=21 and 92<=y<=95: rows+=json.loads(path.read_text(encoding="utf-8"))
     image=Image.open(ASSETS/"mobile"/"alpine-field.webp" if small else ASSETS/"alpine-field.png").convert("RGB")
-    w,s,e,n=json.loads((ASSETS/"atlas.json").read_text())["alps"]
+    alps=json.loads((ASSETS/"atlas.json").read_text())["alps"]
+    city=json.loads((ASSETS/"rapperswil"/"index.json").read_text(encoding="utf-8"));local=city["terrain"]
+    town=Image.open(ASSETS/"rapperswil"/"terrain.webp").convert("RGB")
     sp,cp=math.sin(math.radians(46.82)),math.cos(math.radians(46.82))
-    def height(lon,lat):
-        u=(lon-w)/(e-w)*(image.width-1);v=(n-lat)/(n-s)*(image.height-1)
+    def sample(img,bounds,lon,lat):
+        w,s,e,n=bounds;u=(lon-w)/(e-w)*(img.width-1);v=(n-lat)/(n-s)*(img.height-1)
         i,j=int(u),int(v);metres=0
         for dy in (0,1):
             for dx in (0,1):
-                r,g,_=image.getpixel((i+dx,j+dy));metres+=(r*256+g)*(1-abs(u-i-dx))*(1-abs(v-j-dy))
-        return .00145*metres
+                r,g,_=img.getpixel((i+dx,j+dy));metres+=(r*256+g)*(1-abs(u-i-dx))*(1-abs(v-j-dy))
+        return metres
+    def height(lon,lat):
+        old=.00145*sample(image,alps,lon,lat);w,s,e,n=local["bounds"];dx,dy=local["fade"]
+        f=min(1,(lon-w)/dx,(e-lon)/dx,(lat-s)/dy,(n-lat)/dy)
+        if f<=0:return old
+        f=f*f*(3-2*f)
+        return (1-f)*old+f*(.0001*sample(town,local["bounds"],lon,lat)+local["datum"]*.001)
     def local_floor(x,z):
         radius=6371.
         for _ in range(2):
@@ -47,6 +55,7 @@ def anchors(small):
     for feature in json.loads(subprocess.check_output(["node","--input-type=module","-e",js],cwd=ASSETS.parents[2])):
         x,z=feature["xz"];pin=feature["name"]=="pin/105"
         out.setdefault(feature["name"] if pin else "site/"+feature["name"],[]).append([x,local_floor(x,z)+feature["height"],z,0 if pin else 10])
+    for a in places:out["address/"+a["name"]]=[[*a["anchor"],-20]]
     return out
 
 
@@ -94,17 +103,17 @@ def main():
     with sync_playwright() as pw:
         with pw.chromium.launch(channel="chromium") as browser:
             for small in (False,True):
-                points=anchors(small)
                 options=pw.devices["Pixel 7"] if small else {"viewport":{"width":1000,"height":650}}
                 video={"record_video_dir":args.video.parent,"record_video_size":options["viewport"]} if not small and args.video else {}
                 ctx=browser.new_context(**options,**video,reduced_motion="reduce");page=ctx.new_page()
                 url="http://127.0.0.1:5183/";rows=page.request.get(url+"api/members").json()
                 assert {r["name"] for r in rows}=={"Alva Licht","Miro Moos","Fina Wolke","Lumi See","Nilo Bergwind"},"Not the isolated race demo"
+                points=anchors(small,page.request.get(url+"api/race/buildings").json()["targets"])
                 rider=next(r for r in rows if r["id"]==105 and r["name"]=="Fina Wolke");rider["race_points"]=0
                 page.route(re.compile(r"^http://127\.0\.0\.1:5183/api/members(?:\?.*)?$"),lambda r:r.fulfill(json=rows))
                 page.add_init_script(PROBE);page.goto(url+"?view=race",wait_until="networkidle")
                 page.wait_for_selector('[data-phase="overview"]');page.evaluate("s=>{window.survey=s}",points)
-                page.locator(".places summary").click()
+                page.locator(".places > summary").click()
                 bend=page.get_by_role("button",name="Wendekurve abfliegen")
                 if not bend.count():page.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen").check()
                 bend.click()
@@ -112,7 +121,7 @@ def main():
                 for mode in ("course","drag","zoom"):
                     phase="course" if mode=="course" else "explore"
                     if mode!="course":
-                        page.locator(".places summary").click()
+                        page.locator(".places > summary").click()
                         page.get_by_role("button",name="Rapperswil · Start / Ziel").click()
                         # Orbit about a nearby point, not the test rider itself.
                         for _ in range(3):page.locator(".viewport").press("ArrowRight")

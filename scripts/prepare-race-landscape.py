@@ -154,6 +154,11 @@ def roads(template,plate,bounds,zoom,budget):
     x0,x1=math.floor((w+180)/360*size),math.floor((e+180)/360*size)
     y0,y1=math.floor(my(n)),math.floor(my(s))
     draw=ImageDraw.Draw(plate)
+    if zoom>=13:
+        from shapely import prepare
+        from shapely.geometry import Polygon,shape
+        city=shape({"type":"MultiPolygon","coordinates":json.loads((OUT/"rapperswil"/"index.json").read_text(encoding="utf-8"))["boundary"]})
+        prepare(city)
     def tunnel(line):
         distance=0.
         for a,b in zip(line,line[1:]):
@@ -178,9 +183,12 @@ def roads(template,plate,bounds,zoom,budget):
             for name in ("building","waterway","transportation"):
                 if name not in layers: continue
                 layer=layers[name];extent=layer["extent"]
-                def point(p):
+                def lonlat(p):
                     lon=(x+p[0]/extent)/size*360-180
                     lat=math.degrees(math.atan(math.sinh(math.pi*(1-2*(y+p[1]/extent)/size))))
+                    return lon,lat
+                def point(p):
+                    lon,lat=lonlat(p)
                     return ((lon-w)/(e-w)*plate.width,(n-lat)/(n-s)*plate.height)
                 for f in layer["features"]:
                     kind=f["properties"].get("class","")
@@ -193,6 +201,7 @@ def roads(template,plate,bounds,zoom,budget):
                             elif len(pts)>1: draw.line(pts,13 if name=="waterway" else 15,width=1)
                     elif name=="building" and g["type"] in ("Polygon","MultiPolygon"):
                         for poly in coords if g["type"]=="MultiPolygon" else [coords]:
+                            if zoom>=13 and city.intersects(Polygon([lonlat(p) for p in poly[0]])):continue
                             draw.polygon([point(p) for p in poly[0]],16)
 
 

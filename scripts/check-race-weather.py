@@ -87,7 +87,7 @@ def main():
         metrics={"fixture":"summer hail, overcast, lit streets","phone":"Pixel 7 emulation","meanPinchFPS":round(1000/statistics.mean(ms),1),
                  "pinchP95FrameMs":round(sorted(ms)[int(.95*(len(ms)-1))],1),"maxFrameMs":round(max(ms),1),"canvasPixels":w*h,
                  "labelCounts":[wide,close],"precipitationDraws":page.evaluate("window.wetPoints")}
-        page.locator(".places summary").tap()
+        page.locator(".places > summary").tap()
         assert page.get_by_role("button",name="Wendekurve abfliegen").count()==0
         page.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen").check()
         page.get_by_role("button",name="Wendekurve abfliegen").tap()
@@ -99,13 +99,13 @@ def main():
         print(metrics,flush=True)
         if args.evidence: page.screenshot(path=args.evidence/"fixture-flight-snow.jpg",quality=86,scale="css")
         page.locator("canvas.viewport").tap(position={"x":160,"y":330})
-        page.locator(".places summary").tap()
+        page.locator(".places > summary").tap()
         page.get_by_role("button",name="Jetzt",exact=True).wait_for()
         held=page.locator(".clock-line time").inner_text();page.wait_for_timeout(420)
         assert page.locator(".clock-line time").inner_text()==held
         page.get_by_role("button",name="Jetzt",exact=True).tap()
         page.wait_for_function("document.querySelector('.clock-line time').textContent==='23:00'")
-        page.locator(".places summary").tap()
+        page.locator(".places > summary").tap()
         page.clock.set_fixed_time(initial+timedelta(minutes=21))
         page.get_by_role("button",name="Ganze Strecke zeigen").tap()
         place("Lugano","Regen",False)  # expired hail disappears, but the currently valid forecast survives
@@ -159,7 +159,7 @@ def main():
             faded.append(side.evaluate("cloudDraws.AtlasCloudDeck??0"))
         assert any(0<a<1 for a in faded) and faded[-1]==0 and not side.evaluate("cloudDraws"),faded
         for name,title in [("Weltkugel",None),("Streckentunnel · Tessin","Streckentunnel"),("Vereina · Südportal","Vereinatunnel")]:
-            side.locator(".places summary").tap()
+            side.locator(".places > summary").tap()
             if name=="Streckentunnel · Tessin":
                 assert side.get_by_role("button",name=name,exact=True).count()==0
                 assert side.get_by_role("button",name="Vereina · Südportal",exact=True).count()==0

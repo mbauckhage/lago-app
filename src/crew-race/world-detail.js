@@ -1,16 +1,18 @@
 import * as T from 'three';
 import { clamp,ease,wrap } from './geodesy.js';
 import { imageTexture,meta,reliefScale } from './earth-atlas.js';
+import { surveyedTown } from './rapperswil-data.js';
 
 export function worldDetail(invalidate) {
   const none=()=>new T.Vector4(500,500,1,1);
-  const uniforms={globalInk:{value:null},inkBounds:{value:none()},extraDEM:{value:null},extraBounds:{value:none()},detailMix:{value:0}};
+  const uniforms={globalInk:{value:null},inkBounds:{value:none()},townInkBounds:{value:new T.Vector4(0,0,0,0)},extraDEM:{value:null},extraBounds:{value:none()},detailMix:{value:0}};
   const current={},wanted={},failed=new Map();
-  let offlineOnly=Boolean(navigator.connection?.saveData)||typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined';
+  const saveData=Boolean(navigator.connection?.saveData);
+  let noWorker=typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined';
   let worker,busy=false,timer,dead=false,height,blend=0,revision=0,heightVersion=0,runningKey,footprints,labels=[];
-  function job(kind,z,lon,lat) {
+  function job(kind,z,lon,lat,town=false) {
     const n=2**z,x=Math.floor((lon+180)/360*n-.5),y=clamp(Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)*n/2-.5),0,n-2);
-    return {kind,z,x,y,key:`${kind}/${z}/${x}/${y}`};
+    return {kind,z,x,y,town,key:`${kind}/${z}/${x}/${y}${town?'/town':''}`};
   }
   function pump() {
     if(dead||busy) return;
@@ -19,7 +21,7 @@ export function worldDetail(invalidate) {
     if(!worker) {
       try { worker=new Worker(new URL('./detail-worker.js',import.meta.url),{type:'module'}); }
       catch(error) {
-        offlineOnly=true;console.warn('Rennatlas: Detail-Worker nicht verfügbar; Offline-Atlas bleibt aktiv.',error);invalidate();return;
+        noWorker=true;console.warn('Rennatlas: Detail-Worker nicht verfügbar; Offline-Atlas bleibt aktiv.',error);invalidate();return;
       }
       worker.onmessage=({data})=>{
         busy=false;
@@ -30,6 +32,11 @@ export function worldDetail(invalidate) {
           if(data.kind==='ink') {
             uniforms.globalInk.value?.image?.close?.();uniforms.globalInk.value?.dispose();
             uniforms.globalInk.value=imageTexture(data.bitmap,true);uniforms.inkBounds.value.set(...data.rect);
+            if(wanted.ink.town) {
+              const [west,top,w,h]=data.rect,latitude=y=>Math.atan(Math.sinh(Math.PI*(1-2*y)))*180/Math.PI;
+              const south=latitude(top+h);
+              uniforms.townInkBounds.value.set(west*360-180,south,w*360,latitude(top)-south);
+            } else uniforms.townInkBounds.value.z=0;
             footprints=data.buildings.length?data.buildings:null;
             labels=data.labels;
           } else {
@@ -52,12 +59,14 @@ export function worldDetail(invalidate) {
     busy=true;runningKey=req.key;worker.postMessage(req);
   }
   function update(ll,range,exploring) {
-    if(offlineOnly) return;
+    if(noWorker) return;
     const [lon,lat]=ll,[w,s,e,n]=meta.alps,mercator=Math.abs(lat)<84.5;
     const local=lon>w+.12&&lon<e-.12&&lat>s+.12&&lat<n-.12;
-    const nextHeight=!local && mercator && range<180?job('height',8,lon,lat):null;
+    const nextHeight=!saveData && !local && mercator && range<180?job('height',8,lon,lat):null;
     const z=clamp(Math.round(Math.log2(40075*Math.cos(lat*Math.PI/180)/Math.max(1.15*range,.16))),8,17);
-    const nextInk=exploring&&mercator&&(range<1.6||(!local&&range<38))?job('ink',z,lon,lat):null;
+    const town=exploring && range<1.6 && surveyedTown(lon,lat);
+    const nextInk=town?job('ink',Math.max(14,z),lon,lat,true):
+      !saveData&&exploring&&mercator&&(range<1.6||(!local&&range<38))?job('ink',z,lon,lat):null;
     if(nextHeight?.key!==wanted.height?.key || nextInk?.key!==wanted.ink?.key) {
       wanted.height=nextHeight;wanted.ink=nextInk;clearTimeout(timer);timer=setTimeout(pump,180);
     }
@@ -80,7 +89,7 @@ export function worldDetail(invalidate) {
   return {uniforms,update,tick,elevation,hasHeight:()=>Boolean(height),get revision(){return revision;},get heightVersion(){return heightVersion;},
     get footprints(){return wanted.ink?.key===current.ink?footprints:null;},
     get labels(){return wanted.ink?.key===current.ink?labels:[];},
-    get status(){return offlineOnly||[wanted.height,wanted.ink].some(r=>r&&failed.has(r.key))?'Offline-Atlas':busy?'Kartendetails laden …':'';},dispose(){
+    get status(){return noWorker||[wanted.height,wanted.ink].some(r=>r&&failed.has(r.key))?'Offline-Atlas':busy?'Kartendetails laden …':'';},dispose(){
     dead=true;clearTimeout(timer);worker?.terminate();uniforms.globalInk.value?.image?.close?.();
     uniforms.globalInk.value?.dispose();uniforms.extraDEM.value?.dispose();
   }};

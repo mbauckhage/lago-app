@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { imageTexture, meta, reliefScale } from './earth-atlas.js';
 import { clamp, geographic, meridian, normal, parallel, radians, radius } from './geodesy.js';
+import { survey } from './rapperswil-data.js';
 
 const charts=import.meta.glob('./assets/landcover/*.png',{query:'?url',import:'default',eager:true});
 const extent=([w,s,e,n])=>new T.Vector4(w,s,e-w,n-s);
@@ -36,13 +37,14 @@ function patchMesh(n,capacity) {
 
 export function planetSurface(scene,images,invalidate,small,detail,field,solar,weather) {
   const base=imageTexture(images.worldChart,true), regional=imageTexture(images.alpineChart,true), start=imageTexture(images.startChart,true);
-  const world=imageTexture(images.worldField), alps=imageTexture(images.alpineField);
+  const world=imageTexture(images.worldField), alps=imageTexture(images.alpineField),town=imageTexture(images.townField);
   const shade=imageTexture(images.worldShade), localShade=imageTexture(images.alpineShade);
-  for(const t of [world,alps]) {t.generateMipmaps=false;t.minFilter=T.LinearFilter;}
+  for(const t of [world,alps,town]) {t.generateMipmaps=false;t.minFilter=T.LinearFilter;}
   base.wrapS=T.RepeatWrapping;
   const U={earthDEM:{value:world},alpsDEM:{value:alps},region:{value:extent(meta.alps)},alpineMap:{value:regional},
     startMap:{value:start},homeRect:{value:extent(meta.start)},viewRange:{value:200},
-    printShade:{value:shade},localShade:{value:localShade},sunDirection:solar,...weather,...detail.uniforms};
+    printShade:{value:shade},localShade:{value:localShade},townDEM:{value:town},townRect:{value:extent(survey.terrain.bounds)},
+    townFade:{value:new T.Vector2(...survey.terrain.fade)},sunDirection:solar,...weather,...detail.uniforms};
   const tiles=Array.from({length:slots},(_,i)=>{
     const map={value:base}, rect={value:new T.Vector4(500,500,1,1)};
     U[`ink${i}`]=map;U[`rect${i}`]=rect;
@@ -82,8 +84,8 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
     float edge=min(min(local.x,local.y),min(1.-local.x,1.-local.y));`;
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,U);
-    shader.vertexShader=`attribute vec4 cell; varying vec2 vLL; varying float vHeight; varying float vZone;varying float vSun;uniform vec3 sunDirection;
-      uniform vec4 region,extraBounds; uniform sampler2D earthDEM,alpsDEM,extraDEM;uniform float detailMix;
+    shader.vertexShader=`attribute vec4 cell; varying vec2 vLL,vStreetUV; varying float vHeight; varying float vZone;varying float vSun;uniform vec3 sunDirection;uniform vec4 townInkBounds;
+      uniform vec4 region,extraBounds,townRect;uniform vec2 townFade;uniform sampler2D earthDEM,alpsDEM,extraDEM,townDEM;uniform float detailMix;
       vec3 field(sampler2D tex,vec2 uv) {vec2 sz=vec2(textureSize(tex,0));return texture2D(tex,(uv*(sz-1.)+.5)/sz).rgb;}
       vec2 dataAt(vec2 ll) {
         ${regionUV}
@@ -94,6 +96,12 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
           if(edge>0.) raw=mix(raw,field(alpsDEM,local),smoothstep(0.,.035,edge));
         }
         float h=dot(raw.rg,vec2(65280.,255.))*${reliefScale};
+        vec2 townEdge=min(ll-townRect.xy,townRect.xy+townRect.zw-ll)/townFade;
+        if(min(townEdge.x,townEdge.y)>0.) {
+          vec2 uv=(ll-townRect.xy)/townRect.zw;
+          float fitted=dot(field(townDEM,uv).rg,vec2(65280.,255.))*.0001+${survey.terrain.datum*.001};
+          h=mix(h,fitted,smoothstep(0.,1.,min(townEdge.x,townEdge.y)));
+        }
         if(edge<0. && detailMix>0.) {
           vec2 uv=vec2(mod(ll.x-extraBounds.x,360.),ll.y-extraBounds.y)/extraBounds.zw;
           float blend=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
@@ -102,6 +110,9 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
         return vec2(h,raw.b*255.);
       }\n`+shader.vertexShader
       .replace('#include <beginnormal_vertex>',`vec2 ll=cell.xy+position.xy*cell.zw;
+        // Interpolate street-scale UVs relative to the patch, not two nearly
+        // equal Mercator world positions: subtracting those loses metres.
+        vStreetUV=townInkBounds.z>0.?((cell.xy-townInkBounds.xy)+position.xy*cell.zw)/townInkBounds.zw:vec2(0.);
         vLL=ll;vec2 rad=radians(ll-vec2(${meridian},0.));
         float c=cos(rad.y),s=sin(rad.y),cl=cos(rad.x),sl=sin(rad.x);
         float dp=radians(ll.y-${parallel}),halfSin=sin(rad.x*.5),haversine=2.*halfSin*halfSin;
@@ -109,7 +120,8 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
         vSun=dot(up,sunDirection);
         vec3 east=vec3(cl,-${cp}*sl,-${sp}*sl),north=cross(up,east);
         vec2 data=dataAt(ll);vHeight=data.x;vZone=data.y;
-        float dh=max(.004,cell.z/${small?18:24}.);
+        bool townPoint=all(greaterThan(ll,townRect.xy)) && all(lessThan(ll,townRect.xy+townRect.zw));
+        float dh=max(townPoint?.00012:.004,cell.z/${small?18:24}.);
         float gx=(dataAt(ll+vec2(dh,0.)).x-data.x)/(dh*111.2*max(.05,c));
         float gy=(dataAt(ll+vec2(0.,dh)).x-data.x)/(dh*111.2);
         vec3 objectNormal=normalize(up-east*gx-north*gy);`)
@@ -120,9 +132,9 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
     const detailUniforms=tiles.map((_,i)=>`uniform sampler2D ink${i};uniform vec4 rect${i};`).join('\n');
     const sampleDetail=tiles.map((_,i)=>`vec2 a${i}=(ll-rect${i}.xy)/rect${i}.zw;
       if(all(greaterThanEqual(a${i},vec2(0.))) && all(lessThan(a${i},vec2(1.)))) col=texture2D(ink${i},a${i}).rgb;`).join('\n');
-    shader.fragmentShader=`varying vec2 vLL;varying float vHeight;varying float vZone;varying float vSun;
+    shader.fragmentShader=`varying vec2 vLL,vStreetUV;varying float vHeight;varying float vZone;varying float vSun;uniform vec4 townInkBounds;
       uniform vec4 wxRect,cloudRect;uniform float wxOpacity;uniform sampler2D localWet,localCloud,earthDEM,alpsDEM;
-      uniform vec4 region,homeRect,inkBounds;uniform sampler2D alpineMap,startMap,globalInk,printShade,localShade;uniform float viewRange;
+      uniform vec4 region,homeRect,inkBounds,townRect;uniform sampler2D alpineMap,startMap,globalInk,printShade,localShade,townDEM;uniform float viewRange;
       ${detailUniforms}
       float inkLine(float value,float weight) {
         float width=max(fwidth(value),.0001);
@@ -140,13 +152,25 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
           }
         }
         if(inkBounds.x<3.) {
-          float lat=radians(clamp(ll.y,-85.,85.));
-          vec2 merc=vec2(atlasUV.x,(1.-log(tan(.7853981634+lat*.5))/3.14159265)*.5);
-          vec2 uv=vec2(mod(merc.x-inkBounds.x,1.),merc.y-inkBounds.y)/inkBounds.zw;
-          if(all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.)))) {
-            vec4 ink=texture2D(globalInk,vec2(uv.x,1.-uv.y));vec2 edgeInk=min(uv,1.-uv);
-            col=mix(col,ink.rgb,ink.a*smoothstep(0.,.16,min(edgeInk.x,edgeInk.y)));
+          vec2 uv=vStreetUV;
+          if(townInkBounds.z<=0.) {
+            float lat=radians(clamp(ll.y,-85.,85.));
+            vec2 merc=vec2(atlasUV.x,(1.-log(tan(.7853981634+lat*.5))/3.14159265)*.5);
+            uv=vec2(mod(merc.x-inkBounds.x,1.),merc.y-inkBounds.y)/inkBounds.zw;uv.y=1.-uv.y;
           }
+          if(all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.)))) {
+            vec4 ink=texture2D(globalInk,uv);vec2 edgeInk=min(uv,1.-uv);
+            vec3 paper=townInkBounds.z>0. && col.b>col.r*1.35 && col.g>col.r*1.35?vec3(.63,.53,.39):col;
+            col=mix(col,mix(paper,ink.rgb,ink.a),smoothstep(0.,.16,min(edgeInk.x,edgeInk.y)));
+          }
+        }
+        float townMask=0.,surveyRoof=0.;
+        vec2 townUV=(ll-townRect.xy)/townRect.zw;
+        if(viewRange<120. && all(greaterThan(townUV,vec2(0.))) && all(lessThan(townUV,vec2(1.)))) {
+          float ink=texture2D(townDEM,townUV).b;
+          townMask=step(.002,ink);surveyRoof=smoothstep(.08,.17,ink);
+          vec3 tone=mix(vec3(.26,.13,.09),vec3(.62,.36,.25),ink);
+          col=mix(col,tone,surveyRoof*smoothstep(2.,7.,viewRange)*(1.-smoothstep(65.,120.,viewRange)));
         }
         bool water=col.b>col.r*1.35 && col.g>col.r*1.35;
         vec3 chartColour=col;
@@ -159,7 +183,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
           col*=1.-(minor*.072+major*.14)*(1.-smoothstep(65.,230.,viewRange));
           // A printed field and street-block pattern, never a photographic texture.
           float fields=1.-smoothstep(.04,.22,abs(vZone-5.));
-          float blocks=1.-smoothstep(.04,.23,abs(vZone-6.));
+          float blocks=(1.-townMask)*(1.-smoothstep(.04,.23,abs(vZone-6.)));
           vec2 lots=mat2(.91,.42,-.42,.91)*km;
           float block=max(inkLine(lots.x*8.,1.1),inkLine(lots.y*10.,1.1));
           col*=1.+(fields*(.08*sin(lots.x*15.)-.11*inkLine(lots.y*4.,1.)) +blocks*(block*.23-.05))*(1.-smoothstep(12.,40.,viewRange));
@@ -187,6 +211,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
         float dots=exp(-19.*dot(fract(block)-.5,fract(block)-.5))*lit;
         float aggregate=smoothstep(.22,1.1,max(fwidth(block.x),fwidth(block.y)));
         float towns=built*mix(dots,.23,aggregate)*mix(.15,1.,smoothstep(3.,35.,viewRange));
+        towns=mix(towns,surveyRoof*.18*smoothstep(1.,8.,viewRange),townMask);
         outgoingLight*=mix(vec3(1.),vec3(.28,.43,.70),night);
         outgoingLight+=night*(diffuseColor.rgb*vec3(.018,.035,.065)+vec3(1.,.51,.17)*
           (towns*.95+(water?0.:paved*(.018+.43*built))));
@@ -197,6 +222,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
   const mesh=new T.Mesh(geo,material);mesh.frustumCulled=false;mesh.receiveShadow=true;scene.add(mesh);
   const frustum=new T.Frustum(), vp=new T.Matrix4(), sphere=new T.Sphere(), point=new T.Vector3();
   const root=[], cache=new Map();
+  const [townW,townS,townE,townN]=survey.terrain.bounds;
   function node(lon,lat,span,level) {
     const mid=[lon+span/2,lat+span/2],axis=normal(...mid), rad=span*radians;
     const angular=.53*rad*Math.hypot(1,Math.cos(Math.max(0,Math.abs(mid[1])-span*.5)*radians));
@@ -230,8 +256,9 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
       const alpine=n.lon<meta.alps[2] && n.lon+n.span>meta.alps[0] && n.lat<meta.alps[3] && n.lat+n.span>meta.alps[1];
       const spacing=n.span*111.2/grid;
       const detailed=alpine || (detail.hasHeight() && near<240);
-      if(spacing>(detailed?.09:1.6) && spacing>near*(small?.073:.059)
-          && count+pending.length+4<capacity && n.level<13) {
+      const townPatch=range<22 && n.lon<townE && n.lon+n.span>townW && n.lat<townN && n.lat+n.span>townS;
+      if(spacing>(townPatch?.008:detailed?.09:1.6) && spacing>near*(townPatch?.024:small?.073:.059)
+          && count+pending.length+4<capacity && n.level<(townPatch?16:13)) {
         const kids=children(n);
         for(const child of kids) child.order=eye.x*child.axis[0]+(eye.y+radius)*child.axis[1]+eye.z*child.axis[2];
         pending.push(...kids.sort((a,b)=>a.order-b.order));
@@ -241,7 +268,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
     geo.instanceCount=count;cells.clearUpdateRanges();cells.addUpdateRange(0,count*4);cells.needsUpdate=true;
   }
   return {update,dispose(){
-    closed=true;for(const t of [regional,start,world,alps,shade,localShade,...tiles.map(t=>t.map.value)]) if(t!==base) t.dispose();
+    closed=true;for(const t of [regional,start,world,alps,town,shade,localShade,...tiles.map(t=>t.map.value)]) if(t!==base) t.dispose();
     // The scene owns the material, base map and geometry.
   }};
 }

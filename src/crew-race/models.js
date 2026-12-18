@@ -3,15 +3,16 @@ import { coursePosition, worldXZ } from './flight-path.js';
 import { unproject } from './illustration.js';
 import { basis, radians, surfacePoint, wrap } from './geodesy.js';
 import { facadeMaterial } from './night-lights.js';
+import { surveyedTown,touchesSurvey } from './rapperswil-data.js';
 
 const sites = {
-  castle: ['Schloss Rapperswil',[8.8146,47.2281]], palace: ['Bundeshaus',[7.4443,46.9466]],
+  castle: ['Schloss Rapperswil',[8.8146,47.2272]], palace: ['Bundeshaus',[7.4443,46.9466]],
   bridge: ['Kapellbrücke',[8.3075,47.0519]], zurich: ['Grossmünster',[8.5438,47.3701]],
   abbey: ['Stiftsbezirk',[9.376,47.4234]], cathedral: ['Kathedrale Lausanne',[6.635,46.5226]],
   camp: ['Camping Tenero',[8.875,46.177]], horn: ['Matterhorn · 4478 m',[7.6586,45.9763]]
 };
 export const landmarks = Object.entries(sites).map(([key,[name,ll]])=>({
-  name,xz:worldXZ(ll),reach:key==='horn'?52:22,height:key==='horn'?.08:.16
+  name,xz:worldXZ(ll),reach:key==='horn'?52:22,height:key==='horn'?.08:key==='castle'?.025:.16
 }));
 
 function randomSource(seed) {
@@ -77,16 +78,6 @@ export function scenery(field,course,night) {
     part('facade',x,0,z,w,h,w,white);
     part('box',x,h*.72,z+w*.51,w*.19,h*.15,.025,slate);
     part('spire',x,h,z,w*1.64,top,w*1.64,color);
-  }
-  // Distinct silhouettes: Rapperswil's three unequal towers and enclosed palas.
-  set(sites.castle[1],-.55,.53);
-  part('box',0,-.11,0,.7,.17,1.3,'#9b987c');
-  house(0,-.15,.42,.55,1.05,stone,tile);
-  part('box',.24,0,.03,.12,.43,.84,stone);
-  tower(-.22,-.62,.31,.9,.42); tower(.28,.42,.32,.72,.36); tower(-.25,.4,.32,1.07,.51);
-  for (const z of [-.49,-.29,-.09,.11]) {
-    part('box',.215,.31,z,.015,.11,.055,slate);
-    part('box',-.215,.31,z,.015,.11,.055,slate);
   }
   const [startX,startZ]=coursePosition(course,0),[runX,runZ]=coursePosition(course,.0004);
   base(startX,field.at(startX,startZ)+.009,startZ,-Math.atan2(runZ-startZ,runX-startX),.12);
@@ -194,12 +185,13 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
         const fir=zone===3 && (field.height(lon,lat)>1.55||rand()>.4);
         for(let k=0;k<4;k++) {
           const x=lon+(rand()-.5)*span/size*.64,y=lat+(rand()-.5)*degrees/size*.64;
+          if(field.surveyRoof(x,y)) continue;
           if(!stand(x,y,rand()*6)) continue;
-          const h=.048+rand()*.068,col=forest[Math.floor(rand()*forest.length)];
+          const h=(.048+rand()*.068)*(surveyedTown(x,y) ? .24 : 1),col=forest[Math.floor(rand()*forest.length)];
           if(!fir) batch.part('box',0,0,0,h*.10,h*.30,h*.10,'#7c715d');
           batch.part(fir?'fir':'crown',0,fir?0:h*.23,0,h*.74,h*.90,h*.78,col);
         }
-      } else if(!mapped && (zone===6 || (zone===5 && rand()<.025))) {
+      } else if(!mapped && (zone===6 || (zone===5 && rand()<.025)) && !touchesSurvey(lon-.0013,lat-.0009,lon+.0013,lat+.0009)) {
         if(!stand(lon,lat,rotation+Math.floor(rand()*2)*Math.PI/2)) continue;
         const w=.033+rand()*.043,d=w*(1.1+rand()),h=.035+rand()*.064;
         batch.part('facade',0,0,0,w,h,d,walls[Math.floor(rand()*4)]);

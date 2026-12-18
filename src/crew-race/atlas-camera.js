@@ -66,9 +66,9 @@ function hitGround(eye,look,field) {
 
 // Navigation pivots about the actual ray hit. Adopting a moving POV doesn't
 // change its direction, distance or camera floor on the first input event.
-export function explorer(field) {
+export function explorer(field,localDetail=()=>0) {
   let ll=[8.22,46.82], range=300, goal=range, yaw=0, tilt=1.15,pivotHeight=.025;
-  const minimum=.24, maximum=24500;
+  const minimum=()=>mix(.24,.09,localDetail(...ll)),maximum=24500;
   function adopt(eye,look) {
     const target=hitGround(eye,look,field);
     ll=geographic(target.x,target.y,target.z);
@@ -78,8 +78,8 @@ export function explorer(field) {
     yaw=Math.atan2(delta.dot(v(b.east)),delta.dot(v(b.north)));
     tilt=Math.asin(clamp(delta.dot(v(b.up))/range,-1,1));
   }
-  function set(location,distance,azimuth=0,elevation=1.04) {
-    ll=location;range=goal=distance;yaw=azimuth;tilt=elevation;pivotHeight=.025;
+  function set(location,distance,azimuth=0,elevation=1.04,aboveGround=.025) {
+    ll=location;range=goal=distance;yaw=azimuth;tilt=elevation;pivotHeight=aboveGround;
   }
   function pan(dx,dy,height) {
     const b=basis(...ll), k=.90*range/height;
@@ -88,14 +88,14 @@ export function explorer(field) {
     const arc=shift.length()/radius;
     if(!arc) return;
     const n=v(b.up).multiplyScalar(Math.cos(arc)).addScaledVector(shift.normalize(),Math.sin(arc));
-    ll=fromNormal(n.x,n.y,n.z);
+    ll=fromNormal(n.x,n.y,n.z);goal=Math.max(goal,minimum());
   }
   function rotate(dx,dy,height) {
     if(range>2800) {pan(dx,dy,height);return;}
     yaw-=dx*3.4/height;tilt=clamp(tilt+dy*2.7/height,Math.min(.065,tilt),Math.max(1.545,tilt));
   }
   function zoom(factor,instant=false) {
-    goal=clamp(goal*factor,minimum,maximum);
+    goal=clamp(goal*factor,minimum(),maximum);
     if(instant) range=goal;
   }
   function pose(dt) {
