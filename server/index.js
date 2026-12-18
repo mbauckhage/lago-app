@@ -6,7 +6,7 @@ import { setupRaceWeather } from './race-weather.js';
 import { setupCrewScoring } from './crew-scoring.js';
 import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
-import { setupPush } from './push.js';
+import { queueReleasePush, setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
 import { setupOnboarding } from './onboarding.js';
 import { seedDevelopment } from './development-data.js';
@@ -621,4 +621,8 @@ app.get('/calendar/:file', async (req, reply) => {
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 if (existsSync(dist)) await app.register(serveStatic, { root: dist });
+app.addHook('onReady', async () => {
+  const { version } = JSON.parse(readFileSync(new URL('../src/release-notes.json', import.meta.url), 'utf8'));
+  await queueReleasePush(db, version);
+});
 await app.listen({ port: Number(process.env.PORT || 3000), host });

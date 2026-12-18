@@ -18,6 +18,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
 COPY --chown=node:node server ./server
+COPY --chown=node:node src/release-notes.json ./src/release-notes.json
 COPY --chown=node:node shared ./shared
 USER node
 CMD ["node", "server/index.js"]
