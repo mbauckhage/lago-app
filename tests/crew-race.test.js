@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRaceCourse, project, unproject } from '../src/crew-race/illustration.js';
-import { Box3,Group,PerspectiveCamera,Vector3 } from 'three';
+import { Box3,Group,Matrix4,PerspectiveCamera,Vector3 } from 'three';
 import { cameraRail, coursePosition, flightAt, flightFov, makeFlightPlan, occupiedPositions, retimeFlight, worldXZ } from '../src/crew-race/flight-path.js';
 import { angleDelta, geographic, radius, surfacePoint } from '../src/crew-race/geodesy.js';
 import { clearance, explorer, flightCamera } from '../src/crew-race/atlas-camera.js';
@@ -21,15 +21,49 @@ test('the inset and uploaded boat, road and tunnel geometry end at the exact lea
     assert.deepEqual(c.prefix(end,12).at(-1),[x,y]);
     let ribbonTip=false,lineTip=false,mouths=0;
     for(const obj of group.children) {
-      if(obj.isInstancedMesh) mouths+=obj.count;
+      if(obj.isInstancedMesh && obj.name!=='SwimCourseBuoys') mouths+=obj.count;
+      if(obj.isInstancedMesh && obj.name==='SwimCourseBuoys') continue;
       const {spine,instanceStart,instanceEnd}=obj.geometry.attributes;
       for(const attr of [spine,instanceStart,instanceEnd].filter(Boolean)) for(let i=0;i<attr.count;i++) {
         const k=key(attr.getX(i),attr.getZ(i));assert.ok(allowed.has(k),'route vertex beyond the leader');
         if(k===tip) {if(attr===spine) ribbonTip=true;else lineTip=true;}
       }
     }
-    assert.ok(ribbonTip && lineTip);
+    if(end<=c.waterEnd) {
+      assert.ok(!ribbonTip&&lineTip,'the fine lake trace ends at the revealed leader without a filled ribbon');
+      assert.ok(group.children.some(obj=>obj.name==='SwimCourseBuoys'));
+    } else assert.ok(ribbonTip && lineTip);
     assert.equal(mouths,net.mouths.filter(m=>c.progressAtIndex(m.index)<=end).length);
+  }
+});
+
+test('lake course uses capped, close-set buoy markers and never draws a highlighted water ribbon',()=>{
+  const c=createRaceCourse(true),field={at:(x,z)=>Math.sqrt(radius**2-x*x-z*z)-radius,cover:()=>6,coordinates:()=>[8,47]};
+  for(const end of [c.waterEnd*.04,c.waterEnd*.43,c.waterEnd]) {
+    const group=new Group(),update=buildCourse(group,c,field,{value:0},courseTunnels(c,field),end);update(20);
+    const buoys=group.children.find(obj=>obj.name==='SwimCourseBuoys');
+    assert.ok(buoys?.isInstancedMesh);
+    assert.ok(buoys.count>0&&buoys.count<=18);
+    assert.ok(!group.children.some(obj=>obj.name==='RacewaterRibbon'));
+    const trace=group.children.find(obj=>obj.name==='RacewaterTrace');
+    assert.ok(trace && trace.material.linewidth<=1.1);
+    assert.ok(trace.geometry.attributes.instanceStart.count>0);
+    assert.ok(trace.material.opacity>0&&trace.material.opacity<.4);
+    const allowed=courseTunnels(c,field).points.slice(0,c.indexAt(end)+1);
+    const exact=courseTunnels(c,field).position(end);
+    if(end>c.progressAtIndex(c.indexAt(end))) allowed.push([exact.x,exact.z]);
+    const matrix=new Matrix4(),position=new Vector3();
+    for(let i=0;i<buoys.count;i++) {
+      buoys.getMatrixAt(i,matrix);position.setFromMatrixPosition(matrix);
+      let nearest=Infinity;
+      for(let j=1;j<allowed.length;j++) {
+        const [x,z]=allowed[j-1],[u,v]=allowed[j],dx=u-x,dz=v-z;
+        const t=Math.max(0,Math.min(1,((position.x-x)*dx+(position.z-z)*dz)/(dx*dx+dz*dz)));
+        nearest=Math.min(nearest,Math.hypot(position.x-x-dx*t,position.z-z-dz*t));
+      }
+      assert.ok(nearest<.005,`buoy is ${nearest} km from the revealed water route`);
+    }
+    if(end<c.waterEnd*.1) assert.equal(buoys.count,1,'even a short revealed water segment gets only its leader buoy');
   }
 });
 

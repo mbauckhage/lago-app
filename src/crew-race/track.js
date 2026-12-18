@@ -54,6 +54,43 @@ function tunnelPortals(scene,mouths) {
   };
 }
 
+function swimBuoys(scene,points,field) {
+  if(points.length<2) return null;
+  const step=.34,positions=[],matrix=new T.Object3D();
+  let distance=0,next=step,previous=points[0];
+  for(let i=1;i<points.length;i++) {
+    const current=points[i],segment=Math.hypot(current[0]-previous[0],current[1]-previous[1]);
+    while(distance+segment>=next) {
+      const t=(next-distance)/segment,x=previous[0]+(current[0]-previous[0])*t,z=previous[1]+(current[1]-previous[1])*t;
+      positions.push([x,field.at(x,z),z]);next+=step;
+    }
+    distance+=segment;previous=current;
+  }
+  const last=points.at(-1),lastPosition=[last[0],field.at(last[0],last[1]),last[1]];
+  if(!positions.length||Math.hypot(positions.at(-1)[0]-lastPosition[0],positions.at(-1)[2]-lastPosition[2])>.13)
+    positions.push(lastPosition);
+  const shape=new T.LatheGeometry([
+    new T.Vector2(0,0),new T.Vector2(.005,.0015),new T.Vector2(.006,.009),
+    new T.Vector2(.004,.011),new T.Vector2(.004,.013),new T.Vector2(.0025,.013),
+    new T.Vector2(.0025,.016),new T.Vector2(.001,.017),new T.Vector2(0,.0175)
+  ],7);
+  const orange=new T.Color('#ff852e'),ivory=new T.Color('#fff1ce'),red=new T.Color('#ed4536');
+  const colours=[],p=shape.attributes.position;
+  for(let i=0;i<p.count;i++) {
+    const y=p.getY(i),c=y>.013?red:y>.009?ivory:orange;colours.push(c.r,c.g,c.b);
+  }
+  shape.setAttribute('color',new T.Float32BufferAttribute(colours,3));
+  const material=new T.MeshBasicMaterial({vertexColors:true});
+  const mesh=new T.InstancedMesh(shape,material,positions.length);
+  mesh.name='SwimCourseBuoys';mesh.castShadow=false;mesh.receiveShadow=false;
+  positions.forEach(([x,y,z],i)=>{
+    matrix.position.set(x,y+.008,z);
+    matrix.updateMatrix();mesh.setMatrixAt(i,matrix.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);
+  return mesh;
+}
+
 export function buildCourse(scene,course,field,night,network,end) {
   if(end===0) return ()=>{};
   const reached=course.indexAt(end);
@@ -67,10 +104,18 @@ export function buildCourse(scene,course,field,night,network,end) {
   }
   legs.push([cursor,points.length-1,'road']);
   const lines=[], widthUniform={value:1};
+  const buoys=swimBuoys(scene,points.slice(0,Math.min(dock,points.length-1)+1),field);
   const lamps=roadLamps(scene,points,field,night,network.covered,course.localRoad,network.deckAt),portals=tunnelPortals(scene,network.mouths.filter(m=>m.index<=reached));
-  const batches=new Map(),traces=new Map();
+  const batches=new Map(),traces=new Map(),waterTrace=[];
+  const waterLast=Math.min(dock,points.length-1);
+  for(let i=0;i<waterLast;i+=2) {
+    const next=Math.min(i+2,waterLast),[x,z]=points[i],[u,v]=points[next];
+    waterTrace.push(x,field.at(x,z)+.021,z,u,field.at(u,v)+.021,v);
+  }
+  if(waterTrace.length) traces.set('water',waterTrace);
   for(const [first,legEnd,kind,bore] of legs) {
     const last=Math.min(legEnd,points.length-1);if(last<=first) continue;
+    if(kind==='water') continue;
     if(!batches.has(kind)) batches.set(kind,{vertices:[],spine:[],uv:[],indices:[]});
     const {vertices,spine,uv,indices}=batches.get(kind),offset=vertices.length/3,style=bore?'tunnel':kind;
     if(!traces.has(style)) traces.set(style,[]);
@@ -99,6 +144,7 @@ export function buildCourse(scene,course,field,night,network,end) {
   }
   for(const [kind,{vertices,spine,uv,indices}] of batches) {
     const geometry=new T.BufferGeometry();
+    geometry.name=`Race${kind}Ribbon`;
     geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
     geometry.setAttribute('spine',new T.Float32BufferAttribute(spine,4));
     geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geometry.setIndex(indices);
@@ -114,22 +160,24 @@ export function buildCourse(scene,course,field,night,network,end) {
     scene.add(new T.Mesh(geometry,ribbon));
   }
   for(const [kind,centre] of traces) {
-    const tunnel=kind==='tunnel',geo=new LineSegmentsGeometry();geo.setPositions(centre);
-    const mat=new LineMaterial({color:tunnel?'#ffe0a6':kind==='water'?'#9df4ed':'#ed673e',linewidth:tunnel?1.7:2.55,
-      transparent:true,dashed:kind!=='road',dashSize:tunnel?.62:.4,gapSize:tunnel?.52:.32,depthWrite:false});
-    const line=new LineSegments2(geo,mat);line.computeLineDistances();scene.add(line);lines.push({mat,tunnel});
+    const tunnel=kind==='tunnel',water=kind==='water',geo=new LineSegmentsGeometry();geo.setPositions(centre);
+    const mat=new LineMaterial({color:tunnel?'#ffe0a6':water?'#a0c8ca':'#ed673e',linewidth:tunnel?1.7:water?1.05:2.55,
+      transparent:true,dashed:kind!=='road'&&!water,dashSize:tunnel?.62:.4,gapSize:tunnel?.52:.32,depthWrite:false});
+    const line=new LineSegments2(geo,mat);line.computeLineDistances();scene.add(line);lines.push({mat,tunnel,water});
+    line.name=`Race${kind}Trace`;
     if(tunnel) {
       const ink=mat.clone();ink.color.set('#38414a');ink.linewidth=3.0;
       const casing=new LineSegments2(geo,ink);casing.renderOrder=1;line.renderOrder=2;
-      scene.add(casing);lines.push({mat:ink,tunnel});
+      scene.add(casing);      lines.push({mat:ink,tunnel,water:false});
     }
   }
   return distance=>{
     lamps.visible=night.value>.015 && distance<380;
+    if(buoys) buoys.visible=distance<65;
     widthUniform.value=clamp(distance/5.5,.085,1);
     portals(portalScale(distance),distance);
-    for(const {mat:m,tunnel} of lines) {
-      m.opacity=(tunnel?.70*clamp((distance-1.6)/9,0,1):clamp((distance-6)/35,0,1))*clamp((2000-distance)/900,0,1);
+    for(const {mat:m,tunnel,water} of lines) {
+      m.opacity=(water?.36*clamp((90-distance)/35,0,1):tunnel?.70*clamp((distance-1.6)/9,0,1):clamp((distance-6)/35,0,1))*clamp((2000-distance)/900,0,1);
       if(tunnel) m.dashScale=1/clamp(distance/45,1,7);
       m.visible=m.opacity>0;
       m.depthTest=distance<100;
