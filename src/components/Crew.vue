@@ -34,6 +34,8 @@ async function chooseCrew(id) {
   else menu.value?.querySelectorAll('button')[props.groups.findIndex(group => group.id === previous)]?.focus();
 }
 
+defineExpose({ back: () => chooseCrew(null) });
+
 function showMore() {
   visibleCount.value = Math.min(visibleCount.value + 12, players.value.length);
 }
@@ -68,14 +70,16 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
     <div v-else-if="groups.length" ref="menu" class="grid gap-3">
       <button v-for="group in groups" :key="group.id" type="button"
         class="relative isolate flex min-h-[206px] w-full min-w-0 items-end overflow-hidden rounded-2xl border border-line bg-panel p-4 text-left text-white hover:border-brand sm:min-h-[232px] sm:p-5"
-        :aria-label="`${group.name} – Strecke und Standings öffnen`" @click="chooseCrew(group.id)">
+        @click="chooseCrew(group.id)">
         <img :src="crewPanorama" alt="" class="pointer-events-none absolute inset-0 -z-20 size-full object-cover object-center">
         <span aria-hidden="true" class="crew-panorama-shade pointer-events-none absolute inset-0 -z-10"></span>
         <AppAvatar v-if="group.photo" :name="group.name" :photo="group.photo" aria-hidden="true"
           class="absolute end-4 top-4 size-11! ring-1 ring-white/35" />
         <span class="grid min-w-0 gap-1">
           <strong class="text-[clamp(22px,5vw,38px)] leading-tight font-extrabold tracking-[-.04em] wrap-anywhere">{{ group.name }}</strong>
-          <span class="text-[13px] text-[#c5e3f2]">Strecke · Standings</span>
+          <span class="text-[13px] text-[#c5e3f2]">
+            {{ group.memberCount }} {{ group.memberCount === 1 ? 'Mitglied' : 'Mitglieder' }}
+          </span>
           <span class="mt-2 flex items-center gap-1.5 text-xs font-bold text-[#d9f1fc]">
             Karte öffnen <Icon name="next" class="size-3.5!" />
           </span>

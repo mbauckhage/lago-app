@@ -1,6 +1,7 @@
 function updateSwipe(element, value) {
   element.onHorizontalSwipe = typeof value === 'function' ? value : value?.complete;
   element.onHorizontalSwipeMove = value?.move;
+  element.onLeftEdgeSwipe = value?.leftEdge === true;
 }
 
 export default {
@@ -20,10 +21,13 @@ export default {
           event.target.closest('input, textarea, select, [contenteditable], [data-no-horizontal-swipe]')) return;
       if (window.getSelection()?.type === 'Range') return;
       const touch = event.touches[0];
-      // Leave the system's edge navigation gesture available.
-      if (touch.clientX < 24 || touch.clientX > window.innerWidth - 24) return;
-      swipe = { touch, target: event.target, callback: element.onHorizontalSwipe, move: element.onHorizontalSwipeMove, direction: 0 };
-    }, { ...options, passive: true });
+      const fromLeftEdge = touch.clientX < 24;
+      const leftEdge = element.onLeftEdgeSwipe;
+      if (leftEdge !== fromLeftEdge || touch.clientX > window.innerWidth - 24) return;
+      // Reserve the edge only on screens with an active back action.
+      if (leftEdge && event.cancelable) event.preventDefault();
+      swipe = { touch, target: event.target, callback: element.onHorizontalSwipe, move: element.onHorizontalSwipeMove, direction: 0, leftEdge };
+    }, { ...options, passive: false });
 
     element.addEventListener('touchmove', event => {
       if (!swipe) return;
@@ -49,7 +53,7 @@ export default {
       const end = event.changedTouches[0];
       const dx = end.clientX - start.touch.clientX;
       const dy = end.clientY - start.touch.clientY;
-      if (end.identifier !== start.touch.identifier || Math.sign(dx) !== start.direction ||
+      if (end.identifier !== start.touch.identifier || (start.leftEdge && dx <= 0) || Math.sign(dx) !== start.direction ||
           Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
       if (event.cancelable) event.preventDefault();
       start.callback(start.direction, start.target);

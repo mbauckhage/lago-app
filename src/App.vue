@@ -275,6 +275,7 @@ async function closeMember() {
 const members = ref([]);
 const crewRoster = ref(null);
 const selectedCrewId = ref(null);
+const crewView = ref(null);
 const crewShowingMembers = ref(false);
 watch(selectedCrewId, () => { crewShowingMembers.value = false; });
 const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.id === selectedCrewId.value));
@@ -291,6 +292,16 @@ const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.va
 const widePage = computed(() => crewDetailPage.value || displayedProfile.value
   || (!fullPage.value && me.value?.approved && (tab.value === 'Calendar' || settingsPage.value === 'overview')));
 const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
+const edgeBack = computed(() => {
+  if (modalOpen.value) return { complete: () => dialog.value?.close(), leftEdge: true };
+  if (!me.value?.approved) return null;
+  if (memberProfile.value) return { complete: closeMember, leftEdge: true };
+  if (detailEventId.value !== null) return { complete: closeEventDetails, leftEdge: true };
+  if (tab.value === 'Profile' && settingsOpen.value) return { complete: backFromSettings, leftEdge: true };
+  if (tab.value === 'Chat' && chatEvent.value) return { complete: closeChat, leftEdge: true };
+  if (crewDetailPage.value) return { complete: () => crewView.value?.back(), leftEdge: true };
+  return null;
+});
 const crewMembers = computed(() => (crewRoster.value?.members ?? [])
   .filter(person => person.groups.includes(activeCrewId.value)));
 let crewRequest = 0;
@@ -300,7 +311,13 @@ async function updateCrew() {
   const request = ++crewRequest;
   const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
   if (request !== crewRequest || account !== me.value?.id) return;
-  crewRoster.value = { groups, members: rows };
+  crewRoster.value = {
+    groups: groups.map(group => ({
+      ...group,
+      memberCount: rows.filter(person => person.groups.includes(group.id)).length
+    })),
+    members: rows
+  };
   selectedCrewId.value = requestedRace && groups.length === 1 ? groups[0].id : activeCrewId.value;
   requestedRace = false;
 }
@@ -929,7 +946,7 @@ function resetCalendar() {
       class="mt-4 min-h-11 rounded-xl bg-panel px-4 text-[13px] font-medium text-muted hover:bg-control hover:text-ink"
       @click="finishIntro">Überspringen</button>
   </main>
-  <div v-else class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
+  <div v-else v-horizontal-swipe="edgeBack" class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
     :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
       <img v-if="!settingsOpen" :src="headerGif" alt="" width="660" height="246"
@@ -1083,7 +1100,7 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+          <Crew ref="crewView" v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
             :viewer-id="me?.id"
             :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
             :scroll-root="content" @select="selectCrew" @open="showMember" @race-season-change="refreshCrewRace" />
