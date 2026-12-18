@@ -4,8 +4,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-quay = "8.813711,47.226126"
-legs = {"outbound": [quay, "8.757971,47.200141"], "finish": ["8.890529,47.231022", quay]}
+bridge = "8.813315,47.223662"
+legs = {"outbound": [bridge, "8.757971,47.200141"], "finish": ["8.890529,47.231022", bridge]}
 out = {"source": "© OpenStreetMap contributors (ODbL), routed by OSRM"}
 for key, stops in legs.items():
     url = "https://router.project-osrm.org/route/v1/driving/" + ";".join(stops)
@@ -19,8 +19,8 @@ for key, stops in legs.items():
         if not points or p != points[-1]:
             points.append(p)
     out[key] = points
-if out["finish"][-1] != out["outbound"][0]:
-    raise ValueError("Waterfront endpoints no longer meet")
+if not out["finish"][-1] == out["outbound"][0] == list(map(float, bridge.split(","))):
+    raise ValueError("Start and finish must meet at the Rapperswil abutment of the Seedamm")
 # Northern/southern abutments of the four primary-road brunnel=bridge spans
 # in the bundled OpenMapTiles transportation layer. The land between is causeway.
 def crossing_vertex(latitude):

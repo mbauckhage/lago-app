@@ -82,11 +82,11 @@ export function tunnelCutaways(scene,small) {
     }
     entries=[];overlay.visible=false;
   }
-  function set(course,field,network,groups,end,road) {
+  function set(course,network,groups,end,road) {
     clear();
     for(const g of groups) if(g.position.bore && g.progress<=end) {
       const root=tunnelSection(course,network,g,end);
-      root.add(vehicles(course,field,[g],road));layer.add(root);
+      root.add(vehicles(course,[g],road));layer.add(root);
       entries.push({root,box:new T.Box3().setFromObject(root),anchor:g.anchor,cover:g.position.ground-g.position.y});
     }
   }

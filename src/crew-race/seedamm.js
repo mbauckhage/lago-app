@@ -9,7 +9,7 @@ export function seedamm(crossing,network) {
     for(const v of [a,b,c,a,c,d]) {pos.push(...v);rgb.push(ink.r,ink.g,ink.b);}
   }
   function at(i,side,dy=0) {
-    const [x,z]=network.points[i],a=network.points[i-1],b=network.points[i+1];
+    const [x,z]=network.points[i],a=network.points[Math.max(0,i-1)],b=network.points[i+1];
     const dx=b[0]-a[0],dz=b[1]-a[1],f=side/Math.hypot(dx,dz);
     return [x-dz*f,network.deckAt(i)+dy,z+dx*f];
   }

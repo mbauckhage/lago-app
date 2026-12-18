@@ -27,13 +27,7 @@ function between(a,b,t,field,minClearance=.09) {
 }
 
 export function riderCamera(rail,field,group) {
-  const {bore,water,heading}=group.position,look=group.anchor;
-  if(water) {
-    const c=Math.cos(heading),s=Math.sin(heading);
-    const eye=look.clone().add(new Vector3(.040*c+.032*s,.033,-.040*s+.032*c));
-    lift(eye,field,.033);
-    return {eye,look,anchor:look};
-  }
+  const {bore}=group.position,look=group.anchor;
   const p=bore?rail.progressAtDistance(Math.max(0,rail.distanceAt(group.progress)-.7)):group.progress;
   const street=!bore&&rail.isStreet(p);
   const eye=v(rail.pose(p,1,0,Number(street)).eye);

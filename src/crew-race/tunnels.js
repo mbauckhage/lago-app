@@ -8,21 +8,21 @@ export function courseTunnels(course,field) {
   if(course.path.length!==inventory.pointCount) throw new Error('Tunnelprofile passen nicht zur Rennstrecke');
   function point(xy,i) {
     const [x,z]=worldXZ(unproject(xy));
-    if(i>course.dockIndex && !course.localRoad(i)) return [x,z];
+    if(!course.localRoad(i)) return [x,z];
     // At street scale the sea-level projection misses a surveyed road by metres.
     const k=Math.hypot(x,radius+field.at(x,z),z)/radius;return [x*k,z*k];
   }
   const points=course.path.map(point),covered=new Uint8Array(points.length);
-  const crossing=course.seedamm,first=crossing.spans[0][0];
-  const deck=points.slice(first,crossing.last+1).map(([x,z])=>field.at(x,z)+.001);
+  const crossing=course.seedamm;
+  const deck=points.slice(0,crossing.last+1).map(([x,z])=>field.at(x,z)+.001);
   for(const [a,b] of crossing.spans) {
-    const north=deck[a-first],south=deck[b-first];
+    const north=deck[a],south=deck[b];
     for(let i=a;i<=b;i++) {
       const t=(course.progressAtIndex(i)-course.progressAtIndex(a))/(course.progressAtIndex(b)-course.progressAtIndex(a));
-      deck[i-first]=Math.max(deck[i-first],mix(north,south,t)+.0025*Math.sin(Math.PI*t));
+      deck[i]=Math.max(deck[i],mix(north,south,t)+.0025*Math.sin(Math.PI*t));
     }
   }
-  const deckAt=i=>i>=first && i<=crossing.last?deck[i-first]:undefined;
+  const deckAt=i=>deck[i===points.length-1?0:i];
   const spans=[...inventory.roads.map(([first,last])=>({first,last,kind:'road',name:'Streckentunnel'})),
     {first:course.railStartIndex,last:course.railEndIndex,kind:'rail',name:'Vereinatunnel'}].sort((a,b)=>a.first-b.first);
   const mouths=[];
@@ -46,9 +46,8 @@ export function courseTunnels(course,field) {
   const at=p=>spans.find(b=>p>b.start && p<b.end);
   function position(progress) {
     const xy=course.pose(progress),i=course.indexAt(progress),[x,z]=point([xy.x,xy.y],i),ground=field.at(x,z),bore=at(progress);
-    let y=bore?floor(bore,progress,ground):ground;
-    if(i>=first && i<crossing.last) y=mix(deckAt(i),deckAt(i+1),(progress-course.progressAtIndex(i))/(course.progressAtIndex(i+1)-course.progressAtIndex(i)));
-    else if(i===crossing.last) y=deckAt(i);
+    let y=deckAt(i)??(bore?floor(bore,progress,ground):ground);
+    if(i<crossing.last) y=mix(y,deckAt(i+1),(progress-course.progressAtIndex(i))/(course.progressAtIndex(i+1)-course.progressAtIndex(i)));
     return {x,z,ground,bore,y};
   }
   return {points,covered,spans,mouths,floor,at,position,deckAt};

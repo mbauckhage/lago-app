@@ -9,7 +9,7 @@ from PIL import Image
 root=Path(__file__).resolve().parents[1]
 assets=root/"src"/"crew-race"/"assets"
 read_course="""import {createRaceCourse,unproject} from './src/crew-race/illustration.js';
-const c=createRaceCourse(true); console.log(JSON.stringify({ll:c.path.map(unproject),dock:c.dockIndex,
+const c=createRaceCourse(true); console.log(JSON.stringify({ll:c.path.map(unproject),
   rail:[c.railStartIndex,c.railEndIndex],stages:Object.values(c.places).map(unproject)}));"""
 c=json.loads(subprocess.check_output(["node","--input-type=module","-e",read_course],cwd=root))
 ll=np.array(c["ll"])
@@ -20,8 +20,11 @@ u=(ll[:,0]-w)/(e-w)*(dem.shape[1]-1);v=(n-ll[:,1])/(n-s)*(dem.shape[0]-1)
 i=u.astype(int);j=v.astype(int);fx=u-i;fy=v-j
 h=(1-fy)*((1-fx)*dem[j,i]+fx*dem[j,i+1])+fy*((1-fx)*dem[j+1,i]+fx*dem[j+1,i+1])
 d=np.r_[0,np.cumsum(np.hypot(*(np.diff(ll,axis=0)*[76,111.2]).T))]
-km=np.arange(0,d[-1],.2);z=np.convolve(np.interp(km,d,h),[.25,.5,.25],"same")
-allowed=np.arange(len(ll))>c["dock"]
+# Anchor the existing 200 m sampling grid at its sample 154.4 m before Sagliains.
+# Moving the start line must not move or remove tunnel portals elsewhere on the course.
+origin=(d[c["rail"][0]]-.1544)%.2
+km=np.arange(origin,d[-1],.2);z=np.convolve(np.interp(km,d,h),[.25,.5,.25],"same")
+allowed=np.ones(len(ll),dtype=bool)
 allowed[c["rail"][0]:c["rail"][1]+1]=False
 for lon,lat,r in [(8.385,46.478,8),(9.17,46.49,5),(9.728,46.472,7)]+[(x,y,1.3) for x,y in c["stages"]]:
     allowed &= np.hypot((ll[:,0]-lon)*76,(ll[:,1]-lat)*111.2)>r
