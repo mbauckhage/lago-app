@@ -36,6 +36,7 @@ test('live invitations, group permissions and access removal across sessions', {
       await db.query("INSERT INTO sessions VALUES ($1,$2,now()+interval '1 hour')", [createHash('sha256').update(token).digest('hex'), user.id]);
       cookies.push('lago_session=' + token);
     }
+    await db.query("INSERT INTO lago_groups (id,name) VALUES ('Lago Nostre','Lago Nostre'),('Lago Plus','Lago Plus') ON CONFLICT DO NOTHING");
     await db.query("INSERT INTO group_members VALUES ('Lago Nostre',1),('Lago Nostre',2),('Lago Nostre',3),('Lago Plus',4)");
     const api = (index, path, method = 'GET', body) => fetch(origin + '/api' + path, {
       method, headers: { cookie: cookies[index], ...(body && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body)

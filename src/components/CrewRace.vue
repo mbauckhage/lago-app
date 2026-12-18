@@ -7,6 +7,7 @@ import RaceFlight from './RaceFlight.vue';
 import { createRaceMap } from '../crew-race/illustration.js';
 
 const props = defineProps({
+  groupId: { type: String, required: true },
   members: { type: Array, required: true },
   viewerId: Number,
   showMembers: Boolean
@@ -285,7 +286,7 @@ function showRacer(id) {
 <template>
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
-      <RaceFlight v-if="useFlight" ref="flight" :active="!showMembers && !sheetOpen" :standings="standings" :route-end="routeEnd"
+      <RaceFlight v-if="useFlight" :group-id="groupId" ref="flight" :active="!showMembers && !sheetOpen" :standings="standings" :route-end="routeEnd"
         @unavailable="fallback = true">
         <template #route-preview><RaceRoutePreview v-if="development" v-model="fullPreview" /></template>
       </RaceFlight>

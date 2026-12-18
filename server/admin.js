@@ -82,7 +82,7 @@ export function setupAdmin(app, db, member, error, crewEnabled, validatePhoto) {
         await client.query('DELETE FROM group_members WHERE member_id=$1 AND group_name=$2', [id, group.id]);
       }
       if (groups !== undefined || group?.selected) {
-        await client.query('INSERT INTO group_members SELECT unnest($1::text[]),$2 ON CONFLICT DO NOTHING', [selected, id]);
+        await client.query('INSERT INTO group_members (group_name,member_id) SELECT unnest($1::text[]),$2 ON CONFLICT DO NOTHING', [selected, id]);
       }
       if (racePoints !== undefined) {
         await client.query(`SELECT pg_notify('lago_changes', peer.member_id::text)
