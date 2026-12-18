@@ -9,7 +9,7 @@ from PIL import Image
 root=Path(__file__).resolve().parents[1]
 assets=root/"src"/"crew-race"/"assets"
 read_course="""import {createRaceCourse,unproject} from './src/crew-race/illustration.js';
-const c=createRaceCourse(true); console.log(JSON.stringify({ll:c.path.map(unproject),
+const c=createRaceCourse(); console.log(JSON.stringify({ll:c.path.map(unproject),
   rail:[c.railStartIndex,c.railEndIndex],stages:Object.values(c.places).map(unproject)}));"""
 c=json.loads(subprocess.check_output(["node","--input-type=module","-e",read_course],cwd=root))
 ll=np.array(c["ll"])

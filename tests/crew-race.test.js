@@ -13,7 +13,7 @@ import { buildCourse } from '../src/crew-race/track.js';
 import { kerb,mappedStreetMetres,raceRoad } from '../src/crew-race/race-road.js';
 
 test('the inset and uploaded road and tunnel geometry end at the exact leader, not the next sample',()=>{
-  const c=createRaceCourse(true),field={at:(x,z)=>Math.sqrt(radius**2-x*x-z*z)-radius,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
+  const c=createRaceCourse(),field={at:(x,z)=>Math.sqrt(radius**2-x*x-z*z)-radius,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
   const key=(x,z)=>`${Math.fround(x)},${Math.fround(z)}`;
   const [a,b]=c.seedamm.spans[1];
   for(const end of [0,c.progressAtIndex(1)*.43,(c.progressAtIndex(a)+c.progressAtIndex(b))/2,.21,c.railStart+(c.railEnd-c.railStart)*.347,1]) {
@@ -40,7 +40,7 @@ test('the inset and uploaded road and tunnel geometry end at the exact leader, n
 });
 
 test('a crew tied at zero gets a moving pass over the cars on the Seedamm starting grid without revealing unearned track',()=>{
-  const c=createRaceCourse(true),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius};
+  const c=createRaceCourse(),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius};
   const net=courseTunnels(c,field),rail=cameraRail(c,field.at,[],net);
   const road=raceRoad(c,field,net),position=net.position(0),anchor=new Vector3(position.x,position.y+.003,position.z);
   const g={position,anchor,progress:0,riders:[{id:1,color:'#fff'},{id:2,color:'#ed7'}]};
@@ -92,7 +92,7 @@ function carSize(mesh,first) {
 }
 
 test('double-size cars stay on the original asphalt and stagger without overlap, including over Seedamm',()=>{
-  const c=createRaceCourse(true),field={at:()=>0,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field),road=raceRoad(c,field,net);
+  const c=createRaceCourse(),field={at:()=>0,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field),road=raceRoad(c,field,net);
   const [a,b]=c.seedamm.spans[0];
   const townBend=c.progressNear(project([8.818676,47.225742]));
   const groups=[[352/365*9/73,1],[352/365*57/73,2],[(c.progressAtIndex(a)+c.progressAtIndex(b))/2,4],[townBend,4]]
@@ -163,7 +163,7 @@ test('double-size cars stay on the original asphalt and stagger without overlap,
 });
 
 test('street asphalt and tyres follow relief between widely spaced regional route vertices',()=>{
-  const c=createRaceCourse(true),i=c.indexAt(.75305);
+  const c=createRaceCourse(),i=c.indexAt(.75305);
   const flat=courseTunnels(c,{at:()=>0}),[a,b]=flat.points.slice(i,i+2);
   const dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz),at=(x,z)=>{
     const t=((x-a[0])*dx+(z-a[1])*dz)/l**2;
@@ -182,7 +182,7 @@ test('street asphalt and tyres follow relief between widely spaced regional rout
 });
 
 test('ridge crossings have paired portals, a buried floor and no surface kart; mountain passes stay open',()=>{
-  const c=createRaceCourse(true),field={at:()=>1},net=courseTunnels(c,field);
+  const c=createRaceCourse(),field={at:()=>1},net=courseTunnels(c,field);
   const nearest=ll=>{const [x,z]=worldXZ(ll);let best=Infinity,index=0;net.points.forEach(([a,b],i)=>{
     const d=Math.hypot(a-x,b-z);if(d<best) {best=d;index=i;}
   });return c.progressAtIndex(index);};
@@ -227,7 +227,7 @@ test('ridge crossings have paired portals, a buried floor and no surface kart; m
 });
 
 test('a tunnel cutaway follows the bore floor and ends at a leader inside the bore',()=>{
-  const c=createRaceCourse(true),field={at:()=>1},net=courseTunnels(c,field);
+  const c=createRaceCourse(),field={at:()=>1},net=courseTunnels(c,field);
   for(const bore of [net.spans[0],net.spans.find(b=>b.kind==='rail')]) {
     for(const f of [.001,.53,.999]) {
       const p=bore.start+(bore.end-bore.start)*f,position=net.position(p),g={position,progress:p,riders:[{id:1}]};
@@ -243,7 +243,7 @@ test('a tunnel cutaway follows the bore floor and ends at a leader inside the bo
 });
 
 test('bridge, road and underground riders receive moving low passes on the same forward camera path',()=>{
-  const c=createRaceCourse(true),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius},net=courseTunnels(c,field),rail=cameraRail(c,field.at);
+  const c=createRaceCourse(),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius},net=courseTunnels(c,field),rail=cameraRail(c,field.at);
   const tunnelStops=[net.spans[0],net.spans.find(b=>b.kind==='rail')].map(b=>(b.start+b.end)/2);
   const groups=[c.progressAtIndex(c.seedamm.spans[0][1])/2,.18,.1804,...tunnelStops].map(progress=>{
     const position=net.position(progress),{x,y,z}=position;
@@ -274,7 +274,7 @@ test('bridge, road and underground riders receive moving low passes on the same 
 });
 
 test('a slowed pass on the Mauensee bend follows the road and frames the vehicle, not just its pin',()=>{
-  const c=createRaceCourse(true),field={at:()=>0,height:()=>0},rail=cameraRail(c,field.at);
+  const c=createRaceCourse(),field={at:()=>0,height:()=>0},rail=cameraRail(c,field.at);
   const net=courseTunnels(c,field),progress=c.progressNear(project([8.11141,47.15669])),position=net.position(progress);
   const g={progress,position,anchor:new Vector3(position.x,position.y+.003,position.z),riders:[{id:105,color:'#ffa860'}]};
   const kart=vehicles(c,[g],raceRoad(c,field,net)),vertices=[];
@@ -330,7 +330,7 @@ test('a slowed pass on the Mauensee bend follows the road and frames the vehicle
 });
 
 test('the rounded eye path stays in the local road corridor, even through hairpins',()=>{
-  const c=createRaceCourse(true),rail=cameraRail(c,()=>0);
+  const c=createRaceCourse(),rail=cameraRail(c,()=>0);
   const n=8192,road=Array.from({length:n},(_,i)=>coursePosition(c,i/n));
   for(let i=0;i<n;i++) {
     const [x,,z]=rail.pose(i/n).eye;
@@ -346,7 +346,7 @@ test('the rounded eye path stays in the local road corridor, even through hairpi
 });
 
 test('road and rail tunnel passes slow while the riders are framed, including on phones',()=>{
-  const c=createRaceCourse(true),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius},net=courseTunnels(c,field),rail=cameraRail(c,field.at);
+  const c=createRaceCourse(),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius},net=courseTunnels(c,field),rail=cameraRail(c,field.at);
   const groups=net.spans.map(bore=>{
     const progress=(bore.start+bore.end)/2,position=net.position(progress),{x,y,z}=position;
     return {progress,position,anchor:new Vector3(x,y+.16,z),riders:[{id:1}]};
@@ -369,7 +369,7 @@ test('road and rail tunnel passes slow while the riders are framed, including on
 });
 
 test('the flight, kart map and inset start and finish at the northern Seedamm abutment and retain the Vereina stations', () => {
-  const c = createRaceCourse(true);
+  const c = createRaceCourse();
   const bridge=[8.813315,47.223662],places=coursePlaces(c);
   assert.deepEqual(places[0].xy,project(bridge));
   assert.equal(places[0].progress,0);
@@ -383,7 +383,7 @@ test('the flight, kart map and inset start and finish at the northern Seedamm ab
 });
 
 test('the detailed course follows mapped street vertices in order and takes the Seedamm road deck, not the footbridge',()=>{
-  const c=createRaceCourse(true),net=courseTunnels(c,{at:(x,z)=>Math.sqrt((radius+.59)**2-x*x-z*z)-radius});
+  const c=createRaceCourse(),net=courseTunnels(c,{at:(x,z)=>Math.sqrt((radius+.59)**2-x*x-z*z)-radius});
   assert.equal(c.seedamm.spans[0][0],0);
   assert.deepEqual(net.position(1),net.position(0));
   const deck=seedamm(c.seedamm,net);
@@ -406,7 +406,7 @@ test('the detailed course follows mapped street vertices in order and takes the 
 
 test('one uninterrupted course passes every occupied distance in order and keeps ties together', () => {
   const rows = [{id:1,progress:1},{id:2,progress:.4},{id:3,progress:.4},{id:4,progress:0}];
-  const rail=cameraRail(createRaceCourse(true),()=>0),groups=occupiedPositions(rows),timing=rail.timing(1,groups);
+  const rail=cameraRail(createRaceCourse(),()=>0),groups=occupiedPositions(rows),timing=rail.timing(1,groups);
   const plan=makeFlightPlan(groups,timing);
   assert.deepEqual(plan.shots.map(s=>s.kind),['orbit','arrival','course','pullback']);
   const t=plan.shots[2].start+timing.timeAt(.4);
@@ -423,7 +423,7 @@ test('one uninterrupted course passes every occupied distance in order and keeps
 });
 
 test('live score changes preserve current along-track distance without replaying the opening', () => {
-  const rail=cameraRail(createRaceCourse(true),()=>0),groups=occupiedPositions([{id:1,progress:.75}]);
+  const rail=cameraRail(createRaceCourse(),()=>0),groups=occupiedPositions([{id:1,progress:.75}]);
   const next=makeFlightPlan(groups,rail.timing(1,groups));
   for (const progress of [.05,.4,.74]) {
     const t=retimeFlight({kind:'rider',progress,t:.5},next);
@@ -437,7 +437,7 @@ test('live score changes preserve current along-track distance without replaying
 
 test('seasonal flights flow into the pullback at tied leaders; only an explicit full preview continues',()=>{
   const groups=occupiedPositions([{id:1,progress:.1623},{id:2,progress:.1623},{id:3,progress:.05}]);
-  const rail=cameraRail(createRaceCourse(true),()=>0),timing=rail.timing(1,groups);
+  const rail=cameraRail(createRaceCourse(),()=>0),timing=rail.timing(1,groups);
   const hidden=makeFlightPlan(groups,timing),full=makeFlightPlan(groups,timing,1);
   let leader;
   for(let t=0;t<=hidden.duration+1;t+=.037) {
@@ -450,7 +450,7 @@ test('seasonal flights flow into the pullback at tied leaders; only an explicit 
 });
 
 test('long gaps accelerate away from occupied positions without speeding through short gaps or whipping around bends',()=>{
-  const c=createRaceCourse(true),field=(x,z)=>1.4+.9*Math.sin(x*.31)*Math.cos(z*.27);
+  const c=createRaceCourse(),field=(x,z)=>1.4+.9*Math.sin(x*.31)*Math.cos(z*.27);
   const rail=cameraRail(c,field),stops=[{progress:.18},{progress:.19},{progress:.6}];
   const pace=rail.timing(.5,stops),plan=makeFlightPlan(stops,pace,1),shot=plan.shots.find(s=>s.kind==='course');
   let last,lastDistance,peakYaw=0,fastest=0;
@@ -473,7 +473,7 @@ test('long gaps accelerate away from occupied positions without speeding through
 });
 
 test('only an in-frame landmark moderates cruise; overlapping sights do not stack or stop it',()=>{
-  const course=createRaceCourse(true),ground=()=>0,p=course.progressNear(project([6.84267,46.76357]));
+  const course=createRaceCourse(),ground=()=>0,p=course.progressNear(project([6.84267,46.76357]));
   const view=cameraRail(course,ground).pose(p),right=[Math.cos(view.heading),Math.sin(view.heading)];
   const x=view.look[0]+right[0]*3.7,z=view.look[2]+right[1]*3.7;
   const marker={name:'Spire',xz:[x,z],height:.16,reach:22};
@@ -492,7 +492,7 @@ test('only an in-frame landmark moderates cruise; overlapping sights do not stac
 });
 
 test('overlapping rider passes neither hover nor rise and dive again between nearby members',()=>{
-  const rail=cameraRail(createRaceCourse(true),()=>0),groups=occupiedPositions([{progress:.88},{progress:.8801},{progress:.8802}]);
+  const rail=cameraRail(createRaceCourse(),()=>0),groups=occupiedPositions([{progress:.88},{progress:.8801},{progress:.8802}]);
   const timing=rail.timing(1,groups),plan=makeFlightPlan(groups,timing,1);
   let passes=0,inside=false;
   for(let t=10.4;t<plan.shots.at(-1).start;t+=.01) {
@@ -509,7 +509,7 @@ test('overlapping rider passes neither hover nor rise and dive again between nea
 });
 
 test('slowing near riders has no speed steps at the playback lookup knots',()=>{
-  const rail=cameraRail(createRaceCourse(true),()=>0),groups=[{progress:.18},{progress:.6},{progress:.87}],timing=rail.timing(1,groups),dt=.0001;
+  const rail=cameraRail(createRaceCourse(),()=>0),groups=[{progress:.18},{progress:.6},{progress:.87}],timing=rail.timing(1,groups),dt=.0001;
   for(let i=1;i<2048;i++) {
     const p=i/2048;
     if(timing.passAt(p).dip<.95) continue;
@@ -521,7 +521,7 @@ test('slowing near riders has no speed steps at the playback lookup knots',()=>{
 
 test('shot boundaries and the first manual orbit preserve the rendered eye and sightline',()=>{
   const h=1.3,field={height:()=>h},ground=(x,z)=>(2*radius*h+h*h-x*x-z*z)/(Math.sqrt((radius+h)**2-x*x-z*z)+radius);
-  const c=createRaceCourse(true),rail=cameraRail(c,ground),[x,z]=coursePosition(c,0);
+  const c=createRaceCourse(),rail=cameraRail(c,ground),[x,z]=coursePosition(c,0);
   const home=new Vector3(x,ground(x,z)+.13,z),fly=flightCamera(rail,field,home);
   const overview={eye:new Vector3(15,340,90),look:new Vector3(0,h,0),anchor:new Vector3(0,h,0)};
   const groups=occupiedPositions([{progress:0},{progress:.8},{progress:1}]),timing=rail.timing(1.7,groups);

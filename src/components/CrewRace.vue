@@ -9,8 +9,7 @@ import { createRaceMap } from '../crew-race/illustration.js';
 const props = defineProps({
   members: { type: Array, required: true },
   viewerId: Number,
-  showMembers: Boolean,
-  showCityStages: Boolean
+  showMembers: Boolean
 });
 const emit = defineEmits(['season-change']);
 const today = () => DateTime.now().setZone('Europe/Zurich');
@@ -21,7 +20,7 @@ const canvas = ref(null);
 const leaderboard = ref(null);
 const flight = ref(null);
 const fallback = ref(false);
-const useFlight = computed(() => props.showCityStages && !fallback.value);
+const useFlight = computed(() => !fallback.value);
 const sheetOpen = ref(false);
 const following = ref(null);
 const colors = ['#ff866a', '#ffd66d', '#87e3ad', '#91d7ff', '#e5b4fd'];
@@ -149,7 +148,7 @@ function refreshDate() {
 }
 function prepareIllustration(element) {
   map?.dispose();
-  map=createRaceMap(element,props.showCityStages,routeEnd.value);
+  map=createRaceMap(element, routeEnd.value);
   trainPreviewAvailable.value=Boolean(map.vereina && map.vereina.end<=routeEnd.value);
   if(!trainPreviewAvailable.value) vereinaPreviewStart=undefined;
 }
@@ -158,7 +157,13 @@ watch(routeEnd,()=>{
 });
 watch(canvas, element => {
   observer?.disconnect();
-  if (!element) return;
+  if (!element) {
+    cancelAnimationFrame(frame);
+    frame = undefined;
+    map?.dispose();
+    map = undefined;
+    return;
+  }
   prepareIllustration(element);
   observer = new ResizeObserver(resize);
   observer.observe(element);
@@ -291,7 +296,7 @@ function showRacer(id) {
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
       <div v-if="fallback" class="absolute start-4 bottom-20 flex max-w-[85%] flex-wrap items-center gap-x-3 rounded bg-panel px-3 text-xs">
         <span role="status">3D nicht verfügbar · Illustrierte Rennkarte</span>
-        <a :href="tunnelDemo ? '?view=race&demo=tunnels' : '?view=race'" class="inline-flex min-h-11 items-center font-semibold underline">3D erneut laden</a>
+        <button type="button" @click="fallback = false" class="inline-flex min-h-11 items-center font-semibold underline">3D erneut laden</button>
       </div>
       <div v-if="!useFlight && development" class="race-preview">
         <RaceRoutePreview v-model="fullPreview" />
