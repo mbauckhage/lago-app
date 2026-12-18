@@ -116,7 +116,11 @@ export function explorer(field,localDetail=()=>0) {
   }
   function rotate(dx,dy,height) {
     if(range>2800) {pan(dx,dy,height);return;}
-    yaw-=dx*3.4/height;tilt=clamp(tilt+dy*2.7/height,Math.min(.065,tilt),Math.max(1.545,tilt));
+    orbit(dx*3.4/height,dy,height);
+  }
+  function orbit(angle,dy,height) {
+    yaw-=angle;
+    tilt=clamp(tilt+dy*2.7/height,Math.min(.065,tilt),Math.max(1.545,tilt));
   }
   function zoom(factor,instant=false) {
     goal=clamp(goal*factor,minimum(),maximum);
@@ -131,15 +135,36 @@ export function explorer(field,localDetail=()=>0) {
     lift(eye,field,.033);
     return {eye,look,anchor:look,moving:goal!==range};
   }
-  return {adopt,set,pan,rotate,zoom,pose};
+  return {adopt,set,pan,rotate,orbit,zoom,pose};
 }
 
 export function gestures(surface,canvas,events,signal) {
   const pts=new Map();
+  let pair,frame;
+  // Sample both contacts together so parallel motion doesn't briefly twist or zoom.
+  function flush() {
+    if(frame==null) return;
+    cancelAnimationFrame(frame);
+    frame=null;
+    const [a,b]=pair;
+    pair=[...pts.values()];
+    const [c,d]=pair;
+    const x=b[0]-a[0],y=b[1]-a[1],u=d[0]-c[0],v=d[1]-c[1];
+    const before=Math.hypot(x,y),after=Math.hypot(u,v);
+    if(Math.min(before,after)<10) return;
+    const angle=angleDelta(Math.atan2(y,x),Math.atan2(v,u));
+    const dy1=c[1]-a[1],dy2=d[1]-b[1];
+    const tilt=dy1*dy2>0 ? (dy1+dy2)/2 : 0;
+    if(angle||tilt) events.orbit(angle,tilt);
+    if(before!==after) events.zoom(before/after,true);
+  }
+  signal.addEventListener('abort',()=>cancelAnimationFrame(frame),{once:true});
   const on=(name,fn,options={})=>surface.addEventListener(name,fn,{...options,signal});
   on('pointerdown',e=>{
     if(e.button!==0 && e.button!==2) return;
+    flush();
     surface.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);events.begin();
+    if(pts.size===2) pair=[...pts.values()];
   });
   on('contextmenu',e=>e.preventDefault());
   on('pointermove',e=>{
@@ -148,15 +173,18 @@ export function gestures(surface,canvas,events,signal) {
     const next=[e.clientX,e.clientY],dx=next[0]-old[0],dy=next[1]-old[1];
     pts.set(e.pointerId,next);
     if(!dx&&!dy) return;
-    const other=[...pts].find(([id])=>id!==e.pointerId)?.[1];
-    if(other) {
-      const a=Math.hypot(old[0]-other[0],old[1]-other[1]),b=Math.hypot(next[0]-other[0],next[1]-other[1]);
-      if(a>2 && b>2) events.zoom(a/b,true);
-      events.pan(dx/2,dy/2);
-    } else if(e.shiftKey||e.ctrlKey||e.buttons===2) events.pan(dx,dy);
+    if(pts.size>2) return;
+    if(pts.size===2) {
+      frame??=requestAnimationFrame(flush);
+    } else if(e.pointerType==='touch'||e.shiftKey||e.ctrlKey||e.buttons===2) events.pan(dx,dy);
     else events.rotate(dx,dy);
   });
-  for(const name of ['pointerup','pointercancel','lostpointercapture']) on(name,e=>pts.delete(e.pointerId));
+  for(const name of ['pointerup','pointercancel','lostpointercapture']) on(name,e=>{
+    if(!pts.has(e.pointerId)) return;
+    flush();
+    pts.delete(e.pointerId);
+    if(pts.size===2) pair=[...pts.values()];
+  });
   on('wheel',e=>{
     e.preventDefault();events.zoom(Math.exp(clamp(e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight:1),-300,300)*.0019));
   },{passive:false});

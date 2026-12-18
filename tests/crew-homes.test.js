@@ -6,7 +6,7 @@ import Fastify from 'fastify';
 import pg from 'pg';
 import { setupCrewHomes } from '../server/crew-homes.js';
 
-test('home sharing follows the address revision and current crew membership', {
+test('new saves follow crew membership while legacy homes retain their permissions', {
   skip: !process.env.DATABASE_URL
 }, async t => {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -36,24 +36,25 @@ test('home sharing follows the address revision and current crew membership', {
     (statusCode, message) => Object.assign(new Error(message), { statusCode }));
   const call = (viewer, url, method = 'GET', payload) => app.inject({ headers: { viewer }, url, method, payload });
   const map = (viewer, id) => call(viewer, '/api/race/buildings?group=' + id);
-  const save = () => call(1, '/api/me/home', 'PUT', { addressId: 123 });
-  const { revision } = (await save()).json();
-  assert.ok(revision);
-  const share = () => call(1, '/api/me/home', 'PATCH', { groupId: 'a', revision, shared: true });
-  assert.deepEqual((await map(2, 'a')).json().targets, []);
-  assert.equal((await share()).statusCode, 200);
+  await db.query(`INSERT INTO member_homes(member_id,revision,label,egid,lat,lon)
+    VALUES (1,gen_random_uuid(),'Private street',$1,47.2,8.8)`, [egid]);
+  await db.query("UPDATE group_members SET shared_home_revision=(SELECT revision FROM member_homes) WHERE member_id=1 AND group_name='a'");
+  assert.equal((await map(2, 'a')).json().targets[0].name, 'Ada');
+  assert.deepEqual((await map(3, 'b')).json().targets, []);
+  assert.equal((await call(1, '/api/me/home', 'PUT', { addressId: 123 })).statusCode, 409);
+  const save = () => call(1, '/api/me/home', 'PUT', { addressId: 123, showOnAllCrewMaps: true });
+  assert.equal((await save()).statusCode, 200);
   await db.query("UPDATE lago_groups SET name='Renamed' WHERE id='a'");
   const visible = await map(2, 'a');
   assert.equal(visible.json().targets[0].name, 'Ada');
   assert.doesNotMatch(visible.body, /Private street/);
-  assert.deepEqual((await map(3, 'b')).json().targets, []);
+  assert.equal((await map(3, 'b')).json().targets[0].name, 'Ada');
   assert.equal((await map(3, 'a')).statusCode, 403);
   await db.query("DELETE FROM group_members WHERE group_name='a' AND member_id=1");
   assert.equal((await map(1, 'a')).statusCode, 403);
   await db.query("INSERT INTO group_members(group_name,member_id) VALUES ('a',1)");
+  assert.equal((await map(2, 'a')).json().targets[0].name, 'Ada');
+  assert.equal((await call(1, '/api/me/home', 'PUT', { addressId: null })).statusCode, 200);
   assert.deepEqual((await map(2, 'a')).json().targets, []);
-  assert.equal((await share()).statusCode, 200);
-  await save();
-  assert.deepEqual((await map(2, 'a')).json().targets, []);
-  assert.equal((await share()).statusCode, 409);
+  assert.deepEqual((await map(3, 'b')).json().targets, []);
 });

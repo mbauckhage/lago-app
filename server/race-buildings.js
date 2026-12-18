@@ -61,7 +61,7 @@ export function setupRaceBuildings(app, db, member, error) {
         SELECT gm.group_name,m.id,m.name,true AS home_visible,h.egid AS home_egid,
           h.lat AS home_lat,h.lon AS home_lon,h.footprint AS home_footprint
         FROM group_members gm JOIN members m ON m.id=gm.member_id
-        JOIN member_homes h ON h.member_id=m.id AND h.revision=gm.shared_home_revision
+        JOIN member_homes h ON h.member_id=m.id AND (h.all_crews OR h.revision=gm.shared_home_revision)
         WHERE m.approved
       ) homes ON homes.group_name=viewer.group_name
       WHERE viewer.member_id=$1 AND viewer.group_name=$2 ORDER BY homes.id`, [id, group]);

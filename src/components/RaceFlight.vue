@@ -151,7 +151,7 @@ defineExpose({ focus });
     :data-weather="view.weather?.label" :data-night="view.night" @pointerdown.capture="closeOutside" @keydown.esc="closePanel">
     <div ref="surface" class="gesture-surface" @pointerdown.capture="startTap" @pointermove.capture="moveTap"
       @pointerup.capture="finishTap" @pointercancel="tap=null">
-      <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
+      <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Mit einem Finger verschieben. Mit zwei Fingern drehen, zum Neigen auf- oder abwärts streichen oder zum Zoomen auseinander- und zusammenziehen. Mit der Maus ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
       <button v-for="mark in view.marks" :key="mark.key" v-map-anchor="mark.key" class="pin" type="button" :data-racer="mark.racer.id"
         :aria-label="`${mark.racer.name} auf der Karte zeigen${mark.tunnel?' · im '+mark.tunnel:''}`" :style="{'--rider':mark.racer.color,'--stem':`${mark.stem}px`}"
         @click="!$event.detail && focus(mark.racer.id)">
