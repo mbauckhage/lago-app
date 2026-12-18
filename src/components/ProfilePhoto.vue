@@ -95,7 +95,7 @@ async function persist(remove = false) {
     saving.value = false;
   }
 }
-defineExpose({ choosePhoto });
+defineExpose({ choosePhoto, get pending() { return pending.value; } });
 </script>
 
 <template>

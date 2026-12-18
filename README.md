@@ -13,6 +13,8 @@ The server prepares the database schema at startup. Local sign-in opens the exis
 
 For development, run `./start.sh` and open [Lago with live reload](http://127.0.0.1:5173). Press Ctrl+C to stop the API and frontend. For hosting behind HTTPS, set `NODE_ENV=production`, `HOST=0.0.0.0`, and the database and administrator settings through the host. The site uses the host-provided `PORT` if set.
 
+To check onboarding without modifying accounts, start Vite on port 5187 and run `python scripts/check-onboarding.py`. The Playwright check uses a mocked API. `node --test tests/onboarding.test.js` checks API validation; set `DATABASE_URL` to a test PostgreSQL database to also exercise persisted progress in an isolated schema.
+
 On first startup with a loopback PostgreSQL database, Lago adds sample events, guests, replies, chat history and Crew race points for the local owner. Your edits and read state persist across restarts. Set `LAGO_DEV_SEED=false` in `.env` before starting with a fresh database to start without sample data. The original design exploration is available in [preview](preview/index.html).
 
 ### Swiss crew race, without a database

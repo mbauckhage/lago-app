@@ -14,6 +14,7 @@ import ProfilePhoto from './components/ProfilePhoto.vue';
 import AdminSettings from './components/AdminSettings.vue';
 import InstallApp from './components/InstallApp.vue';
 import WhatsNew from './components/WhatsNew.vue';
+import Onboarding from './components/Onboarding.vue';
 import InstallSettings from './components/InstallSettings.vue';
 import SettingsRow from './components/SettingsRow.vue';
 import PushSettings from './components/PushSettings.vue';
@@ -56,7 +57,7 @@ const ready = ref(false);
 const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const linkParams = new URLSearchParams(location.search);
 const requestedEvent = Number(linkParams.get('event'));
-let requestedMembers = linkParams.get('view') === 'members';
+const requestedMembers = ref(linkParams.get('view') === 'members');
 let requestedRace = linkParams.get('view') === 'race';
 let firstOpening = true;
 try {
@@ -65,7 +66,7 @@ try {
 } catch { /* Storage can be unavailable in private browsing. */ }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !requestedRace && !reducedMotion.matches);
+const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers.value && !requestedRace && !reducedMotion.matches);
 const slowStartup = ref(false);
 const openingImageLoaded = ref(false);
 const openingDuration = 16500;
@@ -280,9 +281,12 @@ const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.i
 const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+const onboardingActive = computed(() => me.value?.approved && me.value.onboarding_stage !== 'complete');
+const onboardingEligible = computed(() => ready.value && !showOpening.value && !busy.value
+  && !error.value && !pushOccupied.value && !modalOpen.value && !(requestedMembers.value && me.value?.admin));
 const whatsNewEligible = computed(() => ready.value && !showOpening.value && !busy.value
   && !error.value && !pushOccupied.value && !modalOpen.value && !fullPage.value
-  && !requestedMembers && tab.value === 'Feed');
+  && !onboardingActive.value && !requestedMembers.value && tab.value === 'Feed');
 const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
 const widePage = computed(() => crewDetailPage.value || displayedProfile.value
   || (!fullPage.value && me.value?.approved && (tab.value === 'Calendar' || settingsPage.value === 'overview')));
@@ -510,7 +514,7 @@ async function loadAccount() {
     if (problem.status !== 401) throw problem;
     me.value = null;
   }
-  if (me.value?.approved && !(requestedMembers && me.value.admin)) await updateFeed();
+  if (me.value?.approved && !(requestedMembers.value && me.value.admin)) await updateFeed();
 }
 
 onMounted(async () => {
@@ -528,11 +532,11 @@ async function openLinkTarget() {
     tab.value = 'Crew';
     return;
   }
-  if (requestedMembers && me.value?.approved && me.value.admin) {
+  if (requestedMembers.value && me.value?.approved && me.value.admin) {
     tab.value = 'Profile';
     await nextTick();
     await showSettings('admin');
-    requestedMembers = false;
+    requestedMembers.value = false;
     const url = new URL(location.href);
     url.searchParams.delete('view');
     history.replaceState(history.state, '', url);
@@ -552,7 +556,7 @@ function authenticate(form) {
   return run(async () => {
     me.value = await api(signingUp.value ? '/register' : '/login', 'POST', fields);
     if (me.value.approved) {
-      if (!(requestedMembers && me.value.admin)) await updateFeed();
+      if (!(requestedMembers.value && me.value.admin)) await updateFeed();
       await openLinkTarget();
     }
   });
@@ -573,6 +577,7 @@ function signOut() {
     confirmedEvents.value = [];
     members.value = [];
     profileError.value = '';
+    onboardingOrigin = null;
     memberProfile.value = null;
     tab.value = 'Feed';
     signingUp.value = false;
@@ -581,7 +586,7 @@ function signOut() {
 
 async function promptCalendarSubscription() {
   const account = me.value;
-  if (!account?.approved || account.calendar_prompt_seen) return;
+  if (!account?.approved || account.calendar_prompt_seen || onboardingActive.value) return;
   account.calendar_prompt_seen = true;
   try {
     const { showPrompt } = await api('/me/calendar/prompt', 'PUT');
@@ -835,6 +840,54 @@ function rsvp(event, status) {
 function moveMonth(step) {
   month.value = month.value.plus({ months: step });
   day.value = '';
+}
+
+let onboardingOrigin = null;
+function onboardingNavigate(destination) {
+  if (!onboardingOrigin) {
+    onboardingOrigin = {
+      account: me.value?.id, tab: tab.value, detailEventId: detailEventId.value, chatId: chatId.value,
+      chatOpenedFromOverview: chatOpenedFromOverview.value, memberProfile: memberProfile.value,
+      settingsPage: settingsPage.value, selectedCrewId: selectedCrewId.value,
+      crewShowingMembers: crewShowingMembers.value, profileTab: profileTab.value,
+      profileOrigins: [...profileOrigins], scroll: content.value?.scrollTop ?? 0
+    };
+  }
+  detailEventId.value = null;
+  memberProfile.value = null;
+  profileOrigins.length = 0;
+  settingsPage.value = null;
+  showChatInbox();
+  tab.value = destination;
+}
+
+async function onboardingStage(stage) {
+  const account = me.value?.id;
+  if (stage === 'complete' && onboardingOrigin?.account === account) {
+    const origin = onboardingOrigin;
+    onboardingOrigin = null;
+    tab.value = origin.tab;
+    await nextTick();
+    if (me.value?.id !== account) return;
+    detailEventId.value = origin.detailEventId;
+    chatId.value = origin.chatId;
+    chatOpenedFromOverview.value = origin.chatOpenedFromOverview;
+    memberProfile.value = origin.memberProfile;
+    settingsPage.value = origin.settingsPage;
+    selectedCrewId.value = origin.selectedCrewId;
+    profileTab.value = origin.profileTab;
+    profileOrigins.splice(0, profileOrigins.length, ...origin.profileOrigins);
+    await nextTick();
+    if (me.value?.id !== account) return;
+    crewShowingMembers.value = origin.crewShowingMembers;
+    if (content.value) content.value.scrollTop = origin.scroll;
+  }
+  if (me.value?.id !== account) return;
+  me.value.onboarding_stage = stage;
+  if (stage === 'complete' && tab.value === 'Calendar') {
+    await nextTick();
+    void promptCalendarSubscription();
+  }
 }
 
 async function patchProfile(field, value, id = me.value?.id) {
@@ -1270,8 +1323,13 @@ function resetCalendar() {
     <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
   </div>
   <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
+  <Onboarding v-if="ready && onboardingActive" :key="me.id" :account="me" :api="api" :app-error="error"
+    :eligible="onboardingEligible" :save-photo="(value, id) => patchProfile('photo', value, id)"
+    @account="updated => { if (me?.id === updated.id) me = updated; }"
+    @stage="onboardingStage"
+    @navigate="onboardingNavigate" @signout="signOut" />
   <WhatsNew v-if="me?.approved" :key="me.id" :account-id="me.id" :eligible="whatsNewEligible" />
-  <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
+  <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !onboardingActive && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
 </template>
 
 <style scoped>

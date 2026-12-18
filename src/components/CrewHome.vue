@@ -41,6 +41,7 @@ async function update(method = 'GET', body) {
   }
 }
 onMounted(() => update());
+defineExpose({ get pending() { return saving.value; } });
 </script>
 
 <template>

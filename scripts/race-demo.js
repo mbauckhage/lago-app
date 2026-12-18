@@ -65,7 +65,7 @@ export function raceDemo() {
           return;
         }
         const rows = members();
-        const profile={...rows[0],homeAddress:homes[0].homeAddress??demoHomes[0]?.address??'',homeVisible:homes[0].homeVisible,crewEnabled:true,admin:false,calendar_prompt_seen:true,push_updates:false};
+        const profile={...rows[0],homeAddress:homes[0].homeAddress??demoHomes[0]?.address??'',homeVisible:homes[0].homeVisible,crewEnabled:true,admin:false,calendar_prompt_seen:true,push_updates:false,onboarding_stage:'complete'};
         const homeSettings = () => ({ address: profile.homeAddress });
         const data = {
           '/me/home': homeSettings(),

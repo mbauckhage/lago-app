@@ -8,6 +8,7 @@ import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
+import { setupOnboarding } from './onboarding.js';
 import { seedDevelopment } from './development-data.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
@@ -132,8 +133,8 @@ async function member(req, access = 'approved', connection = db) {
 }
 
 function account(user) {
-  const { id, name, approved, admin, photo, birthday, nicknames, email_updates, push_updates, calendar_prompt_seen, calendar_token } = user;
-  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames } : {}), email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
+  const { id, name, approved, admin, photo, birthday, nicknames, email_updates, push_updates, calendar_prompt_seen, calendar_token, onboarding_stage } = user;
+  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames } : {}), email_updates, push_updates, calendar_prompt_seen, onboarding_stage, calendar_token: approved ? calendar_token : null };
 }
 
 const deliver = await setupPush(app, db, member, invalid);
@@ -141,6 +142,7 @@ await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
 setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
+setupOnboarding(app, db, member, error, invalid);
 if (crewEnabled) setupCrewHomes(app, db, member, error);
 if (crewEnabled) setupRaceWeather(app, member);
 if (crewEnabled) setupCrewScoring(app, db, member, error);
