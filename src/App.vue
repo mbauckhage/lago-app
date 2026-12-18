@@ -22,6 +22,7 @@ import AppButton from './components/ui/AppButton.vue';
 import AppSheet from './components/ui/AppSheet.vue';
 import AppTab from './components/ui/AppTab.vue';
 import AppAvatar from './components/ui/AppAvatar.vue';
+import CrewHome from './components/CrewHome.vue';
 import FormField from './components/ui/FormField.vue';
 import TimeField from './components/ui/TimeField.vue';
 import EventChat from './components/EventChat.vue';
@@ -296,7 +297,7 @@ async function updateCrew() {
   const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
   if (request !== crewRequest || account !== me.value?.id) return;
   crewRoster.value = { groups, members: rows };
-  selectedCrewId.value = requestedRace && groups.some(group => group.id === 'Lago Nostre') ? 'Lago Nostre' : activeCrewId.value;
+  selectedCrewId.value = requestedRace && groups.length === 1 ? groups[0].id : activeCrewId.value;
   requestedRace = false;
 }
 
@@ -1112,7 +1113,7 @@ function resetCalendar() {
             </FormField>
             <template v-if="crewEnabled">
               <FormField>Geburtstag
-                <input type="date" autocomplete="bday" :max="today().toISODate()" :value="me.birthday || ''"
+                <input type="date" autocomplete="bday" class="box-border max-w-full appearance-none" :max="today().toISODate()" :value="me.birthday || ''"
                   :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
               </FormField>
               <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
@@ -1120,6 +1121,7 @@ function resetCalendar() {
                 <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
                   :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
               </FormField>
+              <CrewHome :key="me.id" :api="api" />
             </template>
             <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
               @saved="announce('Profilfoto aktualisiert')" />

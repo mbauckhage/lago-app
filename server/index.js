@@ -1,3 +1,4 @@
+import { setupCrewHomes } from './crew-homes.js';
 import Fastify from 'fastify';
 import { setupPlusOnes } from './plus-ones.js';
 import { setupCarpools } from './carpools.js';
@@ -47,7 +48,7 @@ app.addHook('onRequest', async (req, reply) => {
   }
 });
 app.setErrorHandler((err, req, reply) => {
-  if (err.statusCode && err.statusCode < 500) {
+  if ((err.statusCode && err.statusCode < 500) || (err.statusCode === 503 && err.expose === true)) {
     let message = err.message;
     if (err.code?.startsWith('FST_ERR_')) {
       message = err.statusCode === 413 ? 'Die Anfrage ist zu gross.' : 'Die Anfrage konnte nicht verarbeitet werden.';
@@ -140,6 +141,7 @@ await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
 setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
+if (crewEnabled) setupCrewHomes(app, db, member, error);
 if (crewEnabled) setupRaceWeather(app, member);
 if (crewEnabled) setupCrewScoring(app, db, member, error);
 

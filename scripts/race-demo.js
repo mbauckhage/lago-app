@@ -5,7 +5,7 @@ import { memberHomeOverlay,raceDemoAddresses } from '../server/race-buildings.js
 // Vite serve-only middleware. No database, credentials, proxy or production API access.
 export function raceDemo() {
   const weather=weatherService();
-  const group = { id: 'Lago Nostre', name: 'Lago Nostre', photo: null };
+  const group = { id: 'race-demo', name: 'Seegruppe (Demo)', photo: null };
   const demoHomes=raceDemoAddresses();
   demoHomes[4]={address:'Demohaus 5, Zürich',egid:999999999,lon:8.5485,lat:47.3765,
     footprint:{coordinates:[[8.54846,47.37647],[8.54854,47.37647],[8.54854,47.37653],[8.54846,47.37647]],height:10}};
@@ -66,30 +66,29 @@ export function raceDemo() {
         }
         const rows = members();
         const profile={...rows[0],homeAddress:homes[0].homeAddress??demoHomes[0]?.address??'',homeVisible:homes[0].homeVisible,crewEnabled:true,admin:false,calendar_prompt_seen:true,push_updates:false};
+        const homeSettings = () => ({ address: profile.homeAddress });
         const data = {
+          '/me/home': homeSettings(),
           '/me': profile,
           '/me/groups': [group], '/members': rows, '/events': [], '/push': { endpoints: [] }
         };
-        if(req.method==='PATCH'&&path==='/me') {
+        if(req.method==='PUT'&&path==='/me/home') {
           let raw='';
           for await(const chunk of req) raw+=chunk;
           let body;
           try {body=JSON.parse(raw);} catch {res.writeHead(400).end(JSON.stringify({message:'Ungültige Demoanfrage.'}));return;}
-          const home=demoHomes.find((entry,i)=>5000+i===body.homeAddressId);
-          if(Object.hasOwn(body,'homeAddressId')&&!home&&body.homeAddressId!==null) {
+          const home=demoHomes.find((entry,i)=>5000+i===body.addressId);
+          if(Object.hasOwn(body,'addressId')&&!home&&body.addressId!==null) {
             res.writeHead(400).end(JSON.stringify({message:'Wähle eine Adresse aus den Suchvorschlägen.'}));return;
           }
-          if(Object.hasOwn(body,'homeAddressId')) {
+          if(Object.hasOwn(body,'addressId')) {
             const row=homes[0];
             Object.assign(row,home?{homeAddress:home.address,home_egid:home.egid,home_lat:home.lat,home_lon:home.lon,home_footprint:home.footprint??null}:{homeAddress:'',home_egid:null,home_lat:null,home_lon:null,home_footprint:null,homeVisible:false});
-            if(home) row.homeVisible=false;
+            if(home) row.homeVisible=true;
             profile.homeAddress=row.homeAddress;
             profile.homeVisible=row.homeVisible;
           }
-          if(typeof body.homeVisible==='boolean'&&homes[0].home_egid) {
-            homes[0].homeVisible=body.homeVisible;profile.homeVisible=body.homeVisible;
-          }
-          res.setHeader('Content-Type','application/json');res.end(JSON.stringify(profile));return;
+          res.setHeader('Content-Type','application/json');res.end(JSON.stringify(homeSettings()));return;
         }
         const person = rows.find(row => path === `/members/${row.id}/points`);
         if (req.method !== 'GET') res.statusCode = 405;

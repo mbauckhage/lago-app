@@ -5,10 +5,10 @@ import { countryRings, createRaceCourse, project,unproject } from '../crew-race/
 import { coursePlaces, occupiedPositions } from '../crew-race/flight-path.js';
 import { survey,surveyAccents,surveyPlaces } from '../crew-race/rapperswil-data.js';
 
-const props = defineProps({ standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean });
+const props = defineProps({ groupId: { type: String, required: true }, standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean });
 const emit = defineEmits(['unavailable']);
 const canvas = ref(null), surface = ref(null);
-const course = createRaceCourse(true), places = coursePlaces(course);
+const course = createRaceCourse(), places = coursePlaces(course);
 const surveyYears=[...new Set(survey.modelItems.map(id=>id.split('_').at(-2)))].sort().join('/');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const abort = new AbortController();
@@ -48,15 +48,26 @@ function goPlace(event,entry) {scene.locate(...entry.slice(1));event.currentTarg
 function weatherPlace(event,r) {scene.locate(r.lon,r.lat,9,r.name);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function goPortal(event,kind) {scene.locatePortal(kind);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function goBuilding(event,id) {scene.locateBuilding(id);event.currentTarget.closest('.places').open=false;canvas.value.focus({preventScroll:true});}
+let buildingRequest = 0;
 async function loadBuildingPlaces() {
-  buildingError.value=false;
+  const request = ++buildingRequest;
+  buildingError.value = false;
   try {
-    const response=await fetch('/api/race/buildings',{signal:abort.signal,cache:'no-store'});
-    if(!response.ok) throw new Error(`HTTP ${response.status}`);
-    const places=surveyPlaces(await response.json());
-    if(!abort.signal.aborted) {scene.setBuildings(places);buildingPlaces.value=places;}
-  } catch(error) {
-    if(!abort.signal.aborted) {buildingError.value=true;console.warn('Rennatlas: Gebäudeauswahl nicht verfügbar.',error.message);}
+    const response = await fetch('/api/race/buildings?group=' + encodeURIComponent(props.groupId), {
+      signal: abort.signal, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const places = surveyPlaces(await response.json());
+    if (abort.signal.aborted || request !== buildingRequest) return;
+    if (JSON.stringify(places) === JSON.stringify(buildingPlaces.value)) return;
+    scene.setBuildings(places);
+    buildingPlaces.value = places;
+  } catch (error) {
+    if (abort.signal.aborted || request !== buildingRequest) return;
+    scene.setBuildings([]);
+    buildingPlaces.value = [];
+    buildingError.value = true;
+    console.warn('Rennatlas: Gebäudeauswahl nicht verfügbar.', error.message);
   }
 }
 function closeOutside(event) {
@@ -120,11 +131,14 @@ onMounted(async()=>{
     if (pendingFocus!==null) scene.focus(pendingFocus);
     else if (!motion.matches) scene.replay(1000);
     scene.setActive(props.active);
-    if (import.meta.env.DEV && import.meta.env.MODE === 'race-demo') void loadBuildingPlaces();
+    void loadBuildingPlaces();
     motion.addEventListener('change',reducedChanged);
   } catch (problem) { failed(problem); }
 });
 watch([()=>props.standings,()=>props.routeEnd],([rows,end])=>scene?.updateRows(rows,end));
+watch(() => props.standings, () => {
+  if (scene) void loadBuildingPlaces();
+});
 watch(()=>props.active,value=>scene?.setActive(value));
 onBeforeUnmount(()=>{ abort.abort();motion.removeEventListener('change',reducedChanged);scene?.dispose(); });
 defineExpose({ focus });
@@ -137,7 +151,7 @@ defineExpose({ focus });
     :data-weather="view.weather?.label" :data-night="view.night" @pointerdown.capture="closeOutside" @keydown.esc="closePanel">
     <div ref="surface" class="gesture-surface" @pointerdown.capture="startTap" @pointermove.capture="moveTap"
       @pointerup.capture="finishTap" @pointercancel="tap=null">
-      <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
+      <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Mit einem Finger verschieben. Mit zwei Fingern drehen, zum Neigen auf- oder abwärts streichen oder zum Zoomen auseinander- und zusammenziehen. Mit der Maus ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
       <button v-for="mark in view.marks" :key="mark.key" v-map-anchor="mark.key" class="pin" type="button" :data-racer="mark.racer.id"
         :aria-label="`${mark.racer.name} auf der Karte zeigen${mark.tunnel?' · im '+mark.tunnel:''}`" :style="{'--rider':mark.racer.color,'--stem':`${mark.stem}px`}"
         @click="!$event.detail && focus(mark.racer.id)">

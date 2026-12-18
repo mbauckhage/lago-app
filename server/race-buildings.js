@@ -31,38 +31,41 @@ export function memberHomeOverlay(rows,load=readCatalogue) {
     const egid=Number(row.home_egid);
     if(!Number.isSafeInteger(row.id)||typeof row.name!=='string'||!row.name.trim()||
       !Number.isSafeInteger(egid)||egid<1||!Number.isFinite(Number(row.home_lon))||!Number.isFinite(Number(row.home_lat))) continue;
-    const surveyed=buildings[egid];
-    if(surveyed) {
-      const shared=byBuilding.get(egid);
-      if(shared) shared.names.push(row.name.trim());
-      else {
-        const target={id:`survey-${egid}`,name:row.name.trim(),egid,size:surveyed.size,anchor:surveyed.anchor,
-          ranges:surveyed.ranges,source:'swisstopo',slot:1+index%5,names:[row.name.trim()]};
-        byBuilding.set(egid,target);targets.push(target);
-      }
-    } else {
-      targets.push({id:`member-${row.id}`,name:row.name.trim(),egid,lon:Number(row.home_lon),lat:Number(row.home_lat),
-        footprint:row.home_footprint??null,source:row.home_footprint?'openstreetmap':'approximate',slot:1+index%5});
+    const shared = byBuilding.get(egid);
+    if (shared) {
+      shared.name += ' & ' + row.name.trim();
+      continue;
     }
-  }
-  for(const target of targets) if(target.names) {
-    target.name=target.names.join(' & ');
-    delete target.names;
+    const surveyed = buildings[egid];
+    const location = surveyed
+      ? {id: `survey-${egid}`, size: surveyed.size, anchor: surveyed.anchor, ranges: surveyed.ranges, source: 'swisstopo'}
+      : {id: `member-${row.id}`, lon: Number(row.home_lon), lat: Number(row.home_lat),
+         footprint: row.home_footprint ?? null, source: row.home_footprint ? 'openstreetmap' : 'approximate'};
+    const target = {...location, name: row.name.trim(), egid, slot: 1 + index % 5};
+    byBuilding.set(egid, target);
+    targets.push(target);
   }
   return {revision,targets};
 }
 
-export function setupRaceBuildings(app,db,member,error) {
-  app.get('/api/race/buildings',async(req,reply)=>{
-    reply.header('Cache-Control','private, no-store');
-    const user=await member(req);
-    const {rowCount}=await db.query("SELECT 1 FROM group_members WHERE member_id=$1 AND group_name='Lago Nostre'",[user.id]);
-    if(!rowCount) throw error(403,'Diese Karte ist deiner Crew nicht zugeordnet.');
-    const {rows}=await db.query(`SELECT m.id,m.name,m.home_visible,m.home_egid,m.home_lat,m.home_lon,m.home_footprint
-      FROM members m JOIN group_members gm ON gm.member_id=m.id
-      WHERE gm.group_name='Lago Nostre' AND m.approved AND m.home_visible
-        AND m.home_egid IS NOT NULL AND m.home_lat IS NOT NULL AND m.home_lon IS NOT NULL
-      ORDER BY m.id`);
-    return memberHomeOverlay(rows);
+export function setupRaceBuildings(app, db, member, error) {
+  app.get('/api/race/buildings', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { id } = await member(req);
+    const group = req.query.group;
+    if (typeof group !== 'string' || !group) throw error(400, 'Wähle eine Crew.');
+    // Check access and read shared positions in the same database snapshot.
+    const { rows } = await db.query(`
+      SELECT homes.* FROM group_members viewer
+      LEFT JOIN (
+        SELECT gm.group_name,m.id,m.name,true AS home_visible,h.egid AS home_egid,
+          h.lat AS home_lat,h.lon AS home_lon,h.footprint AS home_footprint
+        FROM group_members gm JOIN members m ON m.id=gm.member_id
+        JOIN member_homes h ON h.member_id=m.id AND (h.all_crews OR h.revision=gm.shared_home_revision)
+        WHERE m.approved
+      ) homes ON homes.group_name=viewer.group_name
+      WHERE viewer.member_id=$1 AND viewer.group_name=$2 ORDER BY homes.id`, [id, group]);
+    if (!rows.length) throw error(403, 'Du gehörst dieser Crew nicht an.');
+    return memberHomeOverlay(rows.filter(row => row.id != null));
   });
 }
