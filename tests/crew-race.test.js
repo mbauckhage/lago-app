@@ -9,7 +9,7 @@ import { courseTunnels } from '../src/crew-race/tunnels.js';
 import { tunnelSection } from '../src/crew-race/tunnel-cutaways.js';
 import { boatPosition, vehicles } from '../src/crew-race/models.js';
 import { buildCourse } from '../src/crew-race/track.js';
-import { carHeight,carLength,carWidth,kerb,mappedStreetMetres,raceRoad } from '../src/crew-race/race-road.js';
+import { kerb,mappedStreetMetres,raceRoad } from '../src/crew-race/race-road.js';
 
 test('the inset and uploaded boat, road and tunnel geometry end at the exact leader, not the next sample',()=>{
   const c=createRaceCourse(true),field={at:(x,z)=>Math.sqrt(radius**2-x*x-z*z)-radius,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
@@ -123,10 +123,25 @@ test('a crew tied at zero gets a moving, visible boat pass without revealing une
   }
 });
 
-test('street cars keep metre dimensions and stagger in one lane at every view scale, including over Seedamm',()=>{
+function carSize(mesh,first) {
+  const m=new Matrix4();mesh.getMatrixAt(first,m);
+  const origin=new Vector3().setFromMatrixPosition(m),axes=[0,1,2].map(j=>new Vector3().setFromMatrixColumn(m,j).normalize());
+  const box=new Box3(),vertices=mesh.geometry.attributes.position;
+  for(let i=first;i<first+6;i++) {
+    mesh.getMatrixAt(i,m);
+    for(let j=0;j<vertices.count;j++) {
+      const v=new Vector3().fromBufferAttribute(vertices,j).applyMatrix4(m).sub(origin);
+      box.expandByPoint(new Vector3(...axes.map(axis=>axis.dot(v))));
+    }
+  }
+  return box.getSize(new Vector3()).multiplyScalar(1000);
+}
+
+test('double-size cars stay on the original asphalt and stagger without overlap, including over Seedamm',()=>{
   const c=createRaceCourse(true),field={at:()=>0,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field),road=raceRoad(c,field,net);
   const [a,b]=c.seedamm.spans[0];
-  const groups=[[352/365*9/73,1],[352/365*57/73,2],[(c.progressAtIndex(a)+c.progressAtIndex(b))/2,4]]
+  const townBend=c.progressNear(project([8.818552,47.226875]));
+  const groups=[[352/365*9/73,1],[352/365*57/73,2],[(c.progressAtIndex(a)+c.progressAtIndex(b))/2,4],[townBend,4]]
     .map(([progress,n])=>({progress,position:net.position(progress),riders:Array.from({length:n},()=>({color:'#fff'}))}));
   const layer=new Group(),update=buildCourse(layer,c,field,{value:0},net,1,road);
   const mesh=layer.children.find(o=>o.geometry?.name==='RaceroadRibbon');
@@ -134,30 +149,24 @@ test('street cars keep metre dimensions and stagger in one lane at every view sc
   const {spine,position}=mesh.geometry.attributes;
   for(const g of groups) {
     const {x,z}=g.position,car=vehicles(c,field,[g],road).children[0],count=g.riders.length;
+    const bridge=net.deckAt(c.indexAt(g.progress))!==undefined;
+    assert.equal(car.count,count*6);
     for(let i=0;i<count;i++) {
       const m=new Matrix4(),origin=new Vector3();car.getMatrixAt(i*6,m);origin.setFromMatrixPosition(m);
-      const axes=[0,1,2].map(j=>new Vector3().setFromMatrixColumn(m,j).normalize()),parts=[];
-      for(let j=0;j<6;j++) {
-        car.getMatrixAt(i*6+j,m);
-        for(const lx of [-.5,.5]) for(const ly of [0,1]) for(const lz of [-.5,.5]) {
-          const v=new Vector3(lx,ly,lz).applyMatrix4(m).sub(origin);
-          parts.push(new Vector3(...axes.map(axis=>axis.dot(v))));
-        }
-      }
-      const size=new Box3().setFromPoints(parts).getSize(new Vector3());
+      const size=carSize(car,i*6);
       // Instance translations are Float32 in world coordinates of hundreds of kilometres.
-      assert.ok(size.distanceTo(new Vector3(carLength,carHeight,carWidth))<.00003,JSON.stringify(size.toArray().map(x=>x*1000)));
+      assert.ok(size.distanceTo(new Vector3(9.4,3.2,4))<.03,JSON.stringify(size.toArray()));
       if(i) {
         car.getMatrixAt((i-1)*6,m);
         const meters=origin.distanceTo(new Vector3().setFromMatrixPosition(m))*1000;
-        assert.ok(meters>4.5&&meters<7.5,`tied cars are ${meters} m apart`);
+        assert.ok(meters>Math.hypot(9.4,4)&&meters<(g.progress===townBend?30:16),`tied cars are ${meters} m apart`);
       }
-      if(c.localRoad(c.indexAt(g.progress))) {
-        const row=road.sample(road.stagger(g.progress,i,count));
+      if(bridge) {
+        const row=road.formation(g.progress,count)[i];
         assert.ok(row.left>g.position.ground && origin.y>row.left,'the body sits on the raised bridge');
       }
     }
-    assert.equal(road.halfWidth(g.progress)*2,c.localRoad(c.indexAt(g.progress))?.007:.0065);
+    assert.equal(road.halfWidth(g.progress)*2,bridge?.007:g.progress===townBend?.006:.0065);
     for(const range of [.055,.22,1.25,4,50,400]) {
       update(range);
       assert.ok(trace.material.visible,'the distant portion of the road retains its trace');
@@ -177,10 +186,16 @@ test('street cars keep metre dimensions and stagger in one lane at every view sc
         const matrix=new Matrix4();car.getMatrixAt(i,matrix);
         for(const lx of [-.5,.5]) for(const lz of [-.5,.5]) {
           const point=new Vector3(lx,0,lz).applyMatrix4(matrix);
-          assert.ok(triangles.some(([a,b,c])=>{
+          const support=triangles.find(([a,b,c])=>{
             const s=[cross(point,a,b),cross(point,b,c),cross(point,c,a)];
             return s.every(k=>k>=0)||s.every(k=>k<=0);
-          }),`rider outside asphalt at ${g.progress}, camera range ${range}`);
+          });
+          assert.ok(support,`rider outside asphalt at ${g.progress}, camera range ${range}`);
+          if(bridge&&i%6>=2) {
+            const [a,b,c]=support;
+            const height=(a.y*cross(point,b,c)+b.y*cross(point,c,a)+c.y*cross(point,a,b))/cross(c,a,b);
+            assert.ok(Math.abs(point.y-height)<.00005,'tyre does not touch the bridge deck');
+          }
         }
       }
     }
@@ -234,7 +249,22 @@ test('ridge crossings have paired portals, a buried floor and no surface kart; m
     const p=(bore.start+bore.end)/2,position=tunnels.position(p);
     const g={progress:p,riders:[{id:1,color:'#fff'},{id:2,color:'#ed7'}],position};
     assert.equal(position.y,1);
-    const model=new Box3().setFromObject(vehicles(c,terrain,[g],raceRoad(c,terrain,tunnels)));
+    const fleet=vehicles(c,terrain,[g],raceRoad(c,terrain,tunnels)),mesh=fleet.children[0];
+    const firstCar=mesh.count-6*g.riders.length;
+    for(let i=firstCar;i<mesh.count;i+=6) {
+      assert.ok(carSize(mesh,i).distanceTo(new Vector3(9.4,3.2,4))<.03,`wrong ${bore.kind} car size`);
+      const m=new Matrix4();mesh.getMatrixAt(i+2,m);
+      let floor=position.y+.012;
+      if(bore.kind==='rail') {
+        mesh.getMatrixAt(1,m); // The shuttle deck, not the locomotive roof.
+        const deck=new Vector3().setFromMatrixColumn(m,0).length();
+        assert.ok(Math.abs(deck-.42)<1e-6,'the train itself is not enlarged');
+        floor=new Vector3(0,1,0).applyMatrix4(m).y;
+        mesh.getMatrixAt(i+2,m);
+      }
+      assert.ok(Math.abs(m.elements[13]-floor)<.00001,'tyres must rest on the road or the shuttle deck');
+    }
+    const model=new Box3().setFromObject(fleet);
     assert.ok(model.min.y>=position.y && model.max.y<position.ground-.5,'all wheels and the loaded shuttle are underground');
     for(const entry of [bore.start,bore.end]) {
       const portal=tunnels.position(entry);assert.equal(portal.bore,undefined);assert.equal(portal.y,portal.ground);

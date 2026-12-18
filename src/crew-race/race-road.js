@@ -1,7 +1,7 @@
 import {clamp,ease,mix} from './geodesy.js';
 
-// Dimensions in kilometres in the scene, metres in source data.
-export const kerb=.00018,carLength=.0047,carWidth=.002,carHeight=.0016;
+// Model dimensions are kilometres. Only the rendered cars use the display scale.
+export const kerb=.00018,carLength=.0047,carWidth=.002,carHeight=.0016,carScale=2;
 export const roadLeg=(course,p)=>p>=course.waterEnd&&(p<course.railStart||p>course.railEnd);
 const roadClasses={motorway:14,trunk:9,primary:7,secondary:6.5,tertiary:6,residential:5.5,living_street:4.5};
 export function mappedStreetMetres({width,lanes,class:kind}) {
@@ -65,11 +65,51 @@ export function raceRoad(course,field,network) {
     const {x,z}=network.position(end);
     return [...span.slice(1,count),{...sample(end),x,z}];
   }
-  function stagger(progress,index,count) {
-    const bore=network.at(progress),start=bore?.start??(progress>course.railEnd?course.railEnd:course.waterEnd);
-    const end=bore?.end??(progress<course.railStart?course.railStart:1);
-    const front=clamp(progress,start+(.003+(count-1)*.006)/scale,end-.003/scale);
-    return front-index*.006/scale;
+  function formation(progress,count) {
+    const bore=network.at(progress);
+    const start=bore?.start??network.spans.findLast(b=>b.end<=progress)?.end??course.waterEnd;
+    const end=bore?.end??network.spans.find(b=>b.start>=progress)?.start??1;
+    const l=carLength*carScale/2+.00003,w=carWidth*carScale/2+.00003;
+    const spacing=(2*l+.0026)/scale,reach=(l+.005)/scale;
+    // At a tight bend the centre can be on asphalt while the tyres cross a kerb.
+    // Test the footprint against the same strip as the road mesh, inset to the kerbs.
+    function fits(r,p,limit) {
+      const lo=Math.max(start,p-reach),hi=Math.min(limit,p+reach);
+      function edges(q) {
+        const k=1-kerb/Math.hypot(q.sx,q.sz);
+        return [-k,k].map(s=>{
+          const x=q.x-r.x+s*q.sx,z=q.z-r.z+s*q.sz;
+          return [x*r.dx+z*r.dz,z*r.dx-x*r.dz];
+        });
+      }
+      // Separating axes of the car rectangle and an edge in the car's local XZ plane.
+      function clips([a,b],[c,d]) {
+        const x=(a+c)/2,z=(b+d)/2,u=(c-a)/2,v=(d-b)/2;
+        return Math.abs(x)<=l+Math.abs(u)&&Math.abs(z)<=w+Math.abs(v)&&Math.abs(x*v-z*u)<=l*Math.abs(v)+w*Math.abs(u);
+      }
+      let prev=edges(sample(lo));
+      if(clips(...prev)) return false;
+      function next(q) {
+        const pair=edges(q),clear=!clips(prev[0],pair[0])&&!clips(prev[1],pair[1]);
+        prev=pair;return clear;
+      }
+      for(let i=course.indexAt(lo)+1;i<=course.indexAt(hi);i++) if(!next(row(i))) return false;
+      return next(sample(hi))&&!clips(...prev);
+    }
+    function pack(from,limit,direction) {
+      const rows=[];
+      for(let p=from;p>=start&&p<=limit&&rows.length<count;) {
+        const r=sample(p);
+        if(fits(r,p,limit)&&rows.every(q=>Math.hypot(q.x-r.x,q.z-r.z)>2*Math.hypot(l,w))) {
+          rows.push(r);p+=direction*spacing;
+        } else p+=direction*.002/scale;
+      }
+      return rows;
+    }
+    const behind=pack(progress-spacing/2,progress,-1);
+    if(behind.length===count) return behind;
+    // At the dock or a portal there may be less than a car length behind the score.
+    return pack(start+spacing/2,end,1).reverse();
   }
-  return {halfWidth,row,sample,section,stagger};
+  return {halfWidth,row,sample,section,formation};
 }

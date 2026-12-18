@@ -3,7 +3,7 @@ import { coursePosition, worldXZ } from './flight-path.js';
 import { basis, radians, surfacePoint, wrap } from './geodesy.js';
 import { facadeMaterial } from './night-lights.js';
 import { surveyedTown,touchesSurvey } from './rapperswil-data.js';
-import { carHeight,carLength,carWidth,roadLeg } from './race-road.js';
+import { carHeight,carLength,carScale,carWidth,roadLeg } from './race-road.js';
 
 const sites = {
   castle: ['Schloss Rapperswil',[8.8146,47.2272]], palace: ['Bundeshaus',[7.4443,46.9466]],
@@ -283,6 +283,12 @@ export function boatPosition(course,field,progress) {
 
 export function vehicles(course, field, groups,road) {
   const {base,part,finish} = workshop();
+  function car(color) {
+    part('box',0,.00029,0,carLength,.00066,.00188,color);
+    part('box',-.00025,.00095,0,.00237,carHeight-.00095,.00166,'#314655');
+    for(const axle of [-.00148,.00148]) for(const side of [-1,1])
+      part('box',axle,0,side*(carWidth-.00024)/2,.00068,.00068,.00024,'#1b262d');
+  }
   for (const {progress,riders,position} of groups) {
     const {x,z,bore,y:floor}=position;
     const count=Math.min(riders.length,4);
@@ -299,29 +305,27 @@ export function vehicles(course, field, groups,road) {
       continue;
     }
     if(roadLeg(course,progress)) {
-      riders.slice(0,count).forEach(({color},i)=>{
-        const p=road.stagger(progress,i,count),row=road.sample(p),w=Math.hypot(row.sx,row.sz),lane=w*.46;
+      road.formation(progress,count).forEach((row,i)=>{
+        const w=Math.hypot(row.sx,row.sz);
         const bank=bore?0:(row.right-row.left)/(2*w);
         const forward=new T.Vector3(row.dx,row.grade,row.dz).normalize();
         const up=new T.Vector3(-row.dz,bank,row.dx).cross(forward).normalize();
         const lateral=new T.Vector3().crossVectors(forward,up);
         const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(forward,up,lateral));
-        const bed=bore?row.boreFloor+.012:(row.left+row.right)/2+lane*bank;
-        base(row.x+lane*lateral.x,bed,row.z+lane*lateral.z,0,1,rotation);
-        part('box',0,.00029,0,carLength,.00066,.00188,color);
-        part('box',-.00025,.00095,0,.00237,carHeight-.00095,.00166,'#314655');
-        for(const axle of [-.00148,.00148]) for(const side of [-1,1])
-          part('box',axle,0,side*(carWidth-.00024)/2,.00068,.00068,.00024,'#1b262d');
+        const bed=bore?row.boreFloor+.012:(row.left+row.right)/2;
+        base(row.x,bed,row.z,0,carScale,rotation);
+        car(riders[i].color);
       });
       continue;
     }
     const [ax,az]=coursePosition(course,Math.max(0,progress-.00012));
     const [bx,bz]=coursePosition(course,Math.min(1,progress+.00012));
     const y=floor+(bore ? .016 : .085),a=-Math.atan2(bz-az,bx-ax);
-    base(x,y,z,a,.5);
+    const trainScale=.5,deckBase=.129,deckHeight=.018;
+    base(x,y,z,a,trainScale);
     const length=count*.39+.06,cab=length*.5+.19;
     part('box',0,.055,0,length,.074,.26,'#983c31');
-    part('box',0,.129,0,length,.018,.24,'#baa888');
+    part('box',0,deckBase,0,length,deckHeight,.24,'#baa888');
     part('box',cab,.06,0,.35,.19,.28,'#b74738');
     part('box',cab+.014,.25,0,.27,.11,.26,'#344e5b');
     part('box',cab+.014,.36,0,.30,.027,.29,'#e1c4a4');
@@ -332,10 +336,8 @@ export function vehicles(course, field, groups,road) {
     }
     riders.slice(0,count).forEach(({color},i) => {
       const along=(i-(count-1)/2)*.195;
-      base(x+Math.cos(a)*along,y+.08,z-Math.sin(a)*along,a,.41);
-      part('box',0,0,0,.42,.105,.2,color);
-      part('box',-.03,.105,0,.2,.08,.16,'#314655');
-      for (const px of [-.15,.15]) for (const pz of [-.1,.1]) part('box',px,-.015,pz,.085,.085,.048,'#1b262d');
+      base(x+Math.cos(a)*along,y+(deckBase+deckHeight)*trainScale,z-Math.sin(a)*along,a,carScale);
+      car(color);
     });
   }
   return finish();
