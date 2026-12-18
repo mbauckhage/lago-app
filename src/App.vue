@@ -123,6 +123,15 @@ const unreadChatCount = computed(() => events.value.reduce((total, event) => tot
 const chatId = ref(null);
 const chatOpenedFromOverview = ref(false);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
+const chatViewport = ref(null);
+const visualViewport = window.visualViewport;
+function syncChatViewport() {
+  // Mobile browsers can open the keyboard without resizing the fixed layout viewport.
+  chatViewport.value = visualViewport?.scale === 1
+    ? { height: visualViewport.height + 'px', top: visualViewport.offsetTop + 'px' }
+    : null;
+}
+
 const inbox = computed(() => [...events.value].sort((a, b) =>
   (b.latest_message?.id ?? 0) - (a.latest_message?.id ?? 0) || b.id - a.id));
 const modalOpen = ref(false);
@@ -282,6 +291,19 @@ const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.i
 const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+watch(() => tab.value === 'Chat' && Boolean(chatEvent.value) && !fullPage.value, (open, previous, cleanup) => {
+  if (!open || !visualViewport) {
+    chatViewport.value = null;
+    return;
+  }
+  syncChatViewport();
+  visualViewport.addEventListener('resize', syncChatViewport);
+  visualViewport.addEventListener('scroll', syncChatViewport);
+  cleanup(() => {
+    visualViewport.removeEventListener('resize', syncChatViewport);
+    visualViewport.removeEventListener('scroll', syncChatViewport);
+  });
+});
 const onboardingActive = computed(() => me.value?.approved && me.value.onboarding_stage !== 'complete');
 const onboardingEligible = computed(() => ready.value && !showOpening.value && !busy.value
   && !error.value && !pushOccupied.value && !modalOpen.value && !(requestedMembers.value && me.value?.admin));
@@ -292,16 +314,26 @@ const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.va
 const widePage = computed(() => crewDetailPage.value || displayedProfile.value
   || (!fullPage.value && me.value?.approved && (tab.value === 'Calendar' || settingsPage.value === 'overview')));
 const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
-const edgeBack = computed(() => {
-  if (modalOpen.value) return { complete: () => dialog.value?.close(), leftEdge: true };
+const edgeBackOffset = ref(0);
+function movePageBack(distance) {
+  edgeBackOffset.value = Math.max(0, Math.min(distance, 96));
+}
+
+const edgeBackAction = computed(() => {
+  if (modalOpen.value) return () => dialog.value?.close();
   if (!me.value?.approved) return null;
-  if (memberProfile.value) return { complete: closeMember, leftEdge: true };
-  if (detailEventId.value !== null) return { complete: closeEventDetails, leftEdge: true };
-  if (tab.value === 'Profile' && settingsOpen.value) return { complete: backFromSettings, leftEdge: true };
-  if (tab.value === 'Chat' && chatEvent.value) return { complete: closeChat, leftEdge: true };
-  if (crewDetailPage.value) return { complete: () => crewView.value?.back(), leftEdge: true };
+  if (memberProfile.value) return closeMember;
+  if (detailEventId.value !== null) return closeEventDetails;
+  if (tab.value === 'Profile' && settingsOpen.value) return backFromSettings;
+  if (tab.value === 'Chat' && chatEvent.value) return closeChat;
+  if (crewDetailPage.value) return () => crewView.value?.back();
   return null;
 });
+const edgeBack = computed(() => {
+  const complete = edgeBackAction.value;
+  return complete && { complete, leftEdge: true, move: modalOpen.value ? undefined : movePageBack };
+});
+watch(edgeBack, () => movePageBack(0));
 const crewMembers = computed(() => (crewRoster.value?.members ?? [])
   .filter(person => person.groups.includes(activeCrewId.value)));
 let crewRequest = 0;
@@ -946,8 +978,12 @@ function resetCalendar() {
       class="mt-4 min-h-11 rounded-xl bg-panel px-4 text-[13px] font-medium text-muted hover:bg-control hover:text-ink"
       @click="finishIntro">Überspringen</button>
   </main>
-  <div v-else v-horizontal-swipe="edgeBack" class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
-    :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }">
+  <div v-else v-horizontal-swipe="edgeBack"
+    :style="[chatViewport, { transform: edgeBackOffset ? 'translateX(' + edgeBackOffset + 'px)' : undefined }]" class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
+    :class="[
+      edgeBackOffset ? 'shadow-xl' : 'motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out',
+      { 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }
+    ]">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
       <img v-if="!settingsOpen" :src="headerGif" alt="" width="660" height="246"
         class="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-[center_65%] opacity-30 motion-reduce:hidden">
