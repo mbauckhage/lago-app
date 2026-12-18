@@ -49,7 +49,7 @@ const standings = computed(() => {
 
 const tickerDuration = computed(() => 12 + standings.value.length * 3);
 
-const development=import.meta.env.DEV,fullPreview=ref(false),trainPreviewAvailable=ref(false);
+const development=import.meta.env.DEV,fullPreview=ref(false);
 const RaceRoutePreview=import.meta.env.DEV?defineAsyncComponent(()=>import('./RaceRoutePreview.vue')):null;
 const routeEnd=computed(()=>development && fullPreview.value ? 1 : (standings.value[0]?.progress??0));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -58,7 +58,7 @@ let zoom = 1, width = 0, height = 0;
 let map, observer, timer, frame;
 let racers = [];
 let openingPending = true;
-let openingStart, vereinaPreviewStart;
+let openingStart;
 const focusZoom = 3;
 const pointers = new Map();
 let dragged = false;
@@ -98,14 +98,7 @@ function draw(time) {
   } else {
     openingStart = undefined;
   }
-  let demonstration;
-  if (vereinaPreviewStart !== undefined) {
-    const { start, end } = map.vereina;
-    const progress = reduced.matches ? 0.5 : Math.max(0, Math.min(1, (time - vereinaPreviewStart) / 5600));
-    demonstration = { shown: start + (end - start) * progress, offset: 0, lane: 0, color: '#ffd66d' };
-    animating ||= !reduced.matches && progress < 1;
-  }
-  map.draw(racers, { ...center, scale: scale(), width, height }, followed, time, reduced.matches, demonstration);
+  map.draw(racers, { ...center, scale: scale(), width, height }, followed, time, reduced.matches);
   if (animating) redraw();
 }
 
@@ -150,8 +143,6 @@ function refreshDate() {
 function prepareIllustration(element) {
   map?.dispose();
   map=createRaceMap(element, routeEnd.value);
-  trainPreviewAvailable.value=Boolean(map.vereina && map.vereina.end<=routeEnd.value);
-  if(!trainPreviewAvailable.value) vereinaPreviewStart=undefined;
 }
 watch(routeEnd,()=>{
   if(canvas.value) {prepareIllustration(canvas.value);redraw();}
@@ -188,18 +179,7 @@ function cancelOpening() {
   openingStart = undefined;
 }
 
-function showVereina() {
-  if (!map?.vereina) return;
-  cancelOpening();
-  following.value = null;
-  center.x = map.vereina.x + 30;
-  center.y = map.vereina.y - 4;
-  zoom = Math.min(8, Math.min(1.8, width / 300) / scale() * zoom);
-  vereinaPreviewStart = performance.now();
-  redraw();
-}
 function pan(dx, dy) {
-  vereinaPreviewStart = undefined;
   cancelOpening();
   following.value = null;
   center.x = Math.max(0, Math.min(1600, center.x - dx / scale()));
@@ -214,7 +194,6 @@ function zoomBy(factor) {
   redraw();
 }
 function follow(id) {
-  vereinaPreviewStart = undefined;
   cancelOpening();
   following.value = id;
   zoom = Math.max(zoom, focusZoom);
@@ -301,7 +280,6 @@ function showRacer(id) {
       </div>
       <div v-if="!useFlight && development" class="race-preview">
         <RaceRoutePreview v-model="fullPreview" />
-        <button v-if="trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
       </div>
       <button type="button" class="race-ticker"
         aria-label="Crew Points" aria-haspopup="dialog" aria-controls="race-standings"

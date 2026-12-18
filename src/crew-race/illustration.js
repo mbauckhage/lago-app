@@ -142,18 +142,13 @@ const railEndIndex = starts[corners.indexOf(klosters)];
 const railStart = dist[railStartIndex] / length;
 const railEnd = dist[railEndIndex] / length;
 const stationApproach = 28 / length;
-const vereina = {
-  start: railStart - stationApproach,
-  end: railEnd + stationApproach,
-  ...pose((railStart + railEnd) / 2)
-};
 const localRoad=i=>i<=starts[exitCorner]||i>=starts[finishCorner];
 const regionalRoadWeight=p=>{
   const t=Math.max(0,Math.min(1,(p-dist[starts[exitCorner]]/length)/.0015,(dist[starts[finishCorner]]/length-p)/.0015));
   return t*t*(3-2*t);
 };
 const seedamm={spans:streets.bridges.map(pair=>pair.map(i=>starts[i])),last:starts[streets.causewayEnd]};
-return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,railStart,railEnd,stationApproach,vereina,railStartIndex,railEndIndex,localRoad,regionalRoadWeight,seedamm,
+return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,railStart,railEnd,stationApproach,railStartIndex,railEndIndex,localRoad,regionalRoadWeight,seedamm,
   lengthKm:path.slice(1).reduce((sum,pt,i)=>{
     const [lon,lat]=unproject(pt),[west,south]=unproject(path[i]);
     return sum+6371*Math.PI/180*Math.hypot((lon-west)*Math.cos((lat+south)*Math.PI/360),lat-south);
@@ -194,7 +189,7 @@ function caption(x, y, label) {
 }
 const border = countryRings.map(ring => ring.map(project));
 const course=createRaceCourse(),path=course.prefix(routeEnd);
-const { pose, railStart, railEnd, stationApproach, vereina, railStartIndex, railEndIndex,
+const { pose, railStart, railEnd, stationApproach, railStartIndex, railEndIndex,
   places: { home, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, stGallen, bendel } } = course;
 const meadow='#adc58c', ink='#344f49';
 for(let i=0;i<3500;i++){let x=rand()*1600,y=rand()*1000;rect(x,y,1+rand()*2,1,'rgba(255,255,255,.08)')}
@@ -267,14 +262,12 @@ for(const polygon of lakePolygons){
 }
 const island=project([8.782,47.219]);
 ellipse(island[0],island[1],3,1.8,'#f2d59e');ellipse(island[0],island[1]-1,2.5,1.3,'#74a46c');
-const roads = vereina
-  ? [path.slice(0, railStartIndex + 1), path.slice(railEndIndex)]
-  : [path];
+const roads = [path.slice(0, railStartIndex + 1), path.slice(railEndIndex)];
 for (const road of roads) {
   if(road.length<2) continue;
   line(road,'#576d5b',15);line(road,'#f7e4b7',12);line(road,'#a35845',8);line(road,'#f9ae75',4);
 }
-if (vereina && routeEnd>=railStart) {
+if (routeEnd>=railStart) {
   const tracks = path.slice(railStartIndex, railEndIndex + 1);
   line(tracks, '#71826d', 12);
   g.setLineDash([1, 5]);
@@ -460,12 +453,9 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);ellipse(
   function kart(racer) {
     const p = pose(racer.shown);
     const toRail = Math.max(railStart - racer.shown, racer.shown - railEnd, 0);
-    let offset = racer.offset;
-    if (vereina) {
-      offset *= Math.min(1, toRail / stationApproach);
-      const disembarking = (racer.shown - railEnd) / stationApproach;
-      if (disembarking > 0 && disembarking < 1) offset += 10 * Math.sin(Math.PI * disembarking);
-    }
+    let offset = racer.offset * Math.min(1, toRail / stationApproach);
+    const disembarking = (racer.shown - railEnd) / stationApproach;
+    if (disembarking > 0 && disembarking < 1) offset += 10 * Math.sin(Math.PI * disembarking);
     return {
       x: p.x - Math.sin(p.a) * offset,
       y: p.y + Math.cos(p.a) * offset,
@@ -473,7 +463,7 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);ellipse(
     };
   }
 
-  function draw(racers, camera, followed, time, reduced, demonstration) {
+  function draw(racers, camera, followed, time, reduced) {
     const { x, y, scale, width, height } = camera;
     g = ctx;
     ctx.clearRect(0, 0, width, height);
@@ -482,15 +472,12 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);ellipse(
     g.scale(scale, scale);
     g.translate(-x, -y);
     g.drawImage(map, 0, 0, 1600, 1000);
-    const vehicles = demonstration ? [demonstration] : racers;
-    if (vereina) {
-      const trainPositions = new Set(vehicles.map(racer => racer.shown));
-      for (const progress of trainPositions) train(progress);
-    }
-    for (const racer of vehicles) {
+    const trainPositions = new Set(racers.map(racer => racer.shown));
+    for (const progress of trainPositions) train(progress);
+    for (const racer of racers) {
       if (racer !== followed) car(racer, kart(racer), time, reduced);
     }
-    if (followed && !demonstration) car(followed, kart(followed), time, reduced);
+    if (followed) car(followed, kart(followed), time, reduced);
     g.restore();
 
     const screenX = value => (value - x) * scale + width / 2;
@@ -499,7 +486,7 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);ellipse(
       left: screenX(label.left), right: screenX(label.right),
       top: screenY(label.top), bottom: screenY(label.bottom)
     }));
-    const ordered = demonstration ? [] : followed ? [followed, ...racers.filter(racer => racer !== followed)] : racers;
+    const ordered = followed ? [followed, ...racers.filter(racer => racer !== followed)] : racers;
     const positions = ordered.map(racer => {
       const position = kart(racer);
       return { racer, x: screenX(position.x), y: screenY(position.y) };
@@ -541,5 +528,5 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);ellipse(
       g.fillText(name, left + labelWidth / 2, y + 13, labelWidth - 8);
     }
   }
-  return { draw, kart, vereina,dispose(){map.width=0;map.height=0;} };
+  return { draw, kart, dispose(){map.width=0;map.height=0;} };
 }
