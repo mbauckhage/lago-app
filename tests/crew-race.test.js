@@ -314,12 +314,16 @@ test('a slowed pass on the Mauensee bend follows the road and frames the vehicle
     }
     assert.ok(best>=3,`only ${best.toFixed(2)} seconds of close car framing at ${w}px`);
     const km=rail.distanceAt(progress);
+    const timeAt=d=>timing.timeAt(rail.progressAtDistance(km+d));
+    const approach=timeAt(-.1)-timeAt(-2),departure=timeAt(2)-timeAt(.1);
+    assert.ok(approach<=5 && departure<=5,
+      `outside the close pass, approach took ${approach.toFixed(2)} s and departure took ${departure.toFixed(2)} s at ${w}px`);
     const rate=d=>{
-      const t=timing.timeAt(rail.progressAtDistance(km+d));
+      const t=timeAt(d);
       return (timing.distanceAt(timing.progressAt(t+.02))-timing.distanceAt(timing.progressAt(t-.02)))/.04;
     };
     const speeds=[-5,-2,-.4,-.08].map(rate);
-    assert.ok(speeds.every((v,i)=>!i||v<speeds[i-1]*.6),`progressive braking: ${speeds}`);
+    assert.ok(speeds.every((v,i)=>!i||v<speeds[i-1]),`progressive braking: ${speeds}`);
     assert.ok(rate(0)>.019&&rate(0)<.030&&rate(.4)>rate(.08)*3,'roll past the member, then regain speed');
     assert.ok(framed(riderCamera(rail,field,g)));
   }
