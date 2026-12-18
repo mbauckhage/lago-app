@@ -13,7 +13,22 @@ The server prepares the database schema at startup. Local sign-in opens the exis
 
 For development, run `./start.sh` and open [Lago with live reload](http://127.0.0.1:5173). Press Ctrl+C to stop the API and frontend. For hosting behind HTTPS, set `NODE_ENV=production`, `HOST=0.0.0.0`, and the database and administrator settings through the host. The site uses the host-provided `PORT` if set.
 
-On first startup with a loopback PostgreSQL database, Lago adds sample events, guests, replies and chat history for the local owner. Your edits and read state persist across restarts. Set `LAGO_DEV_SEED=false` in `.env` before starting with a fresh database to start without sample data. The original design exploration is available in [preview](preview/index.html).
+Fresh installations have no default groups or memberships. To opt into main's sample events, guests, groups and chat history on a **disposable local database**, set `LAGO_DEV_SEED=true`. It seeds only once and never in hosted environments. The original design exploration is available in [preview](preview/index.html).
+
+### Crew race
+
+Open **Crew** and choose a group. Every group uses the same Swiss course, standings ticker, member list and flight controls. `?view=race` opens your only crew or lets you choose; `?view=race&group=<id>` opens a specific crew even after a rename. Access requires current membership, also for administrators. The real race counts the current Zurich season's finished, uncancelled events that invited this crew: an invited member who answered **Going** receives five attendance points. Main has no driving, no-show or reviewed hosting awards; those columns are not inferred from other crews or imported from a test database.
+
+Select **Mitglieder → Mein Zuhause auf der Crewkarte** inside a crew to choose a Swiss address and explicitly share it there. Other crews do not inherit that choice. The home map returns the opted-in name and building, not the postal address. All common scenery is public terrain and geometry without preset home highlights.
+
+For a **database-free preview**, run `npm ci` and `npm run demo:race`, then open [the local race](http://127.0.0.1:5185/?view=race). The app uses two fictional groups with different standings, never forwards API requests to an existing app, and writes nothing to PostgreSQL. [Seewind](http://127.0.0.1:5185/?view=race&group=see) includes a tie. Use **Crew Points** for standings and the member count for the roster. A WebGL-capable browser shows the 3D flight; reduced motion starts in overview, and an unavailable WebGL renderer offers the illustrated course and retry.
+
+**Atlas data and licences.** The renderer and prepared public assets are in `src/crew-race`; the `scripts/prepare-*.py` tools document how the atlas is derived. The app streams local detail tiles as needed and uses smaller base textures on phones. Source data retain their respective licences:
+
+- Swiss buildings, heights, boundaries, addresses and names: [©swisstopo](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) (swissBUILDINGS3D 3.0 Beta, swissALTI3D, swissBOUNDARIES3D, official building address directory and swissNAMES3D). Swiss inset: BFS / GEOSTAT via [Swiss Maps 2021](https://github.com/interactivethings/swiss-maps).
+- Roads, water and footprints: [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); [OpenFreeMap](https://openfreemap.org/), [© OpenMapTiles](https://openmaptiles.org/). The bundled OSM-derived road centrelines (routed with OSRM) and local street tiles are available under ODbL 1.0.
+- Land cover: [MODIS MCD12Q1 / NASA GIBS](https://doi.org/10.5067/MODIS/MCD12Q1.061); [© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium](https://doi.org/10.5281/zenodo.7254221), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The atlas reprojects and recolours class data. Additional cartography: [Natural Earth](https://www.naturalearthdata.com/), public domain. Relief: [Mapzen Terrain Tiles and regional source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md), including EU-DEM / Copernicus, offene Daten Österreichs, USGS and NOAA.
+- Weather: [MeteoSwiss local forecasts](https://opendatadocs.meteoswiss.ch/e-forecast-data/e4-local-forecast-data) and [radar](https://opendatadocs.meteoswiss.ch/d-radar-data); DWD ICON-D2 via [Open-Meteo](https://open-meteo.com/en/terms), CC BY 4.0. The server requests public regions, never rider or group data. Unavailable or expired observations are labelled, not replaced with dummy weather.
 
 ### Local database on the setup machine
 

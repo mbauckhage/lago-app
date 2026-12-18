@@ -36,7 +36,8 @@ test('live invitations, group permissions and access removal across sessions', {
       await db.query("INSERT INTO sessions VALUES ($1,$2,now()+interval '1 hour')", [createHash('sha256').update(token).digest('hex'), user.id]);
       cookies.push('lago_session=' + token);
     }
-    await db.query("INSERT INTO group_members VALUES ('Lago Nostre',1),('Lago Nostre',2),('Lago Nostre',3),('Lago Plus',4)");
+    await db.query("INSERT INTO lago_groups VALUES ('crew-a','Weekends'),('crew-b','Cyclists')");
+    await db.query("INSERT INTO group_members VALUES ('crew-a',1),('crew-a',2),('crew-a',3),('crew-b',4)");
     const api = (index, path, method = 'GET', body) => fetch(origin + '/api' + path, {
       method, headers: { cookie: cookies[index], ...(body && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body)
     });
@@ -52,9 +53,9 @@ test('live invitations, group permissions and access removal across sessions', {
       return async () => assert.match(new TextDecoder().decode((await reader.read()).value), /data: refresh/);
     };
     const [host, guest, both] = await Promise.all([0, 1, 2].map(follow));
-    assert.deepEqual(await (await api(0, '/me/groups')).json(), ['Lago Nostre']);
-    const event = { title: 'Dinner', date: '2027-01-01', time: '18:00', endDate: '2027-01-02', endTime: '00:30', people: [3], groups: ['Lago Nostre'] };
-    assert.equal((await api(0, '/events', 'POST', { ...event, groups: ['Lago Plus'] })).status, 400);
+    assert.deepEqual(await (await api(0, '/me/groups')).json(), ['crew-a']);
+    const event = { title: 'Dinner', date: '2027-01-01', time: '18:00', endDate: '2027-01-02', endTime: '00:30', people: [3], groups: ['crew-a'] };
+    assert.equal((await api(0, '/events', 'POST', { ...event, groups: ['crew-b'] })).status, 400);
     assert.equal((await api(0, '/events', 'POST', { ...event, endDate: event.date })).status, 400);
     assert.equal((await api(0, '/events', 'POST', event)).status, 201);
     await Promise.all([host(), guest(), both()]);
@@ -88,7 +89,7 @@ test('live invitations, group permissions and access removal across sessions', {
     assert.equal((await api(0, '/events/1', 'PATCH', { ...event, endTime: '01:00', groups: [], people: [] })).status, 200);
     await Promise.all([host(), guest(), both()]);
     const [edited] = await (await api(0, '/events')).json();
-    assert.deepEqual(edited.groups, ['Lago Nostre']);
+    assert.deepEqual(edited.groups, ['crew-a']);
     assert.equal(edited.endTime, '01:00');
     await db.query("DELETE FROM group_members WHERE member_id=2");
     await Promise.all([host(), guest(), both()]);
