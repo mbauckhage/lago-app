@@ -102,7 +102,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function focus(id) {
     const group=groups.find(g=>g.riders.some(r=>r.id===id));if(!group) return;
     manual('focus');focusId=id;
-    pose=riderCamera(rail,field,group,true);
+    pose=riderCamera(rail,field,group);
   }
   function locate(lon,lat,distance=14,regionName=null) {
     manual('explore');nav.set([lon,lat],distance,Math.PI+.20,1.02);
@@ -286,7 +286,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       onView({kind,place,country,heading,landmark,agl:clearance(pose.eye,field),range,immersion:Math.max(immersion,wx.mist-streetMist*Math.exp(-range)),detailStatus:[detail.status,town.status].filter(Boolean).join(' · '),xy:project(ll),marks,labels,
         weather:feed.info(...ll,real),solarTime:solar.time,solarMode:solar.mode,solarPhase:solar.phase,sunAltitude:Math.asin(lightLevel.sine)*180/Math.PI,night:lightLevel.night,
         roadPortal:reachedMouths.includes(bookmarks.road),railPortal:reachedMouths.includes(bookmarks.rail),
-        courseProgress:shot?.progress,courseKm:kind==='course'?rail.distanceAt(shot.progress):undefined,
+        courseProgress:shot?.progress,courseKm:kind==='course'||kind==='rider'?timing.distanceAt(shot.progress):undefined,dip:shot?.dip??0,
         riders:group?.riders??[]});
     }
     anchorNodes.forEach((node,key)=>positionNode(key,node));

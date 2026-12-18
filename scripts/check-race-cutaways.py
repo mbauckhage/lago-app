@@ -32,7 +32,7 @@ gl.clear=function(){if(this.canvas.matches?.('.viewport')&&!this.getParameter(th
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path)
-    parser.add_argument("--flight", action="store_true", help="Also watch the unaccelerated tour through both underground stops")
+    parser.add_argument("--flight", action="store_true", help="Also watch the unaccelerated moving passes over both underground positions")
     args = parser.parse_args()
     if args.evidence:
         args.evidence.mkdir(exist_ok=True, parents=True)
@@ -118,9 +118,12 @@ def main():
                 page.get_by_role("button",name="Rundflug starten").click()
                 for who in ["Lumi See","Alva Licht"]:
                     page.wait_for_function("""who=>document.querySelector('[data-phase=rider] .rider-status')?.textContent.includes(who)
-                        && +document.querySelector('.flight').dataset.distance<3 && cut.rect!==null""",arg=who,timeout=240000)
-                    page.wait_for_timeout(1450)
+                        && +document.querySelector('.flight').dataset.flightDip>.97 && cut.rect!==null
+                        && [...document.querySelectorAll('.pin')].some(p=>p.textContent.includes(who.split(' ')[0])&&getComputedStyle(p).visibility==='visible')""",arg=who,timeout=240000)
+                    start=float(page.locator(".flight").get_attribute("data-course-km"))
+                    page.wait_for_timeout(700)
                     assert float(page.locator(".flight").get_attribute("data-clearance"))>=.249
+                    assert float(page.locator(".flight").get_attribute("data-course-km"))>start+.05, "Underground pass stopped"
                     assert page.locator(".pin:visible").filter(has_text=who.split()[0]).count()
                     assert not page.locator(".atlas-label").filter(has_text="Tunnelportal").count()
                     if args.evidence:

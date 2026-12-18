@@ -130,7 +130,7 @@ defineExpose({ focus });
 
 <template>
   <div class="flight" :class="{ space: ['loading','orbit'].includes(view.kind) }" :data-phase="view.kind"
-    :data-progress="view.courseProgress" :data-course-km="view.courseKm" :data-heading="view.heading" :data-clearance="view.agl" :data-distance="view.range" :data-country="view.country" :data-landmark="view.landmark"
+    :data-progress="view.courseProgress" :data-course-km="view.courseKm" :data-heading="view.heading" :data-clearance="view.agl" :data-distance="view.range" :data-country="view.country" :data-landmark="view.landmark" :data-flight-dip="view.dip"
     :data-solar-time="view.solarTime" :data-solar-phase="view.solarPhase" :data-sun-elevation="view.sunAltitude"
     :data-weather="view.weather?.label" :data-night="view.night" @pointerdown.capture="closeOutside" @keydown.esc="closePanel">
     <div ref="surface" class="gesture-surface" @pointerdown.capture="startTap" @pointermove.capture="moveTap"

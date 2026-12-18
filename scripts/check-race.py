@@ -52,9 +52,10 @@ def main():
                 if(!bound.get(this) && this.canvas.matches?.('.viewport')) {
                   const now=performance.now(), d=this.canvas.closest('.flight').dataset;
                   window.draws.push(now);
-                  if(d.phase==='course') window.roadFrames.push(now);
+                  if(['course','rider'].includes(d.phase)) window.roadFrames.push(now);
                   if(['course','rider'].includes(d.phase) && (d.progress!==window.lastProgress || d.phase!==window.lastPhase || d.distance!==window.lastRange)) {
-                    window.cameraTrace.push([now,Number(d.heading),Number(d.clearance),d.phase,Number(d.courseKm??0),d.landmark??'',Number(d.distance),d.progress]);
+                    const riders=[...document.querySelectorAll('.rider-status span')].map(e=>e.textContent.split(' · ')[0]).join('/');
+                    window.cameraTrace.push([now,Number(d.heading),Number(d.clearance),d.phase,Number(d.courseKm??0),d.landmark??'',Number(d.distance),Number(d.progress),Number(d.flightDip),riders]);
                     window.lastProgress=d.progress;window.lastPhase=d.phase;window.lastRange=d.distance;
                   }
                 }
@@ -75,8 +76,9 @@ def main():
         assert not preview.is_checked()
         preview.check();desktop.locator(".places > summary").click()
         capture(desktop,"01-orbit")
-        phases, stops, regions, landmarks, sunlight = [], [], set(), set(), set()
+        phases, stops, regions, landmarks, sunlight, visible_visits = [], [], set(), set(), set(), set()
         first = time.monotonic()
+        phase_started=first
         bend_entry=False
         while time.monotonic()-first < 330:
             phase, place, riders, sight, solar_phase, altitude = atlas.evaluate("""el=>[el.dataset.phase,el.querySelector('.locator svg')?.getAttribute('aria-description')?.replace('Kameraposition: ',''),
@@ -88,6 +90,7 @@ def main():
                 if shot not in sunlight:
                     sunlight.add(shot);capture(desktop,"sun-"+shot)
             if not phases or phase != phases[-1]:
+                phase_started=time.monotonic()
                 phases.append(phase)
                 if phase == "arrival":
                     desktop.wait_for_timeout(600)
@@ -96,10 +99,10 @@ def main():
                     capture(desktop,"03-rapperswil")
                 if phase == "rider":
                     stops.append(riders)
-                    if len(riders) > 1:
-                        assert desktop.locator(".pin:visible").count()>=1, "Tied riders outside the guided shot"
-            if phase=="rider" and len(riders)>1 and "04-riders" not in captures and float(atlas.get_attribute("data-distance"))<2:
-                capture(desktop,"04-riders")
+            if phase=="rider" and riders and desktop.locator(".pin:visible").filter(has_text=riders[0].split()[0]).count():
+                visible_visits.update(riders)
+                if len(riders)>1 and "04-riders" not in captures and time.monotonic()-phase_started>3:
+                    capture(desktop,"04-riders")
             if phase=="course" and place=="Sent" and not bend_entry:
                 bend_entry=True;capture(desktop,"05a-sent-entry")
                 desktop.wait_for_timeout(1250);capture(desktop,"05b-sent-turn")
@@ -115,9 +118,9 @@ def main():
                 break
             desktop.wait_for_timeout(160)
         assert phases[:3] == ["orbit","arrival","course"] and phases[-2:] == ["pullback","overview"], phases
-        assert {n for visit in stops for n in visit} == names and len(stops) == 4 and len(regions) >= 8 and bend_entry, (stops,regions)
+        assert {n for visit in stops for n in visit} == visible_visits == names and len(stops) == 4 and len(regions) >= 8 and bend_entry, (stops,regions,visible_visits)
         capture(desktop,"05-overview")
-        # Exclude stop intervals from the moving-flight distribution.
+        assert "04-riders" in captures or not args.evidence, "No visible low pass over the tied riders"
         road=desktop.evaluate("window.roadFrames")
         running=[0]
         for a,b in zip(road,road[1:]):
@@ -125,32 +128,40 @@ def main():
         metrics={"roadFlight":summary(running),"visits":stops,"namedRegions":len(regions),"landmarkPasses":sorted(landmarks)}
         trace=desktop.evaluate("window.cameraTrace")
         metrics["minimumFlightClearanceKm"]=round(min(row[2] for row in trace),3)
-        metrics["minimumCruiseClearanceKm"]=round(min(row[2] for row in trace if row[3]=='course' and row[6]>9),3)
+        metrics["minimumCruiseClearanceKm"]=round(min(row[2] for row in trace if row[8]<.001),3)
         # The HUD samples the real camera, independently of the timeline's claimed heading.
         turns=[abs((b[1]-a[1]+180)%360-180) for a,b in zip(trace,trace[1:])]
         steps=[s for s,a,b in zip(turns,trace,trace[1:]) if b[0]-a[0]<170]
         metrics["maxHeadingStepUnder170Ms"]=round(max(steps),2)
         metrics["totalHeadingChangeDegrees"]=round(sum(turns))
-        stops_at=[row[0] for i,row in enumerate(trace) if row[3]=='rider' and i and trace[i-1][3]!='rider']
-        ordinary,scenic=[],[]
-        # Compare actual on-screen map distance against wall time over stable
-        # windows, excluding the brief approach/hold/departure at occupied positions.
+        ordinary,scenic,passing=[],[],[]
+        # Measure actual distance advance in steady wall-time windows, including
+        # the low passes. A hovering close-up must fail this check.
         j=0
         for i,b in enumerate(trace):
             while j+1<i and b[0]-trace[j+1][0]>900: j+=1
             a=trace[j];ms=b[0]-a[0]
-            if not 900<=ms<1200 or any(a[0]-4800<t<b[0]+1900 for t in stops_at): continue
-            if any(row[3]!='course' or row[5]!=b[5] for row in trace[j:i+1]): continue
-            (scenic if b[5] else ordinary).append((b[4]-a[4])*1000/ms)
+            if not 900<=ms<1200: continue
+            speed=(b[4]-a[4])*1000/ms
+            assert speed>.30, f"Camera stopped during the tour: {speed} km/s"
+            if all(row[3]=='rider' for row in trace[j:i+1]):
+                passing.append(speed)
+            elif all(row[3]=='course' and row[5]==b[5] and row[8]<.01 for row in trace[j:i+1]):
+                (scenic if b[5] else ordinary).append(speed)
         assert ordinary and scenic and len(landmarks)>=3
         metrics["openStretchP90MapKmPerSecond"]=round(statistics.quantiles(ordinary,n=10)[-1],2)
         metrics["landmarkMapKmPerSecond"]=round(statistics.median(scenic),2)
-        closest={}
+        lowest,advance={},{}
         for row in trace:
-            if row[3]=='rider': closest[row[7]]=min(closest.get(row[7],math.inf),row[6])
-        metrics["closestAtStopsKm"]=[round(d,2) for d in closest.values()]
+            if row[3]=='rider':
+                lowest[row[9]]=min(lowest.get(row[9],math.inf),row[2])
+                lo,hi=advance.get(row[9],(row[4],row[4]));advance[row[9]]=(min(lo,row[4]),max(hi,row[4]))
+        metrics["minimumPassClearancesKm"]=[round(d,2) for d in lowest.values()]
+        metrics["slowestMemberMapKmPerSecond"]=round(min(passing),2)
+        metrics["distanceMovedDuringMemberPassesKm"]=[round(hi-lo,2) for lo,hi in advance.values()]
         assert 10<metrics["openStretchP90MapKmPerSecond"]<11.3 and min(scenic)<4.85 and statistics.median(scenic)<statistics.median(ordinary),metrics
-        assert len(closest)==len(stops) and max(closest.values())<4 and min(closest.values())<1.2,metrics
+        assert len(lowest)==len(stops) and min(lowest.values())<1.8 and max(lowest.values())<5,metrics
+        assert .30<min(passing)<.8 and all(hi-lo>2 for lo,hi in advance.values()),metrics
         assert metrics["minimumFlightClearanceKm"]>=.249 and metrics["minimumCruiseClearanceKm"]>3,metrics
         assert max(steps)<5 and sum(turns)<900,metrics
         resources=desktop.evaluate("performance.getEntriesByType('resource').map(e=>e.name)")
