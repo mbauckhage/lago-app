@@ -123,15 +123,6 @@ const unreadChatCount = computed(() => events.value.reduce((total, event) => tot
 const chatId = ref(null);
 const chatOpenedFromOverview = ref(false);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
-const chatViewport = ref(null);
-const visualViewport = window.visualViewport;
-function syncChatViewport() {
-  // Mobile browsers can open the keyboard without resizing the fixed layout viewport.
-  chatViewport.value = visualViewport?.scale === 1
-    ? { height: visualViewport.height + 'px', top: visualViewport.offsetTop + 'px' }
-    : null;
-}
-
 const inbox = computed(() => [...events.value].sort((a, b) =>
   (b.latest_message?.id ?? 0) - (a.latest_message?.id ?? 0) || b.id - a.id));
 const modalOpen = ref(false);
@@ -291,19 +282,6 @@ const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.i
 const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
-watch(() => tab.value === 'Chat' && Boolean(chatEvent.value) && !fullPage.value, (open, previous, cleanup) => {
-  if (!open || !visualViewport) {
-    chatViewport.value = null;
-    return;
-  }
-  syncChatViewport();
-  visualViewport.addEventListener('resize', syncChatViewport);
-  visualViewport.addEventListener('scroll', syncChatViewport);
-  cleanup(() => {
-    visualViewport.removeEventListener('resize', syncChatViewport);
-    visualViewport.removeEventListener('scroll', syncChatViewport);
-  });
-});
 const onboardingActive = computed(() => me.value?.approved && me.value.onboarding_stage !== 'complete');
 const onboardingEligible = computed(() => ready.value && !showOpening.value && !busy.value
   && !error.value && !pushOccupied.value && !modalOpen.value && !(requestedMembers.value && me.value?.admin));
@@ -979,11 +957,8 @@ function resetCalendar() {
       @click="finishIntro">Überspringen</button>
   </main>
   <div v-else v-horizontal-swipe="edgeBack"
-    :style="[chatViewport, { transform: edgeBackOffset ? 'translateX(' + edgeBackOffset + 'px)' : undefined }]" class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
-    :class="[
-      edgeBackOffset ? 'shadow-xl' : 'motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out',
-      { 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }
-    ]">
+    class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
+    :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
       <img v-if="!settingsOpen" :src="headerGif" alt="" width="660" height="246"
         class="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-[center_65%] opacity-30 motion-reduce:hidden">
@@ -1018,7 +993,12 @@ function resetCalendar() {
     </header>
 
     <main ref="content" v-horizontal-swipe="mainSwipe" class="overflow-auto overscroll-contain"
-      :class="[mainSwipe && '[touch-action:pan-y_pinch-zoom]', !crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')]">
+      :style="{ transform: edgeBackOffset ? 'translateX(' + edgeBackOffset + 'px)' : undefined }"
+      :class="[
+        edgeBackOffset ? 'shadow-xl' : 'motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out',
+        mainSwipe && '[touch-action:pan-y_pinch-zoom]',
+        !crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')
+      ]">
       <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : [
         'page-gutter',
         (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full',
