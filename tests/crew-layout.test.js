@@ -17,11 +17,14 @@ test('crew names and IDs never select a different menu layout or map', async t =
     delete globalThis.matchMedia;
   });
   const { default: Crew } = await vite.ssrLoadModule('/src/components/Crew.vue');
-  const groups = [{ id: 'Lago Nostre', name: 'Nord' }, { id: 'other', name: 'Süd' }];
+  const groups = [{ id: 'Lago Nostre', name: 'Nord', memberCount: 1 }, { id: 'other', name: 'Süd', memberCount: 3 }];
   const render = props => renderToString(createSSRApp({ render: () => h(Crew, props) }));
   const menu = await render({ groups });
   assert.match(menu, /Nord/);
   assert.match(menu, /Süd/);
+  assert.match(menu, /Nord<\/strong>.*?>1 Mitglied<\/span>/);
+  assert.match(menu, /Süd<\/strong>.*?>3 Mitglieder<\/span>/);
+  assert.doesNotMatch(menu, /Strecke|Standings/);
   assert.equal(menu, await render({ groups: groups.map((group, i) => ({ ...group, id: String(i) })) }));
 
   for (const [i, group] of groups.entries()) {

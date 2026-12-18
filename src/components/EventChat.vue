@@ -251,6 +251,7 @@ function swipe(direction, target) {
 }
 
 const chatSwipe = { complete: swipe, move: moveSwipe };
+const pickerBack = { complete: closeActions, leftEdge: true };
 
 function resume() { if (!document.hidden) refresh(); }
 watch(() => props.event, () => refresh(), { immediate: true });
@@ -337,7 +338,7 @@ onUnmounted(() => {
       <button type="submit" aria-label="Nachricht senden" :disabled="!draft.trim() || sending" class="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-on-brand disabled:opacity-45"><Icon name="send" /></button>
     </form>
     <Teleport to="body">
-      <dialog ref="reactionDialog" aria-label="Auf Nachricht reagieren"
+      <dialog ref="reactionDialog" v-horizontal-swipe="pickerBack" aria-label="Auf Nachricht reagieren"
         class="chat-reaction-dialog fixed m-0 max-w-[calc(100%-1rem)] overflow-y-auto rounded-2xl border border-line bg-panel p-0 text-ink shadow-xl"
         :style="pickerPosition" @pointerdown="recordBackdropPress" @click.self="dismissBackdrop" @cancel.prevent="closeActions">
         <div v-if="selectedMessage" tabindex="-1" autofocus class="p-2 outline-none">
