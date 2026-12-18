@@ -34,7 +34,7 @@ export const lakePolygons=[
 ];
 export function createRaceCourse(showCityStages) {
 const outbound=showCityStages?streets.outbound.map(project):[],finish=showCityStages?streets.finish.map(project):[];
-const home=showCityStages?finish.at(-1):project([8.815,47.226]),island=project([8.782,47.219]),dock=showCityStages?outbound[0]:project([8.780,47.204]);
+const home=showCityStages?outbound[0]:project([8.815,47.226]),island=project([8.782,47.219]),dock=showCityStages?outbound[0]:project([8.780,47.204]);
 const zurich=project([8.54,47.38]), fiesch=project([8.13,46.40]);
 const tenero = project(showCityStages ? [8.882, 46.182] : [8.85, 46.17]);
 const scuol=project([10.30,46.795]), sent=project([10.336,46.817]), bendel=project([9.14,47.28]);
@@ -43,8 +43,7 @@ const lausanne = project([6.633, 46.522]), stGallen = project([9.377, 47.424]);
 const klosters = project([9.884, 46.856]), sagliains = project([10.096, 46.762]);
 const via=(...coords)=>coords.map(project);
 const corners=[
-  home, ...(showCityStages?via([8.808,47.2255],[8.794,47.224]):via([8.801,47.221],[8.790,47.217])), island,
-  ...(showCityStages?via([8.792,47.2175],[8.806,47.2234],[8.8126,47.2258]):via([8.774,47.215])), dock,
+  home, ...(showCityStages ? [] : [...via([8.801,47.221],[8.790,47.217]), island, ...via([8.774,47.215]), dock]),
   // Left bank to Zürich, then across the Mittelland to Lake Geneva.
   ...(showCityStages?outbound.slice(1):via([8.758,47.200])), ...via([8.714,47.201],[8.674,47.204],[8.641,47.220],[8.604,47.245],[8.577,47.263],[8.554,47.291],[8.536,47.307],[8.535,47.338]), zurich,
   ...(showCityStages ? [
@@ -387,8 +386,7 @@ function stop([x, y], label, dx, dy) {
 stop(fiesch,'Fiesch · VS',-55,-18);
 stop(zurich,'Zürich',-27,-24);
 if (showCityStages) {
-  stop(home, 'Rapperswil\nStart / Ziel', 24, -68);
-  stop(island, 'Insel Lützelau', 34, 76);
+  stop(home, 'Rapperswil\nSeedamm · Start / Ziel', 24, -68);
   stop(luzern, 'Luzern', -41, 27);
   stop(bern, 'Bern', -18, -29);
   stop(lausanne, 'Lausanne', -64, -28);
