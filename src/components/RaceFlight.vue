@@ -7,7 +7,7 @@ import { survey,surveyAccents,surveyPlaces } from '../crew-race/rapperswil-data.
 
 const props = defineProps({ standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean });
 const emit = defineEmits(['unavailable']);
-const canvas = ref(null), surface = ref(null), ready = ref(false);
+const canvas = ref(null), surface = ref(null);
 const course = createRaceCourse(true), places = coursePlaces(course);
 const surveyYears=[...new Set(survey.modelItems.map(id=>id.split('_').at(-2)))].sort().join('/');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -118,8 +118,8 @@ onMounted(async()=>{
     });
     scene.updateRows(props.standings,props.routeEnd);
     if (pendingFocus!==null) scene.focus(pendingFocus);
-    else if (!motion.matches) scene.replay();
-    ready.value=true;scene.setActive(props.active);
+    else if (!motion.matches) scene.replay(1000);
+    scene.setActive(props.active);
     if (import.meta.env.DEV && import.meta.env.MODE === 'race-demo') void loadBuildingPlaces();
     motion.addEventListener('change',reducedChanged);
   } catch (problem) { failed(problem); }
@@ -147,7 +147,7 @@ defineExpose({ focus });
       </button>
     </div>
     <div class="mist" :style="{opacity:view.immersion||0}" aria-hidden="true"></div>
-    <progress v-if="!ready" class="loading" aria-label="Schweizer Relief wird geladen"></progress>
+    <progress v-if="view.kind === 'loading'" class="loading" aria-label="Schweizer Relief wird geladen"></progress>
     <template v-else>
       <details class="weather-pop" name="race-atlas-panel">
         <summary class="weather-line" title="Wetter jetzt">
