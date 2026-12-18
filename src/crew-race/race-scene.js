@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { countryRings, project } from './illustration.js';
-import { cameraRail, coursePosition, flightAt, flightFov, makeFlightPlan, nearestPlace, occupiedPositions, retimeFlight } from './flight-path.js';
+import { cameraRail, flightAt, flightFov, makeFlightPlan, nearestPlace, occupiedPositions, retimeFlight } from './flight-path.js';
 import { basis, clamp, ease, geographic, normal, radius, surfacePoint, worldXZ, wrap } from './geodesy.js';
 import { terrainField } from './earth-atlas.js';
 import { planetSurface } from './earth-surface.js';
@@ -12,7 +12,7 @@ import { buildCourse } from './track.js';
 import { seedamm } from './seedamm.js';
 import { courseTunnels } from './tunnels.js';
 import { tunnelCutaways } from './tunnel-cutaways.js';
-import { boatPosition, landmarks, scenery, vehicles, worldSymbols } from './models.js';
+import { landmarks, scenery, vehicles, worldSymbols } from './models.js';
 import { liveWeather } from './live-weather.js';
 import { weatherEffects } from './weather-effects.js';
 import { sceneDay,sunHeight } from './sun.js';
@@ -39,7 +39,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const detail=worldDetail(invalidate),field=terrainField(images,detail),tunnels=courseTunnels(course,field);
   const rail=cameraRail(course,field.at,landmarks,tunnels),nav=explorer(field,townTerrainWeight);
-  const [hx,hz]=coursePosition(course,0), home=new T.Vector3(hx,field.at(hx,hz)+.14,hz);
+  const start=tunnels.position(0),home=new T.Vector3(start.x,start.y+.14,start.z);
   const director=flightCamera(rail,field,home);
   const overviewTarget=new T.Vector3(...surfacePoint(8.22,46.82,field.height(8.22,46.82)+.025));
   const overhead=new T.Vector3(.05,.92,.4).normalize();
@@ -159,9 +159,9 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       const positions=rowsChanged?occupiedPositions(rows):groups,road=raceRoad(course,field,tunnels);
       if(rowsChanged) {
         lastRows=rows;groups=positions.map(g=>{
-          const position=g.progress<course.waterEnd?boatPosition(course,field,g.progress):tunnels.position(g.progress);
-          const {x,y,z,bore,water}=position;
-          let height=y+(water?.003:bore?.kind==='rail'?.24:.16);
+          const position=tunnels.position(g.progress);
+          const {x,y,z,bore}=position;
+          let height=y+(bore?.kind==='rail'?.24:.16);
           if(!bore&&roadLeg(course,g.progress)) {
             const row=road.sample(g.progress);
             height=(row.left+row.right)/2+carHeight+.001;
@@ -169,7 +169,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
           return {...g,position,anchor:new T.Vector3(x,height,z)};
         });
         if(fleet) {race.remove(fleet);release(fleet);}
-        fleet=vehicles(course,field,groups.filter(g=>!g.position.bore),road);race.add(fleet);
+        fleet=vehicles(course,groups.filter(g=>!g.position.bore),road);race.add(fleet);
       }
       routeEnd=end;reachedPlaces=places.filter(p=>p.progress<=end);
       reachedMouths=tunnels.mouths.filter(m=>course.progressAtIndex(m.index)<=end);
@@ -177,7 +177,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       if(courseLayer) {race.remove(courseLayer);release(courseLayer);}
       courseLayer=new T.Group();race.add(courseLayer);
       trace=buildCourse(courseLayer,course,field,night,tunnels,end,road);symbols.setCourse(end,road);
-      cutaways.set(course,field,tunnels,groups,end,road);
+      cutaways.set(course,tunnels,groups,end,road);
     }
     if(rowsChanged) timing=rail.timing(camera.aspect,groups);
     plan=makeFlightPlan(groups,timing,routeEnd);

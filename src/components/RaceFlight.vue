@@ -36,7 +36,7 @@ const weatherText=computed(()=>{
   return w.label+(s?.poh>=80?` · ${s.poh} %`:'')+(s?.temperature!=null?` · ${Math.round(s.temperature)}°`:'');
 });
 const atlasPlaces=computed(()=>[
-  ['Rapperswil · Start / Ziel',...unproject(initialPlace.xy),4],
+  [`${initialPlace.name} · ${initialPlace.region}`,...unproject(initialPlace.xy),4],
   ...(props.routeEnd>=seedamm.progress?[['Seedamm · Strassenbrücke',...unproject(seedamm.xy),.22,null,.44]]:[]),
   ...(sentReached.value?[['Sent · Wendepunkt',10.336,46.817,5]]:[]),
   ['Rheintal · Vaduz',9.52,47.14,16],['Genfersee · Évian',6.59,46.40,19],
