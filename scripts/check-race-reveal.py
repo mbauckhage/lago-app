@@ -52,30 +52,22 @@ def main():
                     page.goto(url+"/?view=race",wait_until="networkidle");page.wait_for_selector('[data-phase="overview"]')
                     assert not page.locator(".locator").inner_text().strip()
                     assert page.locator(".locator :is(summary,button,a),.flight :is(h2,h3,.caption,.coordinates,.timeline)").count()==0
-                    assert page.locator(".weather-line").is_visible() and page.get_by_role("button",name="Crew Points").is_visible()
-                    sources=page.get_by_label("Kartenquellen",exact=True)
-                    sources.click()
-                    link=page.get_by_role("link",name="© OpenStreetMap-Mitwirkende");link.wait_for()
-                    link.focus();page.keyboard.press("Escape")
-                    assert not link.is_visible() and sources.evaluate("e=>e===document.activeElement")
+                    assert page.get_by_role("button",name="Crew Points").is_visible()
+                    assert page.locator(".tools button").count()==2
+                    assert page.locator(".weather-pop,.tool-pop").count()==0
                     path=page.locator('.locator svg path[stroke="#ef9a73"]')
                     limited=path.get_attribute("d");outlines.append(limited)
                     assert path.evaluate("""p=>{const d=p.parentNode.querySelectorAll(':scope > circle'),lead=d[d.length-1],tip=p.getPointAtLength(p.getTotalLength());
                       return Math.hypot(tip.x-lead.cx.baseVal.value,tip.y-lead.cy.baseVal.value)<1}""")
                     if args.evidence and development: page.screenshot(path=args.evidence/"season.jpg",quality=90)
-                    page.locator(".places > summary").click()
                     toggle=page.get_by_role("checkbox",name="Ganze Rennstrecke anzeigen")
-                    assert page.get_by_role("button",name="Sent · Wendepunkt",exact=True).count()==0
                     if development:
                         assert not toggle.is_checked();toggle.check()
-                        page.get_by_role("button",name="Vereina · Südportal").wait_for()
                         assert len(path.get_attribute("d"))>4*len(limited)
-                        page.locator(".places > summary").click()
                         if args.evidence: page.screenshot(path=args.evidence/"full-preview.jpg",quality=90)
-                        page.locator(".places > summary").click();toggle.uncheck()
+                        toggle.uncheck()
                         page.wait_for_function("s=>document.querySelector('.locator svg path[stroke=\"#ef9a73\"]').getAttribute('d')===s",arg=limited)
                     else: assert toggle.count()==0
-                    page.locator(".places > summary").click()
                     if not development:
                         # Same open map at the season boundary: scores for the old
                         # year become zero, so all five members share the new leader.
@@ -106,7 +98,7 @@ def main():
                         page.wait_for_function(f"n=>({count_road})()>3*n",arg=partial)
                         toggle.uncheck();page.wait_for_function(f"n=>({count_road})()===n",arg=partial)
                     else: assert toggle.count()==0
-                    page.get_by_role("link",name="3D erneut laden").click()
+                    page.get_by_role("button",name="3D erneut laden").click()
                     page.wait_for_selector('.flight[data-phase="overview"] canvas.viewport')
                     assert page.locator('.viewport').evaluate("c=>!c.getContext('webgl2').isContextLost()")
                     assert not errors,errors

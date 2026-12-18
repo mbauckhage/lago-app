@@ -287,9 +287,7 @@ function showRacer(id) {
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
       <RaceFlight v-if="useFlight" :group-id="groupId" ref="flight" :active="!showMembers && !sheetOpen" :standings="standings" :route-end="routeEnd"
-        @unavailable="fallback = true">
-        <template #route-preview><RaceRoutePreview v-if="development" v-model="fullPreview" /></template>
-      </RaceFlight>
+        @unavailable="fallback = true" />
       <canvas v-else ref="canvas" tabindex="0" aria-label="Rennkarte mit Fahrerpositionen. Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen."
         class="absolute inset-0 block size-full touch-none cursor-grab active:cursor-grabbing"
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
@@ -299,9 +297,9 @@ function showRacer(id) {
         <span role="status">3D nicht verfügbar · Illustrierte Rennkarte</span>
         <button type="button" @click="fallback = false" class="inline-flex min-h-11 items-center font-semibold underline">3D erneut laden</button>
       </div>
-      <div v-if="!useFlight && development" class="race-preview">
+      <div v-if="development" class="race-preview" :class="{ 'race-preview-3d': useFlight }">
         <RaceRoutePreview v-model="fullPreview" />
-        <button v-if="trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
+        <button v-if="!useFlight && trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
       </div>
       <button type="button" class="race-ticker"
         aria-label="Crew Points" aria-haspopup="dialog" aria-controls="race-standings"
@@ -375,6 +373,8 @@ function showRacer(id) {
   font-size: 0.8125rem;
   font-weight: 700;
 }
+
+.race-preview-3d { inset-inline: 1rem auto; z-index: 2; }
 
 .race-ticker {
   --race-ticker-radius: 0.375rem;
