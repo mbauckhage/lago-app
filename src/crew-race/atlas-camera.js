@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { angleDelta, basis, clamp, ease, fromNormal, geographic, mix, normal, radius, surfacePoint } from './geodesy.js';
+import { flightFov } from './flight-path.js';
 
 const v=a=>new Vector3(...a);
 const centre=new Vector3(0,-radius,0);
@@ -26,16 +27,25 @@ function between(a,b,t,field,minClearance=.09) {
   return {eye,look,anchor:a.anchor.clone().lerp(b.anchor,t)};
 }
 
-export function riderCamera(rail,field,group,sideView=false) {
+export function riderCamera(rail,field,group,manual=false,aspect=1) {
   const look=group.anchor,r=rail.pose(group.progress),eye=v(r.eye);
-  if(group.position.bore) {
-    // Keep the guided flight's bearing. A higher sightline reaches the bore
-    // through its own hillside, not through another ridge in front of it.
+  const {ground,y,bore}=group.position,cover=ground-y;
+  if(!manual) {
+    const count=Math.min(4,group.riders.length);
+    const halfWidth=bore?.kind==='rail' ? .20+.098*count : .10+.046*(count-1);
+    const range=Math.max(.90,halfWidth/(Math.tan(flightFov*Math.PI/360)*Math.min(aspect,1)*.80));
+    eye.sub(v(r.look));eye.y=0;eye.setLength(.8*range);
+    eye.y=.6*range+cover;
+    // Keep the short sightline to the surface above the rider clear of intervening slopes.
+    for(let i=1;i<=6;i++) {
+      const f=i/6,h=field.at(look.x+f*eye.x,look.z+f*eye.z);
+      eye.y=Math.max(eye.y,cover+(h+.05-look.y-cover)/f);
+    }
+  } else if(bore) {
     eye.sub(v(r.look));eye.y=0;
-    if(sideView) eye.applyAxisAngle(new Vector3(0,1,0),1.04);
-    eye.setLength(1.48);eye.y=1.10+group.position.ground-group.position.y;
+    eye.applyAxisAngle(new Vector3(0,1,0),1.04).setLength(1.48);eye.y=1.10+cover;
   } else eye.sub(look).setLength(2.8);
-  eye.add(look);lift(eye,field,group.position.bore && !sideView?3.25:.25);
+  eye.add(look);lift(eye,field,.25);
   return {eye,look,anchor:look};
 }
 
@@ -45,6 +55,14 @@ export function flightCamera(rail,field,home) {
     return {eye:v(r.eye),look:v(r.look),anchor:v(r.anchor)};
   }
   const start=road(0), inset=start.eye.clone().sub(start.look), startAz=az(inset);
+  const closeups=new WeakMap();
+  function close(group,aspect) {
+    let shot=closeups.get(group);
+    if(shot?.aspect!==aspect) {
+      shot={aspect,pose:riderCamera(rail,field,group,false,aspect)};closeups.set(group,shot);
+    }
+    return shot.pose;
+  }
   function entry(t) {
     const q=ease(t), range=32*(19400/32)**(1-q);
     const look=home.clone();look.y-=radius*(1-ease(clamp(t/.54,0,1)));
@@ -52,14 +70,15 @@ export function flightCamera(rail,field,home) {
     const eye=home.clone().add(polar(range,bearing,mix(1.0,.96,q)));
     return {eye,look,anchor:home.clone()};
   }
-  return (shot,overview)=>{
+  return (shot,overview,aspect=1)=>{
     if(shot.kind==='orbit') return entry(shot.t);
     if(shot.kind==='arrival') return between(entry(1),shot.rolling===undefined?start:road(shot.rolling),ease(shot.t),field);
+    if(shot.transfer) return between(close(shot.transfer[0],aspect),close(shot.transfer[1],aspect),ease(shot.t),field,.25);
     if(shot.kind==='rider' && shot.inspection!==undefined)
-      return between(road(shot.progress),riderCamera(rail,field,shot.stop),ease(shot.inspection),field,3.25);
+      return between(road(shot.progress),close(shot.stop,aspect),ease(shot.inspection),field,.25);
     if(shot.kind==='pullback') {
-      const start=shot.departure?riderCamera(rail,field,shot.departure):road(shot.rolling??shot.progress);
-      return between(start,overview,ease(shot.t),field,shot.departure?3.25:.09);
+      const start=shot.departure?close(shot.departure,aspect):road(shot.rolling??shot.progress);
+      return between(start,overview,ease(shot.t),field,shot.departure ? .25 : .09);
     }
     if(shot.kind==='overview') return overview;
     return road(shot.progress);

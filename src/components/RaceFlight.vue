@@ -275,7 +275,7 @@ details:not([open]) > .map-panel { display:none; }
 .atlas-label { pointer-events:none; transform:translateX(-50%); color:#fff9e6; padding:.08rem .23rem; background:#1b3035a8; font:600 .72rem/1.1 system-ui,sans-serif; text-shadow:0 1px 3px #102127; white-space:nowrap; }
 .atlas-label-water,.atlas-label-river { color:#c6f5f6; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-peak,.atlas-label-pass { color:#f1e7c7; }.atlas-label-peak::before { content:'▴ '; }
-.atlas-label-site,.atlas-label-land,.atlas-label-portal { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
+.atlas-label-site,.atlas-label-land { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-address { color:#ddffff; background:#0b444fee; border-bottom:2px solid #62dfeb; }
 .atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .tools { position:absolute; z-index:2; right:var(--edge); bottom:calc(4.8rem + env(safe-area-inset-bottom,0px)); display:grid; justify-items:end; gap:.38rem; }

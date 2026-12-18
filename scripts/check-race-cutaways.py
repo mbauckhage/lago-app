@@ -112,17 +112,19 @@ def main():
                 page.clock.set_fixed_time(datetime(*date,11,tzinfo=timezone.utc))
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 page.wait_for_function("on=>(cut.rect!==null)===on",arg=buried)
-            if args.flight and not phone:
+            if args.flight:
                 page.clock.set_fixed_time(datetime(2026,10,28,11,tzinfo=timezone.utc))
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 page.get_by_role("button",name="Rundflug starten").click()
                 for who in ["Lumi See","Alva Licht"]:
                     page.wait_for_function("""who=>document.querySelector('[data-phase=rider] .rider-status')?.textContent.includes(who)
-                        && +document.querySelector('.flight').dataset.distance<7 && cut.rect!==null""",arg=who,timeout=240000)
+                        && +document.querySelector('.flight').dataset.distance<3 && cut.rect!==null""",arg=who,timeout=240000)
                     page.wait_for_timeout(1450)
-                    assert float(page.locator(".flight").get_attribute("data-clearance"))>3
+                    assert float(page.locator(".flight").get_attribute("data-clearance"))>=.249
+                    assert page.locator(".pin:visible").filter(has_text=who.split()[0]).count()
+                    assert not page.locator(".atlas-label").filter(has_text="Tunnelportal").count()
                     if args.evidence:
-                        page.screenshot(path=args.evidence/f"flight-{who.split()[0]}.png",scale="css")
+                        page.screenshot(path=args.evidence/f"flight-{'phone' if phone else 'desktop'}-{who.split()[0]}.png",scale="css")
                 page.wait_for_selector("[data-phase=overview]",timeout=30000)
                 assert page.evaluate("cut.rect===null")
             assert not errors, errors

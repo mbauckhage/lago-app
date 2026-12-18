@@ -78,24 +78,27 @@ test('a tunnel cutaway follows the bore floor and ends at a leader inside the bo
   }
 });
 
-test('underground stops ease in from the road; the leader pulls back directly from the cutaway',()=>{
-  const c=createRaceCourse(true),field={at:()=>1,height:()=>1},net=courseTunnels(c,field),rail=cameraRail(c,field.at);
-  const groups=[net.spans[0],net.spans.find(b=>b.kind==='rail')].map(b=>{
-    const progress=(b.start+b.end)/2,position=net.position(progress),{x,y,z}=position;
+test('boat, road, and underground stops frame riders closely; short hops and the final pullback stay continuous',()=>{
+  const c=createRaceCourse(true),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius},net=courseTunnels(c,field),rail=cameraRail(c,field.at);
+  const tunnelStops=[net.spans[0],net.spans.find(b=>b.kind==='rail')].map(b=>(b.start+b.end)/2);
+  const groups=[c.waterEnd/2,.18,.1804,...tunnelStops].map(progress=>{
+    const position=net.position(progress),{x,y,z}=position;
     return {progress,position,anchor:new Vector3(x,y+.16,z),riders:[{id:1}]};
   });
-  const plan=makeFlightPlan(groups),nav=flightCamera(rail,field,new Vector3()),overview={eye:new Vector3(15,340,90),look:new Vector3(),anchor:new Vector3()};
-  const pose=t=>nav(flightAt(plan,t),overview);
+  const plan=makeFlightPlan(groups,rail.timing(.5,groups)),nav=flightCamera(rail,field,new Vector3()),overview={eye:new Vector3(15,340,90),look:new Vector3(),anchor:new Vector3()};
+  const pose=t=>nav(flightAt(plan,t),overview,.5);
   for(const s of plan.shots.filter(s=>s.kind==='rider')) {
-    const mid=pose(s.start+s.duration*.55);
-    assert.ok(mid.look.distanceTo(s.stop.anchor)<1e-8 && mid.eye.distanceTo(mid.look)<5 && clearance(mid.eye,field)>3.24);
+    const mid=pose(s.start+(s.enterClose?3.2:0)+1.4);
+    assert.ok(mid.look.distanceTo(s.stop.anchor)<1e-8 && mid.eye.distanceTo(mid.look)<2 && clearance(mid.eye,field)>=.249);
     for(const t of [s.start,s.start+s.duration]) {
       const a=pose(t-.0001),b=pose(t+.0001);
       assert.ok(a.eye.distanceTo(b.eye)<.001 && a.look.distanceTo(b.look)<.001);
     }
   }
   const last=plan.shots.at(-1),start=pose(last.start);
-  assert.ok(start.look.distanceTo(groups.at(-1).anchor)<1e-8 && start.eye.distanceTo(start.look)<5);
+  assert.ok(start.look.distanceTo(groups.at(-1).anchor)<1e-8 && start.eye.distanceTo(start.look)<2);
+  const hop=plan.shots.find(s=>s.kind==='course' && s.from===.18),half=pose(hop.start+hop.duration/2);
+  assert.ok(half.eye.distanceTo(half.look)<1 && half.look.distanceTo(groups[1].anchor)>.01,'move to the next rider without climbing away');
 });
 
 test('the flight, kart map and inset meet at the start, dock and Vereina stations', () => {
@@ -142,29 +145,30 @@ test('seasonal flights stop at tied leaders and pull back from there; only an ex
   assert.equal(hidden.shots.at(-2).stop.riders.length,2);
   assert.equal(hidden.shots.at(-1).from,.1623);assert.equal(full.shots.at(-2).to,1);
   assert.ok(!makeFlightPlan([]).shots.some(s=>s.kind==='course'));
-  const c=createRaceCourse(true),field={height:()=>.4},rail=cameraRail(c,()=>.4),[x,z]=coursePosition(c,0);
-  const fly=flightCamera(rail,field,new Vector3(x,.53,z)),overview={eye:new Vector3(0,320,65),look:new Vector3(),anchor:new Vector3()};
-  assert.ok(fly(flightAt(hidden,hidden.shots.at(-1).start),overview).eye.distanceTo(new Vector3(...rail.pose(.1623).eye))<1e-8);
 });
 
-test('ordinary flight gains equal map distance on climbs, flats and bends with a high, quiet camera',()=>{
+test('long gaps accelerate away from occupied positions without speeding through short gaps or whipping around bends',()=>{
   const c=createRaceCourse(true),field=(x,z)=>1.4+.9*Math.sin(x*.31)*Math.cos(z*.27);
-  const rail=cameraRail(c,field),plan=makeFlightPlan([],rail.timing(.5),1),shot=plan.shots.find(s=>s.kind==='course');
-  let last,totalYaw=0,peakYaw=0;
+  const rail=cameraRail(c,field),stops=[{progress:.18},{progress:.19},{progress:.6}];
+  const pace=rail.timing(.5,stops),plan=makeFlightPlan([],pace,1),shot=plan.shots.find(s=>s.kind==='course');
+  let last,totalYaw=0,peakYaw=0,fastest=0;
   for(let t=0;t<shot.duration;t+=.1) {
-    const q=rail.pose(flightAt(plan,shot.start+t).progress),[x,y,z]=q.eye;
+    const p=flightAt(plan,shot.start+t).progress,q=rail.pose(p),[x,y,z]=q.eye;
     assert.ok(y-field(x,z)>3);
     const toRider=Math.atan2(q.anchor[0]-x,z-q.anchor[2]);
     assert.ok(Math.abs(angleDelta(q.heading,toRider))<.20,'keep the road in a narrow portrait view');
     if(last) {
       const speed=Math.hypot(x-last.eye[0],z-last.eye[2])/.1;
-      assert.ok(Math.abs(speed-5)<.065,`cruise ${speed} km/s`);
-      assert.ok(Math.abs(y-last.eye[1])/.1<.93,'do not bob over local terrain');
+      fastest=Math.max(fastest,speed);
+      assert.ok(speed>4.9 && speed<11.15,`cruise ${speed} km/s`);
+      if(stops.some(s=>Math.abs(rail.distanceAt(s.progress)-rail.distanceAt(p))<8)) assert.ok(Math.abs(speed-5)<.075);
+      assert.ok(Math.abs(y-last.eye[1])/(speed*.1)<.19,'do not bob over local terrain');
       const turn=Math.abs(angleDelta(last.heading,q.heading));
       totalYaw+=turn;peakYaw=Math.max(peakYaw,turn/.1);
     }
     last=q;
   }
+  assert.ok(fastest>10.9 && pace.timeAt(1)<rail.length/5*.80,'long empty stretches take materially less time');
   assert.ok(totalYaw<16 && peakYaw<.47,'no street-by-street steering, including at the Sent reversal');
 });
 
@@ -175,24 +179,25 @@ test('only an in-frame landmark moderates cruise; overlapping sights do not stac
   const marker={name:'Spire',xz:[x,z],height:.16,reach:22};
   const behind={...marker,name:'Behind',xz:[view.eye[0]-4*Math.sin(view.heading),view.eye[2]+4*Math.cos(view.heading)]};
   const rail=cameraRail(course,ground,[marker,{...marker,name:'Second spire'},behind]);
-  const desktop=rail.timing(1.8),phone=rail.timing(.42);
+  const desktop=rail.timing(1.8,[{progress:p}]),phone=rail.timing(.42,[{progress:p}]);
   const speed=t=>(rail.distanceAt(p+.0001)-rail.distanceAt(p-.0001))/(t.timeAt(p+.0001)-t.timeAt(p-.0001));
   assert.equal(desktop.landmarkAt(p),'Spire');
   assert.equal(phone.landmarkAt(p),null);
   assert.ok(speed(desktop)>=3.84 && speed(desktop)<4.8);
   assert.ok(Math.abs(speed(phone)-5)<.001);
+  assert.ok(speed(rail.timing(1.8))<speed(rail.timing(.42))-1,'visible sights also moderate the faster transfer');
   const rx=.07*view.eye[0]+.93*x,rz=.07*view.eye[2]+.93*z;
   const ridge=(x,z)=>Math.hypot(x-rx,z-rz)<.7?3:0;
   assert.equal(cameraRail(course,ridge,[marker]).timing(1.8).landmarkAt(p),null,'do not slow for a spire behind a ridge');
 });
 
-test('only the short approach and departure around occupied positions interrupt cruise',()=>{
+test('stop ramps preserve the supplied pace and never burst between adjacent riders',()=>{
   const pace={timeAt:p=>p*100,progressAt:s=>s/100};
   const plan=makeFlightPlan(occupiedPositions([{progress:.1},{progress:.88},{progress:.8801}]),pace);
   for(const s of plan.shots.filter(s=>s.kind==='course' && s.duration>4)) {
     for(const t of [1.9,s.duration/2,s.duration-1.9]) {
       const delta=flightAt(plan,s.start+t+.05).progress-flightAt(plan,s.start+t).progress;
-      assert.ok(Math.abs(delta-.0005)<1e-10,'cruise speed is independent of the spacing between members');
+      assert.ok(Math.abs(delta-.0005)<1e-10,'do not apply the stop ramp outside the approach and departure');
     }
   }
   const tiny=plan.shots.find(s=>s.kind==='course' && s.from===.88);

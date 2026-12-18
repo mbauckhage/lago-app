@@ -8,7 +8,7 @@ import { worldDetail } from './world-detail.js';
 import { clearance, explorer, flightCamera, gestures, riderCamera } from './atlas-camera.js';
 import { atmosphere } from './sky.js';
 import { buildCourse } from './track.js';
-import { courseTunnels,portalScale } from './tunnels.js';
+import { courseTunnels } from './tunnels.js';
 import { tunnelCutaways } from './tunnel-cutaways.js';
 import { landmarks, scenery, vehicles, worldSymbols } from './models.js';
 import { liveWeather } from './live-weather.js';
@@ -44,7 +44,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const boundary=countryRings[0].filter((_,i)=>i%6===0).map(ll=>new T.Vector3(...surfacePoint(...ll,field.height(...ll))));
   const pointer=new T.Vector3(),centre=new T.Vector3(0,-radius,0),ray=new T.Vector3(),markerPoint=new T.Vector3();
   const screenMatrix=new T.Matrix4(),screenPoint=new T.Vector3(),anchors=new Map(),anchorNodes=new Map();
-  let screenRange=0,pinSlots=new Map();
+  let pinSlots=new Map();
   const measure=document.createElement('canvas').getContext('2d');
   const abort=new AbortController(), {signal}=abort;
   let frame=0,wake,dead=false,active=false,playing=false,clock=0,previous=0,lastUI=-Infinity,lastInput=-Infinity;
@@ -157,6 +157,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       fleet=vehicles(course,field,groups.filter(g=>!g.position.bore));race.add(fleet);
     }
     if(rowsChanged||routeChanged) cutaways.set(course,field,tunnels,groups,routeEnd);
+    if(rowsChanged) timing=rail.timing(camera.aspect,groups);
     plan=makeFlightPlan(groups,timing,routeEnd);
     if(playing && old.kind==='pullback' && old.progress!==routeEnd) reset();
     else if(playing) clock=retimeFlight(old,plan);
@@ -174,7 +175,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     renderer.setPixelRatio(density);renderer.setSize(width,height,false);
     if(camera.aspect!==width/height) {
       const old=playing?flightAt(plan,clock):null;
-      camera.aspect=width/height;timing=rail.timing(camera.aspect);plan=makeFlightPlan(groups,timing,routeEnd);
+      camera.aspect=width/height;timing=rail.timing(camera.aspect,groups);plan=makeFlightPlan(groups,timing,routeEnd);
       if(old) clock=retimeFlight(old,plan);
     }
     fit();lastUI=-Infinity;invalidate();
@@ -193,7 +194,6 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     let visible=false;
     if(item) {
       screenPoint.copy(item.anchor);
-      if(item.type==='portal') screenPoint.y+=.22*portalScale(screenRange);
       screenPoint.applyMatrix4(screenMatrix);
       visible=screenPoint.z>=-1 && screenPoint.z<=1 && Math.abs(screenPoint.x)<=1 && Math.abs(screenPoint.y)<=1;
       if(visible) {
@@ -216,7 +216,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(playing) {
       dayClock.advance(elapsed/1000,plan.duration-clock);
       clock+=elapsed/1000;shot=flightAt(plan,clock);
-      if(shot.kind==='overview') reset();else pose=director(shot,overview);
+      if(shot.kind==='overview') reset();else pose=director(shot,overview,camera.aspect);
     } else if(mode==='explore') pose=nav.pose(dt||1/60);
     if(playing||pose.moving||now-lastInput<160) budget(elapsed);
     camera.position.copy(pose.eye);
@@ -258,7 +258,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(race.visible) trace(range);
     cutaways.render(renderer,camera,range);
     renderer.render(scene,camera);
-    screenMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);screenRange=range;
+    screenMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     names.updateTerrain(detail.heightVersion);
     const moving=playing||pose.moving,interval=small?80:55,minute=Math.floor(real/60000);
     const due=uiDirty||moving||minute!==lastMinute;
@@ -346,13 +346,6 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       }
     }
     measure.font='italic 13px Georgia';
-    if(range<26) for(const {x,y,z,bore,index} of reachedMouths) {
-      if(!visibleAnchor(markerPoint.set(x,y+.01+.22*portalScale(range),z),Math.max(4,range*.8))) continue;
-      const name=bore.kind==='rail'?'Vereina · Tunnelportal':'Tunnelportal',sx=(1+pointer.x)*width/2,sy=(1-pointer.y)*height/2-16,w=measure.measureText(name).width+14;
-      if(sx<w/2||sx>width-w/2||sy<10||sy>height-36||collides(sx,sy+8,w,17) ||
-        reserved.some(b=>Math.abs(sx-b[0])<(w+b[2])/2+3 && Math.abs(sy+8-b[1])<(17+b[3])/2+2)) continue;
-      boxes.push([sx,sy+8,w,17]);labels.push({name,key:'portal/'+index,type:'portal',anchor:new T.Vector3(x,y+.01,z),offsetY:-16});
-    }
     for(const {name,xz:[x,z],height:heightAboveGround} of landmarks) {
       if(name!==landmark && (kind==='course'||kind==='orbit'||range>35||distance>1200)) continue;
       if(!visibleAnchor(markerPoint.set(x,field.at(x,z)+heightAboveGround,z),name===landmark?Infinity:Math.max(10,range*.8))) continue;

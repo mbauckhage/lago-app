@@ -53,9 +53,9 @@ def main():
                   const now=performance.now(), d=this.canvas.closest('.flight').dataset;
                   window.draws.push(now);
                   if(d.phase==='course') window.roadFrames.push(now);
-                  if(['course','rider'].includes(d.phase) && (d.progress!==window.lastProgress || d.phase!==window.lastPhase)) {
-                    window.cameraTrace.push([now,Number(d.heading),Number(d.clearance),d.phase,Number(d.courseKm??0),d.landmark??'']);
-                    window.lastProgress=d.progress;window.lastPhase=d.phase;
+                  if(['course','rider'].includes(d.phase) && (d.progress!==window.lastProgress || d.phase!==window.lastPhase || d.distance!==window.lastRange)) {
+                    window.cameraTrace.push([now,Number(d.heading),Number(d.clearance),d.phase,Number(d.courseKm??0),d.landmark??'',Number(d.distance),d.progress]);
+                    window.lastProgress=d.progress;window.lastPhase=d.phase;window.lastRange=d.distance;
                   }
                 }
                 return clear.apply(this,args);
@@ -97,8 +97,9 @@ def main():
                 if phase == "rider":
                     stops.append(riders)
                     if len(riders) > 1:
-                        capture(desktop,"04-riders")
                         assert desktop.locator(".pin:visible").count()>=1, "Tied riders outside the guided shot"
+            if phase=="rider" and len(riders)>1 and "04-riders" not in captures and float(atlas.get_attribute("data-distance"))<2:
+                capture(desktop,"04-riders")
             if phase=="course" and place=="Sent" and not bend_entry:
                 bend_entry=True;capture(desktop,"05a-sent-entry")
                 desktop.wait_for_timeout(1250);capture(desktop,"05b-sent-turn")
@@ -124,12 +125,13 @@ def main():
         metrics={"roadFlight":summary(running),"visits":stops,"namedRegions":len(regions),"landmarkPasses":sorted(landmarks)}
         trace=desktop.evaluate("window.cameraTrace")
         metrics["minimumFlightClearanceKm"]=round(min(row[2] for row in trace),3)
+        metrics["minimumCruiseClearanceKm"]=round(min(row[2] for row in trace if row[3]=='course' and row[6]>9),3)
         # The HUD samples the real camera, independently of the timeline's claimed heading.
         turns=[abs((b[1]-a[1]+180)%360-180) for a,b in zip(trace,trace[1:])]
         steps=[s for s,a,b in zip(turns,trace,trace[1:]) if b[0]-a[0]<170]
         metrics["maxHeadingStepUnder170Ms"]=round(max(steps),2)
         metrics["totalHeadingChangeDegrees"]=round(sum(turns))
-        stops_at=[row[0] for row in trace if row[3]=='rider']
+        stops_at=[row[0] for i,row in enumerate(trace) if row[3]=='rider' and i and trace[i-1][3]!='rider']
         ordinary,scenic=[],[]
         # Compare actual on-screen map distance against wall time over stable
         # windows, excluding the brief approach/hold/departure at occupied positions.
@@ -141,10 +143,16 @@ def main():
             if any(row[3]!='course' or row[5]!=b[5] for row in trace[j:i+1]): continue
             (scenic if b[5] else ordinary).append((b[4]-a[4])*1000/ms)
         assert ordinary and scenic and len(landmarks)>=3
-        metrics["cruiseMapKmPerSecond"]=round(statistics.median(ordinary),2)
+        metrics["openStretchP90MapKmPerSecond"]=round(statistics.quantiles(ordinary,n=10)[-1],2)
         metrics["landmarkMapKmPerSecond"]=round(statistics.median(scenic),2)
-        assert 4.93<statistics.median(ordinary)<5.07 and 3.70<statistics.median(scenic)<4.85, metrics
-        assert metrics["minimumFlightClearanceKm"]>3 and max(steps)<5 and sum(turns)<900,metrics
+        closest={}
+        for row in trace:
+            if row[3]=='rider': closest[row[7]]=min(closest.get(row[7],math.inf),row[6])
+        metrics["closestAtStopsKm"]=[round(d,2) for d in closest.values()]
+        assert 10<metrics["openStretchP90MapKmPerSecond"]<11.3 and min(scenic)<4.85 and statistics.median(scenic)<statistics.median(ordinary),metrics
+        assert len(closest)==len(stops) and max(closest.values())<4 and min(closest.values())<1.2,metrics
+        assert metrics["minimumFlightClearanceKm"]>=.249 and metrics["minimumCruiseClearanceKm"]>3,metrics
+        assert max(steps)<5 and sum(turns)<900,metrics
         resources=desktop.evaluate("performance.getEntriesByType('resource').map(e=>e.name)")
         assert not any(any(old in r for old in ['blue-marble','swissimage','swiss-surface','rapperswil.webp']) for r in resources)
         assert not [r for r in resources if r.startswith('http') and not r.startswith('http://127.0.0.1:5183/')], "Tour made an external tile request"

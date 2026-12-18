@@ -167,7 +167,7 @@ def main():
             side.get_by_role("button",name=name,exact=True).tap()
             if title:
                 side.locator(f'.locator svg[aria-description="Kameraposition: {title}"]').wait_for()
-                side.locator(".atlas-label-portal").first.wait_for()
+                assert not side.locator(".atlas-label").filter(has_text="Tunnelportal").count()
                 assert side.evaluate("cloudDraws.AtlasCloudHigh===1")
             else:
                 side.wait_for_function("+document.querySelector('.flight').dataset.distance>10000")
