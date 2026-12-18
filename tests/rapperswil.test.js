@@ -123,7 +123,7 @@ test('a crew map requires current membership and never returns another crew’s 
     return {id:req.headers.session==='crew'?1:2};
   };
   const db={query:async(sql,[viewer,group])=>{
-    assert.match(sql,/h.revision=gm.shared_home_revision/);
+    assert.match(sql,/h\.all_crews OR h\.revision=gm\.shared_home_revision/);
     assert.match(sql,/homes.group_name=viewer.group_name/);
     if(viewer!==1) return {rows:[]};
     if(group==='North & West') return {rows:homes.filter(h=>h.home_visible)};

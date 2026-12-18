@@ -1113,7 +1113,7 @@ function resetCalendar() {
             </FormField>
             <template v-if="crewEnabled">
               <FormField>Geburtstag
-                <input type="date" autocomplete="bday" :max="today().toISODate()" :value="me.birthday || ''"
+                <input type="date" autocomplete="bday" class="box-border max-w-full appearance-none" :max="today().toISODate()" :value="me.birthday || ''"
                   :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
               </FormField>
               <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>

@@ -152,6 +152,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   }
   function zoom(factor,instant=reduced.matches) {begin();nav.zoom(factor,instant);schedule();}
   gestures(surface,canvas,{begin,reset,zoom,pan:(x,y)=>{begin();nav.pan(x,y,height);},
+    orbit:(angle,dy)=>{begin();nav.orbit(angle,dy,height);},
     rotate:(x,y)=>{begin();nav.rotate(x,y,height);}},signal);
 
   function updateRows(rows,end) {
