@@ -100,6 +100,32 @@ def main():
             window.fogMetres=(Math.hypot(p[0],p[1]+6371,p[2])-6371)*1000/1.45;}
             return draw.apply(this,arguments)};
         }""")
+        if args.fog_only:
+            # Colour-code the real fog material's terrain clearance in this test
+            # browser only; read its draw before labels or other layers cover it.
+            page.add_init_script("""{const gl=WebGL2RenderingContext.prototype,source=gl.shaderSource,
+              use=gl.useProgram,link=gl.linkProgram,draw=gl.drawElements,tags=new WeakSet(),active=new WeakMap();
+              gl.shaderSource=function(s,text){
+                if(text.includes('float clearance=') && text.includes('AtlasFogDeck'))
+                  text=text.replace('gl_FragColor=vec4(tone,a);',
+                    'float contact=smoothstep(.008,.14,clearance);gl_FragColor=vec4(contact,1.-contact,.5,1.);');
+                return source.call(this,s,text)};
+              gl.linkProgram=function(p){link.call(this,p);
+                if(this.getAttachedShaders(p).some(s=>this.getShaderSource(s).includes('float contact=')))tags.add(p)};
+              gl.useProgram=function(p){active.set(this,tags.has(p));return use.apply(this,arguments)};
+              gl.drawElements=function(){
+                const result=draw.apply(this,arguments);
+                if(window.captureContact && active.get(this)){
+                  window.captureContact=false;
+                  const pixels=new Uint8Array(this.drawingBufferWidth*this.drawingBufferHeight*4);
+                  this.readPixels(0,0,this.drawingBufferWidth,this.drawingBufferHeight,this.RGBA,this.UNSIGNED_BYTE,pixels);
+                  let feather=0;
+                  for(let i=0;i<pixels.length;i+=4)
+                    if(Math.abs(pixels[i+2]-128)<2 && Math.abs(pixels[i]+pixels[i+1]-255)<3 && pixels[i]>15 && pixels[i]<240)feather++;
+                  window.contactPixels=feather;
+                }
+                return result;
+              }}""")
         if args.upper_only:watch_cloud_draws(page)
         page.goto(url,wait_until="networkidle")
         if not (args.fog_only or args.upper_only):page.get_by_role("button",name="Flug überspringen").tap()
@@ -132,6 +158,18 @@ def main():
             assert not errors,errors
             b.close();return
         place("Genève","Nebel")
+        if args.fog_only:
+            page.evaluate("window.captureContact=true;document.dispatchEvent(new Event('visibilitychange'))")
+            page.wait_for_function("!window.captureContact")
+            for _ in range(5):
+                if page.evaluate("window.contactPixels>100"): break
+                page.get_by_role("button",name="Verkleinern").tap()
+                page.wait_for_timeout(250)
+                page.evaluate("window.captureContact=true;document.dispatchEvent(new Event('visibilitychange'))")
+                page.wait_for_function("!window.captureContact")
+            assert page.evaluate("window.contactPixels>100"),page.evaluate("window.contactPixels")
+            print(f"Fog contact: {page.evaluate('window.contactPixels')} pixels inside the soft terrain transition.")
+            place("Genève","Nebel",False)
         # With the exact same camera, the hourly top moves from above to below the eye.
         mist="Number(document.querySelector('.mist').style.opacity)"
         assert page.evaluate(mist)<.05

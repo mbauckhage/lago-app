@@ -4,6 +4,7 @@ import { clamp,ease,geographic,surfacePoint } from './geodesy.js';
 import { cloudBase,cloudField,cloudGrid,cloudVisibility,fogImmersion,fogLayer } from './cloud-field.js';
 import { townTerrainWeight } from './rapperswil-data.js';
 import { reliefScale } from './earth-atlas.js';
+import { terrainHeightGLSL } from './earth-surface.js';
 
 const g=meteoGrid, span=[(g.width-1)*g.dx,(g.height-1)*g.dy];
 const cellCount=g.width*g.height;
@@ -41,9 +42,10 @@ export function weatherEffects(scene,field,feed,small,sun) {
   };
   const layers=[],present=[false,false,false];
   for(let level=0;level<3;level++) {
-    const mat=new T.ShaderMaterial({name:level===0?'AtlasFogDeck':'AtlasCloudDeck',uniforms:U,side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
+    const mat=new T.ShaderMaterial({name:level===0?'AtlasFogDeck':'AtlasCloudDeck',uniforms:level===0?{...U}:U,side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
       vertexShader:`varying vec2 chart;varying vec3 wp;void main(){chart=uv;wp=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader:`uniform sampler2D localCloud,localWet;uniform vec3 cloudSun;uniform float wxLight,wxTime,wxOpacity;varying vec2 chart;varying vec3 wp;${noiseGL}
+        ${level===0?`uniform vec4 wxRect;${terrainHeightGLSL}`:''}
         void main(){
           vec4 sampleWx=texture2D(${level===0?'localWet':'localCloud'},chart);
           float cover=${level===0?'sampleWx.a':level===1?'sampleWx.r':'sampleWx.g'};
@@ -57,6 +59,9 @@ export function weatherEffects(scene,field,feed,small,sun) {
           float facing=abs(dot(normalize(cameraPosition-wp),normalize(wp+vec3(0.,6371.,0.))));
           float veil=smoothstep(0.,1.,min(edge.x,edge.y))*mix(.20,1.,smoothstep(.015,.23,facing));
           float a=volume*near*veil*wxOpacity*${level===0?'cover*.84':'sampleWx.a*cover*.76'};
+          ${level===0?`vec2 ll=wxRect.xy+chart*wxRect.zw;
+          float clearance=length(wp+vec3(0.,6371.,0.))-6371.-dataAt(ll).x;
+          a*=smoothstep(.008,.14,clearance);`:''}
           float rim=clamp(.65+1.5*(noise(p+vec2(cloudSun.x,-cloudSun.z)*.58)-n),0.,1.);
           vec3 tone=mix(vec3(.50,.59,.67),vec3(.99,.97,.91),rim*(1.-volume*.27));
           tone=mix(vec3(.09,.13,.20),tone,wxLight);gl_FragColor=vec4(tone,a);
@@ -186,5 +191,7 @@ export function weatherEffects(scene,field,feed,small,sun) {
     return {local,mist:Math.min(.85,mist)*visibility,fog:fog*visibility,visibility,animate:!reduced && flakes.visible};
   }
   const earthCentre=new T.Vector3(0,-6371,0),vertical=new T.Vector3();
-  return {uniforms:U,cloudsAt:visual.sample,update,dispose(){cloud.dispose();effect.dispose();}};
+  return {uniforms:U,cloudsAt:visual.sample,update,
+    setTerrain(uniforms){Object.assign(layers[0].material.uniforms,uniforms);},
+    dispose(){cloud.dispose();effect.dispose();}};
 }

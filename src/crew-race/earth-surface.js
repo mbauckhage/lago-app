@@ -7,6 +7,33 @@ const charts=import.meta.glob('./assets/landcover/*.png',{query:'?url',import:'d
 const extent=([w,s,e,n])=>new T.Vector4(w,s,e-w,n-s);
 const sp=Math.sin(parallel*radians), cp=Math.cos(parallel*radians);
 const slots=4;
+const regionUV=`vec2 local=(ll-region.xy)/region.zw;
+    float edge=min(min(local.x,local.y),min(1.-local.x,1.-local.y));`;
+export const terrainHeightGLSL=`
+      uniform vec4 region,extraBounds,townRect;uniform vec2 townFade;uniform sampler2D earthDEM,alpsDEM,extraDEM,townDEM;uniform float detailMix;
+      vec3 field(sampler2D tex,vec2 uv) {vec2 sz=vec2(textureSize(tex,0));return texture2D(tex,(uv*(sz-1.)+.5)/sz).rgb;}
+      vec2 dataAt(vec2 ll) {
+        ${regionUV}
+        vec3 raw;
+        if(edge>=.035) raw=field(alpsDEM,local);
+        else {
+          raw=field(earthDEM,vec2(fract(ll.x/360.+.5),clamp(ll.y/180.+.5,0.,1.)));
+          if(edge>0.) raw=mix(raw,field(alpsDEM,local),smoothstep(0.,.035,edge));
+        }
+        float h=dot(raw.rg,vec2(65280.,255.))*${reliefScale};
+        vec2 townEdge=min(ll-townRect.xy,townRect.xy+townRect.zw-ll)/townFade;
+        if(min(townEdge.x,townEdge.y)>0.) {
+          vec2 uv=(ll-townRect.xy)/townRect.zw;
+          float fitted=dot(field(townDEM,uv).rg,vec2(65280.,255.))*.0001+${survey.terrain.datum*.001};
+          h=mix(h,fitted,smoothstep(0.,1.,min(townEdge.x,townEdge.y)));
+        }
+        if(edge<0. && detailMix>0.) {
+          vec2 uv=vec2(mod(ll.x-extraBounds.x,360.),ll.y-extraBounds.y)/extraBounds.zw;
+          float blend=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
+          if(blend>0.) h=mix(h,dot(field(extraDEM,uv).rg,vec2(65280.,255.))*${reliefScale},smoothstep(0.,.1,blend)*detailMix);
+        }
+        return vec2(h,raw.b*255.);
+      }`;
 
 // Each instance is a geodetic quadtree cell, including its edge skirt. Zoom changes
 // a small array of rectangles, not mesh topology or a country-sized vertex buffer.
@@ -80,35 +107,10 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
     }
   }
   const material=new T.MeshLambertMaterial({map:base});
-  const regionUV=`vec2 local=(ll-region.xy)/region.zw;
-    float edge=min(min(local.x,local.y),min(1.-local.x,1.-local.y));`;
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,U);
     shader.vertexShader=`attribute vec4 cell; varying vec2 vLL,vStreetUV; varying float vHeight; varying float vZone;varying float vSun;uniform vec3 sunDirection;uniform vec4 townInkBounds;
-      uniform vec4 region,extraBounds,townRect;uniform vec2 townFade;uniform sampler2D earthDEM,alpsDEM,extraDEM,townDEM;uniform float detailMix;
-      vec3 field(sampler2D tex,vec2 uv) {vec2 sz=vec2(textureSize(tex,0));return texture2D(tex,(uv*(sz-1.)+.5)/sz).rgb;}
-      vec2 dataAt(vec2 ll) {
-        ${regionUV}
-        vec3 raw;
-        if(edge>=.035) raw=field(alpsDEM,local);
-        else {
-          raw=field(earthDEM,vec2(fract(ll.x/360.+.5),clamp(ll.y/180.+.5,0.,1.)));
-          if(edge>0.) raw=mix(raw,field(alpsDEM,local),smoothstep(0.,.035,edge));
-        }
-        float h=dot(raw.rg,vec2(65280.,255.))*${reliefScale};
-        vec2 townEdge=min(ll-townRect.xy,townRect.xy+townRect.zw-ll)/townFade;
-        if(min(townEdge.x,townEdge.y)>0.) {
-          vec2 uv=(ll-townRect.xy)/townRect.zw;
-          float fitted=dot(field(townDEM,uv).rg,vec2(65280.,255.))*.0001+${survey.terrain.datum*.001};
-          h=mix(h,fitted,smoothstep(0.,1.,min(townEdge.x,townEdge.y)));
-        }
-        if(edge<0. && detailMix>0.) {
-          vec2 uv=vec2(mod(ll.x-extraBounds.x,360.),ll.y-extraBounds.y)/extraBounds.zw;
-          float blend=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
-          if(blend>0.) h=mix(h,dot(field(extraDEM,uv).rg,vec2(65280.,255.))*${reliefScale},smoothstep(0.,.1,blend)*detailMix);
-        }
-        return vec2(h,raw.b*255.);
-      }\n`+shader.vertexShader
+      ${terrainHeightGLSL}\n`+shader.vertexShader
       .replace('#include <beginnormal_vertex>',`vec2 ll=cell.xy+position.xy*cell.zw;
         // Interpolate street-scale UVs relative to the patch, not two nearly
         // equal Mercator world positions: subtracting those loses metres.
@@ -267,7 +269,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
     }
     geo.instanceCount=count;cells.clearUpdateRanges();cells.addUpdateRange(0,count*4);cells.needsUpdate=true;
   }
-  return {update,dispose(){
+  return {update,terrainUniforms:U,dispose(){
     closed=true;for(const t of [regional,start,world,alps,town,shade,localShade,...tiles.map(t=>t.map.value)]) if(t!==base) t.dispose();
     // The scene owns the material, base map and geometry.
   }};
