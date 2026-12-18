@@ -282,6 +282,21 @@ const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.i
 const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+const chatKeyboardOpen = ref(false);
+watch(() => tab.value === 'Chat' && Boolean(chatEvent.value) && !fullPage.value, (open, previous, cleanup) => {
+  const viewport = window.visualViewport;
+  if (!open || !viewport) {
+    chatKeyboardOpen.value = false;
+    return;
+  }
+  function updateKeyboardVisibility() {
+    chatKeyboardOpen.value = viewport.scale === 1
+      && Math.max(window.innerHeight, document.documentElement.clientHeight) - viewport.height > 120;
+  }
+  updateKeyboardVisibility();
+  viewport.addEventListener('resize', updateKeyboardVisibility);
+  cleanup(() => viewport.removeEventListener('resize', updateKeyboardVisibility));
+});
 const onboardingActive = computed(() => me.value?.approved && me.value.onboarding_stage !== 'complete');
 const onboardingEligible = computed(() => ready.value && !showOpening.value && !busy.value
   && !error.value && !pushOccupied.value && !modalOpen.value && !(requestedMembers.value && me.value?.admin));
@@ -1207,7 +1222,7 @@ function resetCalendar() {
       </div>
     </main>
 
-    <nav v-if="me?.approved && !fullPage" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
+    <nav v-if="me?.approved && !fullPage" :class="{ invisible: chatKeyboardOpen }" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
       <div class="mx-auto w-full max-w-[580px] page-gutter flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
