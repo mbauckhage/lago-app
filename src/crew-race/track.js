@@ -5,8 +5,9 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { clamp } from './geodesy.js';
 import { roadLamps } from './night-lights.js';
 import { portalScale } from './tunnels.js';
+import { asphaltEdge,raceRoad } from './race-road.js';
 
-function tunnelPortals(scene,mouths) {
+function tunnelPortals(scene,mouths,roadWidth) {
   if(!mouths.length) return ()=>{};
   const pos=[],rgb=[],ink=new T.Color(),matrix=new T.Object3D();
   function tri(a,b,c,colour) {pos.push(...a,...b,...c);ink.set(colour);for(let i=0;i<3;i++) rgb.push(ink.r,ink.g,ink.b);}
@@ -46,8 +47,10 @@ function tunnelPortals(scene,mouths) {
     mesh.visible=range<160;
     if(!mesh.visible||Math.abs(last-factor)<.001) return;
     last=factor;
-    mouths.forEach(({x,y,z,angle},i)=>{
-      matrix.position.set(x,y+.010+.026*factor,z);matrix.rotation.y=angle;matrix.scale.setScalar(factor);
+    mouths.forEach(({x,y,z,angle,bore,index},i)=>{
+      const road=bore.kind==='road';
+      matrix.position.set(x,y+(road?.036:.010+.026*factor),z);matrix.rotation.y=angle;
+      if(road) matrix.scale.set(roadWidth(index)/.080,1,1);else matrix.scale.setScalar(factor);
       matrix.updateMatrix();mesh.setMatrixAt(i,matrix.matrix);
     });
     mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();
@@ -91,7 +94,7 @@ function swimBuoys(scene,points,field) {
   return mesh;
 }
 
-export function buildCourse(scene,course,field,night,network,end) {
+export function buildCourse(scene,course,field,night,network,end,road=raceRoad(course,field,network,[])) {
   if(end===0) return ()=>{};
   const reached=course.indexAt(end);
   const points=network.points.slice(0,reached+1);
@@ -105,7 +108,11 @@ export function buildCourse(scene,course,field,night,network,end) {
   legs.push([cursor,points.length-1,'road']);
   const lines=[], widthUniform={value:1};
   const buoys=swimBuoys(scene,points.slice(0,Math.min(dock,points.length-1)+1),field);
-  const lamps=roadLamps(scene,points,field,night,network.covered,course.localRoad,network.deckAt),portals=tunnelPortals(scene,network.mouths.filter(m=>m.index<=reached));
+  const widthAt=i=>road.halfWidth(Math.min(end,course.progressAtIndex(i)));
+  const roadRow=i=>i>reached?road.sample(end):road.row(i);
+  const lamps=roadLamps(scene,points,field,night,network.covered,course.localRoad,
+    i=>i>=dock&&(i<course.railStartIndex||i>course.railEndIndex)?roadRow(i):null);
+  const portals=tunnelPortals(scene,network.mouths.filter(m=>m.index<=reached),widthAt);
   const batches=new Map(),traces=new Map(),waterTrace=[];
   const waterLast=Math.min(dock,points.length-1);
   for(let i=0;i<waterLast;i+=2) {
@@ -126,14 +133,15 @@ export function buildCourse(scene,course,field,night,network,end) {
       const dx=after[0]-before[0],dz=after[1]-before[1],len=Math.hypot(dx,dz)||1;
       if(i>first) km+=Math.hypot(x-before[0],z-before[1]);
       const local=kind==='road' && course.localRoad(i);
-      const width=local?.0035:kind==='road'?.065:kind==='rail'?.046:.032;
+      const width=kind==='rail'?.046:.032;
       const p=Math.min(end,course.progressAtIndex(i)),ground=field.at(x,z),y=bore?network.floor(bore,p,ground):ground;
       const deck=local?(i>reached?network.position(end).y:network.deckAt(i)):undefined;
+      const row=kind==='road'?roadRow(i):null;
       for(const side of [-1,1]) {
-        const px=x-side*width*dz/len,pz=z+side*width*dx/len;
-        const gy=field.at(px,pz);
-        vertices.push(px,local?(deck??gy)+.002:(bore?network.floor(bore,p,gy):gy)+.036,pz);uv.push((side+1)/2,km);
-        spine.push(x,(deck??y)+(local?.002:.010),z,Number(local));
+        const px=x+side*(row?.sx??-width*dz/len),pz=z+side*(row?.sz??width*dx/len);
+        const surface=bore?network.floor(bore,p,field.at(px,pz))+.036:(side<0?row.left:row.right);
+        vertices.push(px,surface,pz);uv.push((side+1)/2,km);
+        spine.push(x,(deck??y)+(local?.002:.010),z,Number(kind==='road'));
       }
       if(i>first && Math.min(previousDepth,ground-y)<.10) {
         const a=offset+2*(i-first-1);indices.push(a,a+1,a+2,a+2,a+1,a+3);
@@ -151,7 +159,7 @@ export function buildCourse(scene,course,field,night,network,end) {
     const ribbon=new T.ShaderMaterial({side:T.DoubleSide,uniforms:{widthFactor:widthUniform,night},
       vertexShader:`attribute vec4 spine;uniform float widthFactor;varying vec2 track;void main(){track=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(mix(spine.xyz,position,mix(widthFactor,1.,spine.w)),1.);}`,
       fragmentShader:`varying vec2 track;uniform float night;void main(){float side=abs(track.x-.5)*2.;
-        vec3 col=${kind==='road' ? `mix(vec3(.092,.10,.10),mix(vec3(.91,.18,.07),vec3(.98,.88,.68),step(.5,fract(track.y*2.7))),smoothstep(.66,.8,side))` :
+        vec3 col=${kind==='road' ? `mix(vec3(.092,.10,.10),mix(vec3(.91,.18,.07),vec3(.98,.88,.68),step(.5,fract(track.y*2.7))),smoothstep(${asphaltEdge},.9,side))` :
           kind==='water'?'vec3(.17,.79,.87)':`mix(vec3(.21,.14,.12),vec3(.81,.8,.71),step(.48,side)*step(side,.74))`};
         ${kind==='water'?'if(fract(track.y*2.7)>.66) discard;':''}
         col=mix(col,col*vec3(.30,.39,.57)+vec3(.60,.23,.055)*smoothstep(.76,.92,side),night);gl_FragColor=vec4(col,1.);

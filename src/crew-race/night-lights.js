@@ -26,7 +26,7 @@ export function facadeMaterial(night,mapped=false) {
   return m;
 }
 
-export function roadLamps(scene,points,field,night,covered,localRoad,deckAt) {
+export function roadLamps(scene,points,field,night,covered,localRoad,roadRow) {
   const xyz=[],heat=[];
   let distance=0;
   for(let i=1;i<points.length;i++) {
@@ -37,8 +37,9 @@ export function roadLamps(scene,points,field,night,covered,localRoad,deckAt) {
     distance=0;
     const y=field.at(x,z),ll=field.coordinates(x,z);
     if(field.cover(...ll)!==6) continue;
-    const local=localRoad(i),offset=local?.005:.075,px=x-offset*dz/len,pz=z+offset*dx/len;
-    xyz.push(px,(deckAt(i)??Math.max(y,field.at(px,pz)))+(local?.006:.045),pz);heat.push(.65+.35*((i*127)%53)/52);
+    const row=roadRow(i),local=localRoad(i);
+    const px=x+(row?row.sx*1.10:-.075*dz/len),pz=z+(row?row.sz*1.10:.075*dx/len);
+    xyz.push(px,row?row.right+(local?.004:.010):Math.max(y,field.at(px,pz))+.045,pz);heat.push(.65+.35*((i*127)%53)/52);
   }
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
   g.setAttribute('heat',new T.Float32BufferAttribute(heat,1));

@@ -174,8 +174,13 @@ const vereina = showCityStages ? {
   ...pose((railStart + railEnd) / 2)
 } : null;
 const localRoad=i=>showCityStages && ((i>=dockIndex && i<=starts[exitCorner])||i>=starts[finishCorner]);
+const regionalRoadWeight=p=>{
+  if(!showCityStages) return 1;
+  const t=Math.max(0,Math.min(1,(p-dist[starts[exitCorner]]/length)/.0015,(dist[starts[finishCorner]]/length-p)/.0015));
+  return t*t*(3-2*t);
+};
 const seedamm=showCityStages?{spans:streets.bridges.map(pair=>pair.map(i=>starts[dockCorner+i])),last:starts[dockCorner+streets.causewayEnd]}:null;
-return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,waterEnd,railStart,railEnd,stationApproach,vereina,dockIndex,railStartIndex,railEndIndex,localRoad,seedamm,
+return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,waterEnd,railStart,railEnd,stationApproach,vereina,dockIndex,railStartIndex,railEndIndex,localRoad,regionalRoadWeight,seedamm,
   places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, klosters, sagliains, stGallen, bendel } };
 }
 

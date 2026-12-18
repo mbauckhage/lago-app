@@ -9,6 +9,7 @@ import { courseTunnels } from '../src/crew-race/tunnels.js';
 import { tunnelSection } from '../src/crew-race/tunnel-cutaways.js';
 import { vehicles } from '../src/crew-race/models.js';
 import { buildCourse } from '../src/crew-race/track.js';
+import { asphaltEdge,raceRoad } from '../src/crew-race/race-road.js';
 
 test('the inset and uploaded boat, road and tunnel geometry end at the exact leader, not the next sample',()=>{
   const c=createRaceCourse(true),field={at:(x,z)=>Math.sqrt(radius**2-x*x-z*z)-radius,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
@@ -69,6 +70,62 @@ test('lake course uses capped, close-set buoy markers and never draws a highligh
       assert.ok(nearest<.005,`buoy is ${nearest} km from the revealed water route`);
     }
     if(end<c.waterEnd*.1) assert.equal(buoys.count,1,'even a short revealed water segment gets only its leader buoy');
+  }
+});
+
+test('road asphalt contains the outer tyres with clearance through approaches, focus and manual zoom',()=>{
+  const c=createRaceCourse(true),field={at:()=>0,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field);
+  const [a,b]=c.seedamm.spans[0];
+  const groups=[[352/365*9/73,1],[352/365*57/73,2],[(c.progressAtIndex(a)+c.progressAtIndex(b))/2,4]]
+    .map(([progress,n])=>({progress,position:net.position(progress),riders:Array.from({length:n},()=>({color:'#fff'}))}));
+  const layer=new Group(),road=raceRoad(c,field,net,groups),update=buildCourse(layer,c,field,{value:0},net,1,road);
+  const mesh=layer.children.find(o=>o.geometry?.name==='RaceroadRibbon');
+  const {spine,position}=mesh.geometry.attributes;
+  for(const g of groups) {
+    const {x,z}=g.position,car=vehicles(c,field,[g],road).children[0];
+    if(c.localRoad(c.indexAt(g.progress))) {
+      assert.equal(road.halfWidth(g.progress)*2,.007,'do not widen the mapped street to fit the group');
+      const {left,right,grade,dx,dz}=road.sample(g.progress),bed=(left+right)/2;
+      let tyres=0;
+      for(let i=0;i<car.count;i++) {
+        const m=new Matrix4();car.getMatrixAt(i,m);
+        const size=new Vector3().setFromMatrixScale(m);
+        if(Math.abs(size.x-size.y)>1e-8) continue;
+        const foot=new Vector3().setFromMatrixPosition(m);
+        const expected=bed+grade*((foot.x-x)*dx+(foot.z-z)*dz);
+        assert.ok(foot.y>g.position.ground && Math.abs(foot.y-expected)<.00001,'tyre base is seated on the raised deck pavement');
+        tyres++;
+      }
+      assert.equal(tyres,g.riders.length*4);
+    }
+    for(const range of [.24,1.25,4,50,400]) {
+      update(range);
+      const factor=mesh.material.uniforms.widthFactor.value;
+      const edge=i=>new Vector3().fromBufferAttribute(spine,i).lerp(new Vector3().fromBufferAttribute(position,i),
+        factor+(1-factor)*spine.getW(i));
+      const triangles=[];
+      let prev=null;
+      for(let i=0;i<spine.count;i+=2) {
+        if(Math.hypot(spine.getX(i)-x,spine.getZ(i)-z)>1) {prev=null;continue;}
+        const l=edge(i),r=edge(i+1),kerb=(1-asphaltEdge)/2,pair=[l.clone().lerp(r,kerb),r.clone().lerp(l,kerb)];
+        if(prev) triangles.push([prev[0],prev[1],pair[0]],[prev[1],pair[1],pair[0]]);
+        prev=pair;
+      }
+      const cross=(p,a,b)=>(b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);
+      for(let i=0;i<car.count;i++) {
+        const matrix=new Matrix4();car.getMatrixAt(i,matrix);
+        // Check a slightly wider envelope than the wheels themselves, at
+        // both axles and at the actual depth of each tied kart.
+        for(const lx of [-.5,.5]) for(const lz of [-.5,.5]) {
+          const point=new Vector3(lx,0,lz).applyMatrix4(matrix);
+          point.x=x+(point.x-x)*1.12;point.z=z+(point.z-z)*1.12;
+          assert.ok(triangles.some(([a,b,c])=>{
+            const s=[cross(point,a,b),cross(point,b,c),cross(point,c,a)];
+            return s.every(k=>k>=0)||s.every(k=>k<=0);
+          }),`rider outside asphalt at ${g.progress}, camera range ${range}`);
+        }
+      }
+    }
   }
 });
 
@@ -153,7 +210,7 @@ test('a slowed pass on the Mauensee bend follows the road and frames the vehicle
   const c=createRaceCourse(true),field={at:()=>0,height:()=>0},rail=cameraRail(c,field.at);
   const net=courseTunnels(c,field),progress=352/365*9/73,position=net.position(progress);
   const g={progress,position,anchor:new Vector3(position.x,position.y+.16,position.z),riders:[{id:105,color:'#ffa860'}]};
-  const kart=vehicles(c,field,[g]),vertices=[];
+  const kart=vehicles(c,field,[g],raceRoad(c,field,net,[g])),vertices=[];
   kart.traverse(mesh=>{
     if(!mesh.isInstancedMesh)return;
     for(let i=0;i<mesh.count;i++) {

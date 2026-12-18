@@ -1,9 +1,9 @@
 import * as T from 'three';
 import { coursePosition, worldXZ } from './flight-path.js';
-import { unproject } from './illustration.js';
 import { basis, radians, surfacePoint, wrap } from './geodesy.js';
 import { facadeMaterial } from './night-lights.js';
 import { surveyedTown,touchesSurvey } from './rapperswil-data.js';
+import { kartScale,laneSpacing,roadKartFactor } from './race-road.js';
 
 const sites = {
   castle: ['Schloss Rapperswil',[8.8146,47.2272]], palace: ['Bundeshaus',[7.4443,46.9466]],
@@ -149,21 +149,12 @@ function closeBuildings(footprints,field,night) {
   mesh.castShadow=true;return mesh;
 }
 
-export function worldSymbols(scene,field,course,invalidate,small,night,covered) {
+export function worldSymbols(scene,field,course,invalidate,small,night,network) {
   const root=new T.Group();scene.add(root);
   const kit={material:new T.MeshLambertMaterial({flatShading:true}),facade:facadeMaterial(night),templates:new Map()};
   const forest=['#406c58','#557b60','#678963','#74986d','#4d785b'];
   const walls=['#e3cfac','#e0c3a0','#ede0bb','#d8b49a'],roofs=['#b67052','#bd795a','#8e8176','#a25e48'];
-  const cell=(x,z)=>Math.round(x/.20)+','+Math.round(z/.20), lane=new Map(), cache=new Map();
-  let routeEnd=0;
-  for(const [i,pt] of course.path.entries()) {
-    if(covered[i]) continue;
-    const [x,z]=worldXZ(unproject(pt));
-    for(const dx of [-.1,.1]) for(const dz of [-.1,.1]) {
-      const key=cell(x+dx,z+dz);
-      if(!lane.has(key)) lane.set(key,course.progressAtIndex(i));
-    }
-  }
+  const cell=(x,z)=>Math.round(x/.20)+','+Math.round(z/.20), lane=new Set(), cache=new Map();
   const degrees=.026,reach=2;
   let lastRevision=0,lastCell='',mapped=null,mesh;
   function create(i,j,nx) {
@@ -174,9 +165,10 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
     const rand=randomSource(1+(i*11383+j*7351)%2147483629),batch=workshop(Infinity,kit);
     const size=small?8:11,rotation=rand()*Math.PI,alpine=mid[0]>5&&mid[0]<11&&mid[1]>45&&mid[1]<49;
     function stand(lon,lat,ang) {
-      if(alpine) {const [x,z]=worldXZ([lon,lat]);if(lane.get(cell(x,z))<=routeEnd) return false;}
       const el=field.height(lon,lat);
-      batch.base(...surfacePoint(lon,lat,el-.005),ang,1,tangent);return true;
+      const position=surfacePoint(lon,lat,el-.005);
+      if(alpine && lane.has(cell(position[0],position[2]))) return false;
+      batch.base(...position,ang,1,tangent);return true;
     }
     for(let v=0;v<size;v++) for(let u=0;u<size;u++) {
       const lon=west+(u+.25+.5*rand())*span/size,lat=south+(v+.25+.5*rand())*degrees/size;
@@ -201,9 +193,28 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
     return batch.finish();
   }
   function discard(group) {root.remove(group);group.traverse(o=>{if(o.isInstancedMesh) o.dispose();});}
-  function setEnd(end) {
-    if(routeEnd===end) return;
-    routeEnd=end;for(const g of cache.values()) discard(g);cache.clear();lastCell='';
+  function setCourse(end,road) {
+    lane.clear();
+    const tip=network.position(end);
+    for(let i=0;i<network.points.length-1 && course.progressAtIndex(i)<end;i++) {
+      if(network.covered[i]||network.covered[i+1]) continue;
+      const [x,z]=network.points[i],[u,v]=course.progressAtIndex(i+1)<=end?network.points[i+1]:[tip.x,tip.z];
+      const onRoad=i>=course.dockIndex&&(i<course.railStartIndex||i>=course.railEndIndex);
+      if(!onRoad||course.localRoad(i)) {
+        for(const dx of [-.1,.1]) for(const dz of [-.1,.1]) lane.add(cell(x+dx,z+dz));
+        continue;
+      }
+      const width=road.halfWidth(course.progressAtIndex(i))+.08;
+      const dx=u-x,dz=v-z,d2=dx*dx+dz*dz;
+      // Include a symbol's footprint and the half-diagonal of its grid cell.
+      const reach=width+Math.SQRT2*.10;
+      for(let a=Math.ceil((Math.min(x,u)-reach)/.20);a<=Math.floor((Math.max(x,u)+reach)/.20);a++)
+        for(let b=Math.ceil((Math.min(z,v)-reach)/.20);b<=Math.floor((Math.max(z,v)+reach)/.20);b++) {
+          const wx=a*.20-x,wz=b*.20-z,t=d2?Math.min(1,Math.max(0,(wx*dx+wz*dz)/d2)):0;
+          if((wx-t*dx)**2+(wz-t*dz)**2<=reach**2) lane.add(`${a},${b}`);
+        }
+    }
+    for(const g of cache.values()) discard(g);cache.clear();lastCell='';
   }
   function update(ll,range,revision,footprints) {
     if(lastRevision!==revision || Boolean(mapped)!==Boolean(footprints)) {for(const g of cache.values()) discard(g);cache.clear();lastCell='';}
@@ -239,19 +250,29 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
     if(!incomplete) lastCell=cellKey;
     return built>0;
   }
-  return {update,setEnd,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();kit.facade.dispose();}};
+  return {update,setCourse,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();kit.facade.dispose();}};
 }
 
-export function vehicles(course, field, groups) {
+export function vehicles(course, field, groups,road) {
   const {base,part,finish} = workshop();
   for (const {progress,riders,position} of groups) {
     const {x,z,bore,y:floor}=position;
     const [ax,az]=coursePosition(course,Math.max(0,progress-.00012));
     const [bx,bz]=coursePosition(course,Math.min(1,progress+.00012));
-    const a=-Math.atan2(bz-az,bx-ax), rail=progress>=course.railStart && progress<=course.railEnd;
+    const rail=progress>=course.railStart && progress<=course.railEnd;
     const water=progress>0 && progress<course.waterEnd, y=floor+(bore ? .016 : .085);
-    base(x,y,z,a,.5);
     const count=Math.min(riders.length,4);
+    const onRoad=progress>=course.waterEnd&&!rail,k=onRoad?roadKartFactor(course,progress,count):1;
+    const row=onRoad&&!bore?road.sample(progress):null;
+    const a=row?-Math.atan2(row.dz,row.dx):-Math.atan2(bz-az,bx-ax);
+    let rotation,bank=0;
+    if(row) {
+      bank=(row.right-row.left)/(2*Math.hypot(row.sx,row.sz));
+      const forward=new T.Vector3(row.dx,row.grade,row.dz).normalize();
+      const up=new T.Vector3(-row.dz,bank,row.dx).cross(forward).normalize();
+      rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(forward,up,new T.Vector3().crossVectors(forward,up)));
+    }
+    base(x,y,z,a,.5);
     if (rail) {
       const length=count*.39+.06,cab=length*.5+.19;
       part('box',0,.055,0,length,.074,.26,'#983c31');
@@ -266,9 +287,10 @@ export function vehicles(course, field, groups) {
       }
     }
     riders.slice(0,4).forEach(({color},i) => {
-      const slot=i-(count-1)/2,lane=rail?0:slot*.092,along=rail?slot*.195:0;
+      const slot=i-(count-1)/2,lane=rail?0:slot*(onRoad?laneSpacing*k:.092),along=rail?slot*.195:0;
       const px=x+Math.sin(a)*lane+Math.cos(a)*along,pz=z+Math.cos(a)*lane-Math.sin(a)*along;
-      base(px,rail ? y+.08 : (bore?floor:field.at(px,pz))+.046,pz,a,.41);
+      const scale=kartScale*k,bed=row?(row.left+row.right)/2+lane*bank:floor+.012;
+      base(px,onRoad?bed+.015*scale:rail?y+.08:field.at(px,pz)+.046,pz,rotation?0:a,scale,rotation);
       part('box',0,0,0,.42,.105,.2,water?'#eee5cf':color);
       part('box',-.03,.105,0,.2,.08,.16,water?color:'#314655');
       if (!water) for (const px of [-.15,.15]) for (const pz of [-.1,.1]) part('box',px,-.015,pz,.085,.085,.048,'#1b262d');

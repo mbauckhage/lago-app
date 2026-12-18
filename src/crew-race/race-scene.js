@@ -6,6 +6,7 @@ import { terrainField } from './earth-atlas.js';
 import { planetSurface } from './earth-surface.js';
 import { worldDetail } from './world-detail.js';
 import { clearance, explorer, flightCamera, gestures, riderCamera } from './atlas-camera.js';
+import { raceRoad,roadKartFactor } from './race-road.js';
 import { atmosphere } from './sky.js';
 import { buildCourse } from './track.js';
 import { seedamm } from './seedamm.js';
@@ -83,7 +84,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const tunnels=courseTunnels(course,field);
   race.add(seedamm(course.seedamm,tunnels));
   const cutaways=tunnelCutaways(scene,small);
-  const symbols=worldSymbols(scene,field,course,schedule,small,night,tunnels.covered);
+  const symbols=worldSymbols(scene,field,course,schedule,small,night,tunnels);
   const nearTicino=m=>Math.hypot((m.ll[0]-8.90)*76,(m.ll[1]-46.425)*111.2);
   const bookmarks={rail:tunnels.mouths.find(m=>m.bore.kind==='rail'),
     road:tunnels.mouths.filter(m=>m.bore.kind==='road').reduce((a,b)=>nearTicino(a)<nearTicino(b)?a:b)};
@@ -146,23 +147,29 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function updateRows(rows,end) {
     const old=flightAt(plan,clock);
     const routeChanged=end!==routeEnd || !courseLayer,rowsChanged=lastRows!==rows;
-    if(routeChanged) {
+    if(rowsChanged||routeChanged) {
+      const positions=rowsChanged?occupiedPositions(rows):groups,road=raceRoad(course,field,tunnels,positions);
+      if(rowsChanged) {
+        lastRows=rows;groups=positions.map(g=>{
+          const position=tunnels.position(g.progress),{x,y,z,bore}=position;
+          let height=y+(bore?.kind==='rail'?.24:.16);
+          if(!bore&&g.progress>=course.waterEnd&&(g.progress<course.railStart||g.progress>course.railEnd)) {
+            const row=road.sample(g.progress),scale=roadKartFactor(course,g.progress,Math.min(4,g.riders.length));
+            height=(row.left+row.right)/2+.124*scale;
+          }
+          return {...g,position,anchor:new T.Vector3(x,height,z)};
+        });
+        if(fleet) {race.remove(fleet);release(fleet);}
+        fleet=vehicles(course,field,groups.filter(g=>!g.position.bore),road);race.add(fleet);
+      }
       routeEnd=end;reachedPlaces=places.filter(p=>p.progress<=end);
       reachedMouths=tunnels.mouths.filter(m=>course.progressAtIndex(m.index)<=end);
       if(selectedRegion?.progress>end) selectedRegion=null;
       if(courseLayer) {race.remove(courseLayer);release(courseLayer);}
       courseLayer=new T.Group();race.add(courseLayer);
-      trace=buildCourse(courseLayer,course,field,night,tunnels,end);symbols.setEnd(end);
+      trace=buildCourse(courseLayer,course,field,night,tunnels,end,road);symbols.setCourse(end,road);
+      cutaways.set(course,field,tunnels,groups,end);
     }
-    if(rowsChanged) {
-      lastRows=rows;groups=occupiedPositions(rows).map(g=>{
-        const position=tunnels.position(g.progress),{x,y,z,bore}=position;
-        return {...g,position,anchor:new T.Vector3(x,y+(bore?.kind==='rail' ? .24 : .16),z)};
-      });
-      if(fleet) {race.remove(fleet);release(fleet);}
-      fleet=vehicles(course,field,groups.filter(g=>!g.position.bore));race.add(fleet);
-    }
-    if(rowsChanged||routeChanged) cutaways.set(course,field,tunnels,groups,routeEnd);
     if(rowsChanged) timing=rail.timing(camera.aspect,groups);
     plan=makeFlightPlan(groups,timing,routeEnd);
     if(playing && old.kind==='pullback' && old.progress!==routeEnd) reset();

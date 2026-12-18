@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { clamp } from './geodesy.js';
 import { vehicles } from './models.js';
+import { regionalHalfWidth } from './race-road.js';
 
 const radius=.56;
 
@@ -22,7 +23,8 @@ export function tunnelSection(course,network,{position,progress,riders},end) {
       float seam=smoothstep(.72,.99,cos(band*43.));vec3 rock=mix(vec3(.065,.083,.086),vec3(.18,.15,.115),r+.15*sin(band*21.));
       gl_FragColor=vec4(rock*(1.-.24*seam),1.-smoothstep(.48,1.,r));}`});
   const bowl=new T.Mesh(bed,rock);bowl.position.set(x,Math.min(y,...path.map(p=>p.y))-.022,z);root.add(bowl);
-  const vertices=[],uv=[],indices=[],width=Math.max(.096,(Math.min(4,riders.length)-1)*.046+.06);
+  const count=Math.min(4,riders.length);
+  const vertices=[],uv=[],indices=[],width=bore.kind==='road'?regionalHalfWidth(count):Math.max(.096,(count-1)*.046+.06);
   const profile=[[-.90,.105,-2],[-1,.078,-1.7],[-1,0,-1],[1,0,1],[1,.078,1.7],[.90,.105,2]];
   let km=0;
   path.forEach((p,i)=>{
