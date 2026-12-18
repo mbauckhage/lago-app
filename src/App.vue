@@ -56,6 +56,7 @@ const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostna
 const linkParams = new URLSearchParams(location.search);
 const requestedEvent = Number(linkParams.get('event'));
 let requestedMembers = linkParams.get('view') === 'members';
+let requestedRace = linkParams.get('view') === 'race';
 let firstOpening = true;
 try {
   firstOpening = !sessionStorage.getItem('lago.opened');
@@ -63,7 +64,7 @@ try {
 } catch { /* Storage can be unavailable in private browsing. */ }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !reducedMotion.matches);
+const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !requestedRace && !reducedMotion.matches);
 const slowStartup = ref(false);
 const openingImageLoaded = ref(false);
 const openingDuration = 16500;
@@ -295,7 +296,8 @@ async function updateCrew() {
   const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
   if (request !== crewRequest || account !== me.value?.id) return;
   crewRoster.value = { groups, members: rows };
-  selectedCrewId.value = activeCrewId.value;
+  selectedCrewId.value = requestedRace && groups.some(group => group.id === 'Lago Nostre') ? 'Lago Nostre' : activeCrewId.value;
+  requestedRace = false;
 }
 
 function refreshCrewRace() {
@@ -521,6 +523,10 @@ onMounted(async () => {
 });
 
 async function openLinkTarget() {
+  if (requestedRace && me.value?.approved && crewEnabled.value) {
+    tab.value = 'Crew';
+    return;
+  }
   if (requestedMembers && me.value?.approved && me.value.admin) {
     tab.value = 'Profile';
     await nextTick();

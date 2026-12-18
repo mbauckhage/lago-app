@@ -1,21 +1,28 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { DateTime } from 'luxon';
 import Icon from '../Icon.vue';
 import AppSheet from './ui/AppSheet.vue';
+import RaceFlight from './RaceFlight.vue';
 import { createRaceMap } from '../crew-race/illustration.js';
 
 const props = defineProps({
   members: { type: Array, required: true },
   viewerId: Number,
-  showMembers: Boolean
+  showMembers: Boolean,
+  showCityStages: Boolean
 });
 const emit = defineEmits(['season-change']);
 const today = () => DateTime.now().setZone('Europe/Zurich');
 const date = ref(today());
-const dayProgress = computed(() => date.value.ordinal / date.value.daysInYear);
+const tunnelDemo = import.meta.env.DEV && import.meta.env.MODE === 'race-demo' && new URLSearchParams(location.search).get('demo') === 'tunnels';
+const dayProgress = computed(() => tunnelDemo ? 301 / 365 : date.value.ordinal / date.value.daysInYear);
 const canvas = ref(null);
 const leaderboard = ref(null);
+const flight = ref(null);
+const fallback = ref(false);
+const useFlight = computed(() => props.showCityStages && !fallback.value);
+const sheetOpen = ref(false);
 const following = ref(null);
 const colors = ['#ff866a', '#ffd66d', '#87e3ad', '#91d7ff', '#e5b4fd'];
 const pointColumns = [
@@ -42,13 +49,16 @@ const standings = computed(() => {
 
 const tickerDuration = computed(() => 12 + standings.value.length * 3);
 
+const development=import.meta.env.DEV,fullPreview=ref(false),trainPreviewAvailable=ref(false);
+const RaceRoutePreview=import.meta.env.DEV?defineAsyncComponent(()=>import('./RaceRoutePreview.vue')):null;
+const routeEnd=computed(()=>development && fullPreview.value ? 1 : (standings.value[0]?.progress??0));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const center = { x: 800, y: 500 };
 let zoom = 1, width = 0, height = 0;
 let map, observer, timer, frame;
 let racers = [];
 let openingPending = true;
-let openingStart;
+let openingStart, vereinaPreviewStart;
 const focusZoom = 3;
 const pointers = new Map();
 let dragged = false;
@@ -88,7 +98,14 @@ function draw(time) {
   } else {
     openingStart = undefined;
   }
-  map.draw(racers, { ...center, scale: scale(), width, height }, followed, time, reduced.matches);
+  let demonstration;
+  if (vereinaPreviewStart !== undefined) {
+    const { start, end } = map.vereina;
+    const progress = reduced.matches ? 0.5 : Math.max(0, Math.min(1, (time - vereinaPreviewStart) / 5600));
+    demonstration = { shown: start + (end - start) * progress, offset: 0, lane: 0, color: '#ffd66d' };
+    animating ||= !reduced.matches && progress < 1;
+  }
+  map.draw(racers, { ...center, scale: scale(), width, height }, followed, time, reduced.matches, demonstration);
   if (animating) redraw();
 }
 
@@ -100,7 +117,7 @@ function syncStandings(rows) {
   const previous = new Map(racers.map(racer => [racer.id, racer.shown]));
   const now = performance.now();
   racers = rows.map((racer, i) => {
-    const from = racer.rank === 1 ? racer.progress : Math.min(dayProgress.value, previous.get(racer.id) ?? racer.progress);
+    const from = racer.rank === 1 ? racer.progress : Math.min(routeEnd.value, previous.get(racer.id) ?? racer.progress);
     const offset = racer.rank === i + 1 && rows[i + 1]?.rank !== racer.rank
       ? 0 : Math.min(10, Math.ceil((i + 1 - racer.rank) / 2) * 4) * (i % 2 ? 1 : -1);
     return { ...racer, from, shown: from, start: now, offset, lane: i };
@@ -111,6 +128,7 @@ function syncStandings(rows) {
 watch(standings, syncStandings, { immediate: true });
 
 function resize() {
+  if (!canvas.value) return;
   const bounds = canvas.value.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   width = bounds.width;
@@ -129,11 +147,24 @@ function refreshDate() {
   clearTimeout(timer);
   timer = setTimeout(refreshDate, next.plus({ days: 1 }).startOf('day').toMillis() - next.toMillis());
 }
-onMounted(() => {
-  map = createRaceMap(canvas.value);
+function prepareIllustration(element) {
+  map?.dispose();
+  map=createRaceMap(element,props.showCityStages,routeEnd.value);
+  trainPreviewAvailable.value=Boolean(map.vereina && map.vereina.end<=routeEnd.value);
+  if(!trainPreviewAvailable.value) vereinaPreviewStart=undefined;
+}
+watch(routeEnd,()=>{
+  if(canvas.value) {prepareIllustration(canvas.value);redraw();}
+});
+watch(canvas, element => {
+  observer?.disconnect();
+  if (!element) return;
+  prepareIllustration(element);
   observer = new ResizeObserver(resize);
-  observer.observe(canvas.value);
+  observer.observe(element);
   resize();
+}, { flush: 'post' });
+onMounted(() => {
   refreshDate();
   if (props.members.some(member => member.race_year !== date.value.year)) emit('season-change');
   document.addEventListener('visibilitychange', refreshDate);
@@ -141,6 +172,7 @@ onMounted(() => {
 onUnmounted(() => {
   observer?.disconnect();
   cancelAnimationFrame(frame);
+  map?.dispose();
   clearTimeout(timer);
   document.removeEventListener('visibilitychange', refreshDate);
 });
@@ -150,7 +182,18 @@ function cancelOpening() {
   openingStart = undefined;
 }
 
+function showVereina() {
+  if (!map?.vereina) return;
+  cancelOpening();
+  following.value = null;
+  center.x = map.vereina.x + 30;
+  center.y = map.vereina.y - 4;
+  zoom = Math.min(8, Math.min(1.8, width / 300) / scale() * zoom);
+  vereinaPreviewStart = performance.now();
+  redraw();
+}
 function pan(dx, dy) {
+  vereinaPreviewStart = undefined;
   cancelOpening();
   following.value = null;
   center.x = Math.max(0, Math.min(1600, center.x - dx / scale()));
@@ -165,6 +208,7 @@ function zoomBy(factor) {
   redraw();
 }
 function follow(id) {
+  vereinaPreviewStart = undefined;
   cancelOpening();
   following.value = id;
   zoom = Math.max(zoom, focusZoom);
@@ -223,9 +267,12 @@ function closeOnBackdrop(event) {
 }
 
 function showRacer(id) {
-  follow(id);
   leaderboard.value.close();
-  canvas.value.focus({ preventScroll: true });
+  if (useFlight.value) flight.value?.focus(id);
+  else {
+    follow(id);
+    canvas.value.focus({ preventScroll: true });
+  }
 }
 
 </script>
@@ -233,14 +280,26 @@ function showRacer(id) {
 <template>
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
-      <canvas ref="canvas" tabindex="0" aria-label="Rennkarte. Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen."
+      <RaceFlight v-if="useFlight" ref="flight" :active="!showMembers && !sheetOpen" :standings="standings" :route-end="routeEnd"
+        @unavailable="fallback = true">
+        <template #route-preview><RaceRoutePreview v-if="development" v-model="fullPreview" /></template>
+      </RaceFlight>
+      <canvas v-else ref="canvas" tabindex="0" aria-label="Rennkarte mit Fahrerpositionen. Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen."
         class="absolute inset-0 block size-full touch-none cursor-grab active:cursor-grabbing"
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
         @pointercancel="pointers.delete($event.pointerId)" @lostpointercapture="pointers.delete($event.pointerId)"
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
+      <div v-if="fallback" class="absolute start-4 bottom-20 flex max-w-[85%] flex-wrap items-center gap-x-3 rounded bg-panel px-3 text-xs">
+        <span role="status">3D nicht verfügbar · Illustrierte Rennkarte</span>
+        <a :href="tunnelDemo ? '?view=race&demo=tunnels' : '?view=race'" class="inline-flex min-h-11 items-center font-semibold underline">3D erneut laden</a>
+      </div>
+      <div v-if="!useFlight && development" class="race-preview">
+        <RaceRoutePreview v-model="fullPreview" />
+        <button v-if="trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
+      </div>
       <button type="button" class="race-ticker"
         aria-label="Crew Points" aria-haspopup="dialog" aria-controls="race-standings"
-        @click="leaderboard.showModal()">
+        @click="leaderboard.showModal(); sheetOpen = true">
         <span class="race-ticker-window" aria-hidden="true">
           <span v-if="standings.length" class="race-ticker-track"
             :class="{ 'race-ticker-moving': standings.length > 1 }"
@@ -257,7 +316,7 @@ function showRacer(id) {
           <span v-else class="race-ticker-entry">Keine Wertung</span>
         </span>
       </button>
-      <AppSheet id="race-standings" ref="leaderboard" class="race-standings" @click.self="closeOnBackdrop">
+      <AppSheet id="race-standings" ref="leaderboard" class="race-standings" @close="sheetOpen = false" @click.self="closeOnBackdrop">
         <template #title>Crew Points</template>
         <p class="mb-4 text-sm text-muted">Saison {{ date.year }}</p>
         <div v-if="standings.length">
@@ -298,6 +357,19 @@ function showRacer(id) {
 </template>
 
 <style scoped>
+.race-preview {
+  position: absolute;
+  inset-block-start: 1rem;
+  inset-inline-end: 1rem;
+  min-height: 2.75rem;
+  padding-inline: 0.875rem;
+  border-radius: 0.75rem;
+  background: #284b60;
+  color: #d4efff;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
 .race-ticker {
   --race-ticker-radius: 0.375rem;
   position: absolute;
