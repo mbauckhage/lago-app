@@ -12,8 +12,6 @@ const emit = defineEmits(['back', 'open', 'update:selectedTab']);
 const visibleEvents = computed(() => memberEvents(props.events, props.person.id, props.selectedTab));
 const tabGroup = useId();
 const tabs = [{ id: 'all', label: 'Alle Termine' }, { id: 'own', label: 'Eigene Termine' }];
-const categoryLabels = { core: 'core', ad_on: 'Ad on', circle: 'circle' };
-const categoryColors = { core: 'bg-red-500', ad_on: 'bg-blue-500', circle: 'bg-green-500' };
 
 function swipeTabs(direction) {
   const next = tabs[direction < 0 ? 1 : 0].id;
@@ -47,7 +45,6 @@ function navigateTabs(event, index) {
         </dl>
       </div>
     </div>
-    <p v-if="crewEnabled && person.category" class="-mt-4 mb-4 flex items-center gap-2 text-sm text-muted"><span aria-hidden="true" class="size-2.5 shrink-0 rounded-full" :class="categoryColors[person.category]"></span>{{ categoryLabels[person.category] }}</p>
     <p v-if="crewEnabled" class="-mt-4 mb-5 text-sm text-muted">Geburtstag · {{ person.birthday ? labelDate(person.birthday, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Noch nicht angegeben' }}</p>
     <p v-if="crewEnabled && person.nicknames?.length" class="-mt-4 mb-5 text-sm text-muted">Spitznamen · {{ person.nicknames.join(', ') }}</p>
     <div class="flex-1 [touch-action:pan-y_pinch-zoom]" v-horizontal-swipe="swipeTabs">
