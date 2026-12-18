@@ -282,20 +282,27 @@ const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.i
 const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
-const chatKeyboardOpen = ref(false);
+const chatKeyboardPadding = ref(null);
 watch(() => tab.value === 'Chat' && Boolean(chatEvent.value) && !fullPage.value, (open, previous, cleanup) => {
   const viewport = window.visualViewport;
   if (!open || !viewport) {
-    chatKeyboardOpen.value = false;
+    chatKeyboardPadding.value = null;
     return;
   }
-  function updateKeyboardVisibility() {
-    chatKeyboardOpen.value = viewport.scale === 1
-      && Math.max(window.innerHeight, document.documentElement.clientHeight) - viewport.height > 120;
+  function updateKeyboardPadding() {
+    const layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    const keyboardOpen = viewport.scale === 1 && layoutHeight - viewport.height > 120;
+    const shellHeight = content.value?.parentElement?.clientHeight || layoutHeight;
+    const coveredHeight = Math.max(0, shellHeight - viewport.height - viewport.offsetTop);
+    chatKeyboardPadding.value = keyboardOpen ? coveredHeight + 8 + 'px' : null;
   }
-  updateKeyboardVisibility();
-  viewport.addEventListener('resize', updateKeyboardVisibility);
-  cleanup(() => viewport.removeEventListener('resize', updateKeyboardVisibility));
+  updateKeyboardPadding();
+  viewport.addEventListener('resize', updateKeyboardPadding);
+  viewport.addEventListener('scroll', updateKeyboardPadding);
+  cleanup(() => {
+    viewport.removeEventListener('resize', updateKeyboardPadding);
+    viewport.removeEventListener('scroll', updateKeyboardPadding);
+  });
 });
 const onboardingActive = computed(() => me.value?.approved && me.value.onboarding_stage !== 'complete');
 const onboardingEligible = computed(() => ready.value && !showOpening.value && !busy.value
@@ -1008,7 +1015,10 @@ function resetCalendar() {
     </header>
 
     <main ref="content" v-horizontal-swipe="mainSwipe" class="overflow-auto overscroll-contain"
-      :style="{ transform: edgeBackOffset ? 'translateX(' + edgeBackOffset + 'px)' : undefined }"
+      :style="{
+        transform: edgeBackOffset ? 'translateX(' + edgeBackOffset + 'px)' : undefined,
+        paddingBottom: chatKeyboardPadding ?? undefined
+      }"
       :class="[
         edgeBackOffset ? 'shadow-xl' : 'motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out',
         mainSwipe && '[touch-action:pan-y_pinch-zoom]',
@@ -1222,7 +1232,7 @@ function resetCalendar() {
       </div>
     </main>
 
-    <nav v-if="me?.approved && !fullPage" :class="{ invisible: chatKeyboardOpen }" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
+    <nav v-if="me?.approved && !fullPage && chatKeyboardPadding === null" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
       <div class="mx-auto w-full max-w-[580px] page-gutter flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
