@@ -16,6 +16,7 @@ const composer = ref(null);
 const replyTo = ref(null);
 const actionsFor = ref(null);
 const reactionDialog = ref(null);
+const closePickerButton = ref(null);
 const anchor = ref(null);
 const fullPicker = ref(false);
 const emojiSearch = ref('');
@@ -58,6 +59,7 @@ let pendingRead = 0;
 let attempt;
 let press;
 let heldMessageId;
+let backdropPressed = false;
 
 function cancelPress() {
   clearTimeout(press?.timer);
@@ -82,22 +84,40 @@ function movePress(event) {
   if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 10) cancelPress();
 }
 
-function openActions(message, bubble) {
+async function openActions(message, bubble, trigger = bubble) {
+  // The browser restores this focus when the modal closes. Use a non-editable target.
+  trigger.focus({ preventScroll: true });
   const { left, right, top, bottom } = bubble.getBoundingClientRect();
   anchor.value = { left, right, top, bottom, own: message.sender_id === props.me.id };
   actionsFor.value = message.id;
-  reactionDialog.value.showModal();
+  await nextTick();
+  if (actionsFor.value === message.id && reactionDialog.value && !reactionDialog.value.open) {
+    reactionDialog.value.showModal();
+  }
 }
 
 function closeActions() {
+  backdropPressed = false;
   reactionDialog.value?.close();
   actionsFor.value = null;
   fullPicker.value = false;
   emojiSearch.value = '';
 }
 
+function recordBackdropPress(event) {
+  backdropPressed = event.target === reactionDialog.value;
+}
+
+function dismissBackdrop() {
+  if (backdropPressed) closeActions();
+}
+
 async function showFullPicker() {
-  fullPicker.value = true;
+  if (!fullPicker.value) {
+    fullPicker.value = true;
+    await nextTick();
+    closePickerButton.value?.focus({ preventScroll: true });
+  }
   if (catalogState.value === 'loading' || catalogState.value === 'ready') return;
   catalogState.value = 'loading';
   try {
@@ -254,7 +274,7 @@ onUnmounted(() => {
       <template #subtitle>{{ event.guests.length + 1 }} im Chat<span v-if="event.cancelled"> · Abgesagt</span></template>
       <button type="button" class="min-h-11 text-sm font-semibold text-on-wash" data-chat-details @click="$emit('details')">Termindetails</button>
     </PageHeader>
-    <div ref="history" class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [touch-action:pan-y_pinch-zoom] py-4 [overflow-anchor:none]" aria-label="Nachrichten" @scroll="markRead" @touchstart="event => { if (event.touches.length > 1) cancelPress(); }">
+    <div ref="history" class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [touch-action:pan-y_pinch-zoom] px-1 py-4 [overflow-anchor:none]" aria-label="Nachrichten" @scroll="markRead" @touchstart="event => { if (event.touches.length > 1) cancelPress(); }">
       <button v-if="more" class="mx-auto mb-4 block min-h-10 text-sm text-on-wash" :disabled="paging" @click="earlier">Frühere Nachrichten laden</button>
       <p v-if="!ready && !error" role="status" class="text-center text-sm text-muted">Nachrichten werden geladen…</p>
       <div v-if="ready && !messages.length" class="grid h-full place-content-center justify-items-center gap-2 text-center text-muted"><Icon name="chat" /><strong>Noch keine Nachrichten</strong><span class="text-sm">Schreib die erste Nachricht zu diesem Termin.</span></div>
@@ -265,7 +285,7 @@ onUnmounted(() => {
             <button type="button" data-no-horizontal-swipe
               class="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-panel hover:bg-white/10 focus-visible:bg-white/10"
               :aria-label="'Auf Nachricht von ' + message.name + ' reagieren'" :aria-expanded="actionsFor === message.id"
-              @click="openActions(message, $event.currentTarget.parentElement.nextElementSibling)">
+              @click="openActions(message, $event.currentTarget.parentElement.nextElementSibling, $event.currentTarget)">
               <Icon name="smile" />
             </button>
             <button type="button" data-no-horizontal-swipe class="grid size-10 place-items-center rounded-full text-muted hover:bg-white/10 focus-visible:bg-white/10"
@@ -273,7 +293,7 @@ onUnmounted(() => {
               <Icon name="reply" />
             </button>
           </div>
-          <article :data-chat-message="message.id" class="chat-bubble w-fit min-w-0 max-w-[85%] rounded-2xl px-3.5 py-2"
+          <article tabindex="-1" :data-chat-message="message.id" class="chat-bubble w-fit min-w-0 max-w-[85%] rounded-2xl px-3.5 py-2"
             :class="[
               message.sender_id === me.id ? 'rounded-br-sm bg-[#324f60]' : 'rounded-bl-sm bg-panel',
               actionsFor === message.id && 'ring-2 ring-brand',
@@ -319,8 +339,8 @@ onUnmounted(() => {
     <Teleport to="body">
       <dialog ref="reactionDialog" aria-label="Auf Nachricht reagieren"
         class="chat-reaction-dialog fixed m-0 max-w-[calc(100%-1rem)] overflow-y-auto rounded-2xl border border-line bg-panel p-0 text-ink shadow-xl"
-        :style="pickerPosition" @pointerdown.self="closeActions" @cancel.prevent="closeActions">
-        <div v-if="selectedMessage" class="p-2">
+        :style="pickerPosition" @pointerdown="recordBackdropPress" @click.self="dismissBackdrop" @cancel.prevent="closeActions">
+        <div v-if="selectedMessage" tabindex="-1" autofocus class="p-2 outline-none">
           <template v-if="!fullPicker">
             <div class="flex items-center justify-between gap-0.5" role="group" aria-label="Emoji auswählen">
               <button v-for="(label, emoji) in chatReactions" :key="emoji" type="button"
@@ -335,7 +355,7 @@ onUnmounted(() => {
             <div class="flex items-center gap-2 pb-2">
               <input v-model="emojiSearch" type="search" aria-label="Emoji suchen" placeholder="Emoji suchen…"
                 class="min-w-0 flex-1 rounded-xl bg-black/20 px-3 py-2 text-base" />
-              <button type="button" class="grid size-10 shrink-0 place-items-center rounded-full hover:bg-white/10"
+              <button ref="closePickerButton" type="button" class="grid size-10 shrink-0 place-items-center rounded-full hover:bg-white/10"
                 aria-label="Schliessen" @click="closeActions"><Icon name="close" /></button>
             </div>
             <p v-if="catalogState === 'loading'" role="status" class="px-3 py-2 text-sm">Emojis werden geladen…</p>
