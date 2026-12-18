@@ -1,6 +1,7 @@
 <script setup>
 import vHorizontalSwipe from './horizontal-swipe.js';
 import { memberColor } from './member-color.js';
+import { calendarMonth, overviewEvents } from './overview-events.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { readPhoto } from './photos.js';
@@ -109,6 +110,7 @@ const events = computed(() => confirmedEvents.value.map(event => {
   const change = pendingEventChanges.get(event.id);
   return change ? applyEventChange(event, change) : event;
 }));
+const upcomingEvents = computed(() => overviewEvents(events.value, Date.now()));
 const detailEventId = ref(null);
 const detailEvent = computed(() => events.value.find(event => event.id === detailEventId.value));
 const detailHeading = ref(null);
@@ -363,15 +365,12 @@ const birthdayEvents = computed(() => (crewEnabled.value ? members.value : []).f
   if (monthDay === '02-29' && !month.value.isInLeapYear) date = `${month.value.toFormat('yyyy')}-02-28`;
   return [{ id: `birthday-${person.id}`, title: `Geburtstag · ${person.name}`, date, time: '00:00', birthday: true, member: person }];
 }));
-const monthEvents = computed(() => [...events.value.filter(event => event.date.startsWith(month.value.toFormat('yyyy-MM'))), ...birthdayEvents.value]
-  .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)));
-const visibleDays = computed(() => Array.from({ length: month.value.daysInMonth }, (_, i) => {
-  const date = month.value.set({ day: i + 1 }).toISODate();
-  return { date, number: i + 1, events: monthEvents.value.filter(event => event.date === date) };
-}));
-const calendarEvents = computed(() => day.value ? monthEvents.value.filter(event => event.date === day.value) : monthEvents.value);
+const calendar = computed(() => calendarMonth(events.value, birthdayEvents.value, month.value));
+const visibleDays = computed(() => calendar.value.days);
+const calendarEvents = computed(() => calendar.value.agenda(day.value));
 const labelDate = (date, options = { weekday: 'short', day: 'numeric', month: 'short' }) =>
-  DateTime.fromISO(date, { zone }).setLocale(locale).toLocaleString(options);
+  DateTime.fromISO(date, { zone }).setLocale(locale).toLocaleString(
+    options.day && date.slice(0, 4) !== currentDate.value.slice(0, 4) ? { year: 'numeric', ...options } : options);
 
 let noticeTimer;
 function announce(message) {
@@ -446,11 +445,13 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
       } else retry = setTimeout(refresh, 3000);
     }
   }
-  const stopFinishWatch = watch(confirmedEvents, (rows, previous, onCleanup) => {
-    const nextFinish = rows.reduce((next, event) => event.finished || event.cancelled
-      ? next : Math.min(next, event.finishesAt), Infinity);
-    if (!Number.isFinite(nextFinish)) return;
-    const delay = Math.min(Math.max(nextFinish - Date.now(), 1000), 2147483647);
+  const stopScheduleWatch = watch(confirmedEvents, (rows, previous, onCleanup) => {
+    const now = Date.now();
+    const nextChange = rows.reduce((next, event) => event.finished ? next : Math.min(
+      next, event.finishesAt, event.startsAt > now ? event.startsAt : Infinity
+    ), Infinity);
+    if (!Number.isFinite(nextChange)) return;
+    const delay = Math.min(Math.max(nextChange - now, 1000), 2147483647);
     const timer = setTimeout(refresh, delay);
     onCleanup(() => clearTimeout(timer));
   }, { immediate: true });
@@ -469,7 +470,7 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
     pendingEventChanges.clear();
     eventWrites.clear();
     source.close();
-    stopFinishWatch();
+    stopScheduleWatch();
     clearTimeout(retry);
     document.removeEventListener('visibilitychange', resume);
     window.removeEventListener('online', resume);
@@ -1001,8 +1002,8 @@ function resetCalendar() {
           <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
         </template>
         <template v-else-if="tab === 'Feed'">
-          <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
-          <EventCard v-for="event in events" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :label-date="labelDate"
+          <p v-if="!upcomingEvents.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Keine laufenden oder kommenden Termine.</p>
+          <EventCard v-for="event in upcomingEvents" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :label-date="labelDate"
             @open="openEventDetails" @respond="rsvp" @profile="showHost" />
         </template>
 

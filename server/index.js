@@ -337,7 +337,7 @@ app.get('/api/events', async req => {
     const end = ends_at && DateTime.fromJSDate(ends_at, { zone });
     const rsvp = rsvp_deadline && DateTime.fromJSDate(rsvp_deadline, { zone });
     return {
-      ...event, host_id, finishesAt: (end ?? start).toMillis(), date: start.toISODate(), time: start.toFormat('HH:mm'),
+      ...event, host_id, startsAt: start.toMillis(), finishesAt: (end ?? start).toMillis(), date: start.toISODate(), time: start.toFormat('HH:mm'),
       endDate: end?.toISODate(), endTime: end?.toFormat('HH:mm'), rsvpDeadline: rsvp?.toFormat("yyyy-MM-dd'T'HH:mm") ?? null,
       ...(event.mine ? { people, groups: active_groups, attendance, attendanceEnd: end?.toISO() } : {})
     };
