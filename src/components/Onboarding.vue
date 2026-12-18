@@ -17,10 +17,11 @@ const props = defineProps({
 const emit = defineEmits(['account', 'stage', 'navigate', 'signout']);
 const dialog = ref(null);
 const photo = ref(null);
+const photoActions = ref(null);
 const home = ref(null);
 const name = ref(props.account.name);
 const birthday = ref(props.account.birthday || '');
-const nicknames = ref((props.account.nicknames || []).join('\n'));
+const nicknames = ref((props.account.nicknames || []).join(', '));
 const problem = ref('');
 const pending = ref(false);
 const step = ref(0);
@@ -64,7 +65,9 @@ async function saveProfile() {
     const data = { name: name.value.trim() };
     if (props.account.crewEnabled) {
       data.birthday = birthday.value;
-      data.nicknames = nicknames.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+      if (nicknames.value.trim() !== (props.account.nicknames || []).join(', ')) {
+        data.nicknames = nicknames.value.split(',').map(value => value.trim()).filter(Boolean);
+      }
     }
     const updated = await props.api('/me', 'PATCH', data);
     emit('account', updated);
@@ -102,27 +105,28 @@ async function finish() {
     <template v-if="!inTour">
       <p class="mb-1 text-xs font-bold uppercase tracking-wider text-muted">Willkommen bei Lago</p>
       <h2 id="onboarding-title" class="text-[23px] font-bold tracking-[-.03em]">Richte dein Profil ein</h2>
-      <p class="mt-2 text-sm text-muted">Dein Anzeigename ist für andere Mitglieder sichtbar. Alle Angaben kannst du später in den Profileinstellungen ändern.</p>
+      <p class="mt-2 text-sm text-muted">Alle Angaben kannst du später in den Profileinstellungen ändern.</p>
       <form class="mt-4" @submit.prevent="saveProfile">
-        <div class="mb-4 flex items-center gap-3">
+        <div class="mb-4 flex items-center gap-4">
           <button type="button" class="rounded-full" aria-label="Profilfoto auswählen" :disabled="pending" @click="photo?.choosePhoto()">
             <AppAvatar :name="name" :photo="account.photo" large />
           </button>
-          <span class="text-sm">Profilfoto hinzufügen <span class="text-muted">(optional)</span></span>
+          <div class="min-w-0">
+            <span class="text-sm">Profilfoto hinzufügen</span>
+            <div ref="photoActions" class="-ms-[15px] flex flex-wrap"></div>
+          </div>
         </div>
-        <ProfilePhoto ref="photo" :photo="account.photo" :account-id="account.id" :save="savePhoto" />
+        <ProfilePhoto ref="photo" :photo="account.photo" :account-id="account.id" :save="savePhoto" :action-target="photoActions" />
         <FormField>Anzeigename
           <input v-model="name" maxlength="35" required :disabled="pending" autocomplete="nickname">
         </FormField>
         <template v-if="account.crewEnabled">
           <FormField>Geburtstag (optional)
-            <input v-model="birthday" type="date" autocomplete="bday" :max="DateTime.now().setZone('Europe/Zurich').toISODate()" :disabled="pending">
+            <input v-model="birthday" type="date" autocomplete="bday" :class="{ 'birthday-date-hint': !birthday }" :max="DateTime.now().setZone('Europe/Zurich').toISODate()" :disabled="pending">
           </FormField>
-          <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
           <FormField>Spitznamen (optional)
-            <textarea v-model="nicknames" rows="3" maxlength="740" placeholder="Ein Spitzname pro Zeile" :disabled="pending"></textarea>
+            <input v-model="nicknames" type="text" maxlength="738" placeholder="Mehrere Spitznamen mit Komma trennen" :disabled="pending">
           </FormField>
-          <p class="text-sm text-muted">Deine Adresse ist optional und wird auf den Karten deiner Crews angezeigt.</p>
           <CrewHome ref="home" :api="api" />
         </template>
         <p v-if="problem || appError" role="alert" class="my-3 text-sm text-danger">{{ problem || appError }}</p>

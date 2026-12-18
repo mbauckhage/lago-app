@@ -908,16 +908,16 @@ async function saveProfileField(field, input) {
   const checkbox = input.type === 'checkbox';
   const value = checkbox ? input.checked : input.value.trim();
   if (profilePending.value.has(field)) return;
-  const previous = field === 'nicknames' ? (me.value.nicknames || []).join('\n') : (me.value[field] ?? '');
+  const previous = field === 'nicknames' ? (me.value.nicknames || []).join(', ') : (me.value[field] ?? '');
   if (value === previous) {
     if (!checkbox) input.value = value;
     return;
   }
   profileError.value = '';
   try {
-    const submitted = field === 'nicknames' ? value.split(/\r?\n/).map(name => name.trim()).filter(Boolean) : value;
+    const submitted = field === 'nicknames' ? value.split(',').map(name => name.trim()).filter(Boolean) : value;
     const saved = await patchProfile(field, submitted);
-    if (!checkbox && saved !== undefined) input.value = field === 'nicknames' ? saved.join('\n') : (saved ?? '');
+    if (!checkbox && saved !== undefined) input.value = field === 'nicknames' ? saved.join(', ') : (saved ?? '');
     announce('Änderung gespeichert');
   } catch (err) {
     if (checkbox && me.value) input.checked = me.value[field];
@@ -1167,12 +1167,11 @@ function resetCalendar() {
             <template v-if="crewEnabled">
               <FormField>Geburtstag
                 <input type="date" autocomplete="bday" class="box-border max-w-full appearance-none" :max="today().toISODate()" :value="me.birthday || ''"
-                  :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
+                  :class="{ 'birthday-date-hint': !me.birthday }" :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
               </FormField>
-              <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
               <FormField>Spitznamen
-                <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
-                  :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
+                <input type="text" maxlength="738" :value="(me.nicknames || []).join(', ')" placeholder="Mehrere Spitznamen mit Komma trennen"
+                  :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)" @keydown.enter.prevent="$event.currentTarget.blur()">
               </FormField>
               <CrewHome :key="me.id" :api="api" />
             </template>

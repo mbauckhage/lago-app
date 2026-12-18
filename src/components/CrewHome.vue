@@ -45,14 +45,13 @@ defineExpose({ get pending() { return saving.value; } });
 </script>
 
 <template>
-  <section class="my-5 grid gap-3" aria-label="Zuhause auf allen Crewkarten">
-    <h3 class="font-semibold">Zuhause auf allen Crewkarten</h3>
+  <section class="my-5 grid gap-3" aria-label="Adresse">
     <template v-if="home">
       <div v-if="home.address" class="flex items-center justify-between gap-3 text-sm">
         <span>{{ home.address }}</span>
         <button type="button" :disabled="saving" class="min-h-11 underline" @click="update('PUT', { addressId: null })">Entfernen</button>
       </div>
-      <FormField>{{ home.address ? 'Adresse ändern' : 'Schweizer Adresse suchen' }}
+      <FormField>{{ home.address ? 'Adresse ändern' : 'Adresse' }}
         <input v-model="query" type="search" maxlength="120" :disabled="saving" placeholder="Strasse, Hausnummer, Ort">
       </FormField>
       <p v-if="searching" role="status" class="text-sm">Suche läuft …</p>
