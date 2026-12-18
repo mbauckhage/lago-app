@@ -308,10 +308,10 @@ export function vehicles(course, field, groups,road) {
         const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(forward,up,lateral));
         const bed=bore?row.boreFloor+.012:(row.left+row.right)/2+lane*bank;
         base(row.x+lane*lateral.x,bed,row.z+lane*lateral.z,0,1,rotation);
-        part('box',0,.00027,0,carLength,.00061,.00174,color);
-        part('box',-.00022,.00088,0,.00212,carHeight-.00088,.00154,'#314655');
-        for(const axle of [-.00132,.00132]) for(const side of [-1,1])
-          part('box',axle,0,side*(carWidth-.00022)/2,.00062,.00062,.00022,'#1b262d');
+        part('box',0,.00029,0,carLength,.00066,.00188,color);
+        part('box',-.00025,.00095,0,.00237,carHeight-.00095,.00166,'#314655');
+        for(const axle of [-.00148,.00148]) for(const side of [-1,1])
+          part('box',axle,0,side*(carWidth-.00024)/2,.00068,.00068,.00024,'#1b262d');
       });
       continue;
     }

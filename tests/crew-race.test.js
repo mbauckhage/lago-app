@@ -98,6 +98,31 @@ test('a racer at zero progress is a small boat at the waterline and can be focus
   assert.equal(group.progress,0);
 });
 
+test('a crew tied at zero gets a moving, visible boat pass without revealing unearned track',()=>{
+  const c=createRaceCourse(true),field={height:()=>1,at:(x,z)=>Math.sqrt((radius+1)**2-x*x-z*z)-radius};
+  const net=courseTunnels(c,field),rail=cameraRail(c,field.at,[],net);
+  const position=boatPosition(c,field,0),anchor=new Vector3(position.x,position.y+.003,position.z);
+  const g={position,anchor,progress:0,riders:[{id:1},{id:2}]};
+  for(const aspect of [.5,1.8]) {
+    const timing=rail.timing(aspect,[g]),plan=makeFlightPlan([g],timing),fly=flightCamera(rail,field,anchor);
+    const course=plan.shots.find(s=>s.kind==='course'),cam=new PerspectiveCamera(flightFov,aspect,.0025,2000);
+    let seen=0,last;
+    for(let t=course.start;t<course.start+course.duration;t+=.04) {
+      const shot=flightAt(plan,t),q=fly(shot,null);
+      assert.equal(shot.progress,0);
+      assert.equal(shot.stop,g);
+      cam.position.copy(q.eye);cam.up.copy(q.anchor).add(new Vector3(0,radius,0)).normalize();
+      cam.lookAt(q.look);cam.updateMatrixWorld();
+      const v=anchor.clone().project(cam);
+      if(Math.abs(v.x)<.85&&Math.abs(v.y)<.85&&v.z>0&&v.z<1&&q.eye.distanceTo(anchor)<.13) seen+=.04;
+      if(last) assert.ok(q.eye.distanceTo(last)>.0001,'do not stop beside a zero-point group');
+      last=q.eye;
+    }
+    assert.ok(seen>2,`only ${seen}s of moving boat framing at aspect ${aspect}`);
+    assert.equal(plan.end,0);
+  }
+});
+
 test('street cars keep metre dimensions and stagger in one lane at every view scale, including over Seedamm',()=>{
   const c=createRaceCourse(true),field={at:()=>0,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field),road=raceRoad(c,field,net);
   const [a,b]=c.seedamm.spans[0];
@@ -303,7 +328,15 @@ test('a slowed pass on the Mauensee bend follows the road and frames the vehicle
       streak=forward?streak+.05:0;
       best=Math.max(best,streak);
     }
-    assert.ok(best>=1,`only ${best.toFixed(2)} seconds of close car framing at ${w}px`);
+    assert.ok(best>=3,`only ${best.toFixed(2)} seconds of close car framing at ${w}px`);
+    const km=rail.distanceAt(progress);
+    const rate=d=>{
+      const t=timing.timeAt(rail.progressAtDistance(km+d));
+      return (timing.distanceAt(timing.progressAt(t+.02))-timing.distanceAt(timing.progressAt(t-.02)))/.04;
+    };
+    const speeds=[-5,-2,-.4,-.08].map(rate);
+    assert.ok(speeds.every((v,i)=>!i||v<speeds[i-1]*.6),`progressive braking: ${speeds}`);
+    assert.ok(rate(0)>.019&&rate(0)<.030&&rate(.4)>rate(.08)*3,'roll past the member, then regain speed');
     assert.ok(framed(riderCamera(rail,field,g)));
   }
 });
@@ -343,7 +376,7 @@ test('road and rail tunnel passes slow while the riders are framed, including on
         streak.set(group,length);best.set(group,Math.max(length,best.get(group)??0));
       }
     }
-    for(const group of groups) assert.ok(best.get(group)>.7,`${group.position.bore.name} at ${group.progress}: only ${best.get(group)} seconds framed at aspect ${aspect}`);
+    for(const group of groups) assert.ok(best.get(group)>1.5,`${group.position.bore.name} at ${group.progress}: only ${best.get(group)} seconds framed at aspect ${aspect}`);
   }
 });
 
@@ -476,7 +509,7 @@ test('overlapping rider passes neither hover nor rise and dive again between nea
     if(slow) {
       assert.ok(pass.dip>.999);
       const next=flightAt(plan,t+.01),speed=(timing.distanceAt(next.progress)-timing.distanceAt(p))/.01;
-      assert.ok(speed>.026 && speed<.43,`steady forward low pass, not stacked slowdowns: ${speed}`);
+      assert.ok(speed>.020 && speed<.32,`steady forward low pass, not stacked slowdowns: ${speed}`);
     }
   }
   assert.equal(passes,1,'nearby members share one uninterrupted slow pass');

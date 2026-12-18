@@ -49,7 +49,7 @@ export function flightCamera(rail,field,home) {
   }
   const start=road(0), inset=start.eye.clone().sub(start.look), startAz=az(inset);
   function drift(pose,shot,seconds) {
-    const {timing}=shot,s=timing.timeAt(shot.progress);
+    const {timing}=shot,s=timing.timeAt(shot.cameraProgress);
     const a=Math.max(0,s-.02),b=Math.min(timing.timeAt(1),s+.02);
     const from=road(timing.progressAt(a),timing),to=road(timing.progressAt(b),timing);
     for(const key of ['eye','look','anchor']) pose[key].addScaledVector(to[key].sub(from[key]),seconds/(b-a));
@@ -66,15 +66,15 @@ export function flightCamera(rail,field,home) {
   return (shot,overview)=>{
     if(shot.kind==='orbit') return entry(shot.t);
     if(shot.kind==='arrival') {
-      const pose=between(entry(1),road(0,shot.timing),ease(shot.t),field);
+      const pose=between(entry(1),road(0,shot.timing),ease(shot.t),field,.034);
       return drift(pose,shot,(shot.t-1)*shot.t**3*shot.duration);
     }
     if(shot.kind==='pullback') {
-      const pose=between(road(shot.progress,shot.timing),overview,ease(shot.t),field,.034);
+      const pose=between(road(shot.cameraProgress,shot.timing),overview,ease(shot.t),field,.034);
       return drift(pose,shot,shot.t*(1-shot.t)**3*shot.duration);
     }
     if(shot.kind==='overview') return overview;
-    return road(shot.progress,shot.timing);
+    return road(shot.cameraProgress,shot.timing);
   };
 }
 

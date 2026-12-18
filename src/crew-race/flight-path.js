@@ -205,8 +205,8 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
     const times=[0], weights=[], names=[];
     const occupied=groups.map(group=>{
       const km=distanceAt(group.progress),vehicle=group.position??centre(group.progress);
-      const close=roadLeg(course,group.progress)&&!vehicle.bore?1:0;
-      const point=[vehicle.x,vehicle.y+(close?.002:vehicle.bore?.kind==='rail'?.16:.08),vehicle.z];
+      const close=(group.progress<course.waterEnd||roadLeg(course,group.progress))&&!vehicle.bore?1:0;
+      const point=group.anchor?.toArray()??[vehicle.x,vehicle.y+(close?.002:vehicle.bore?.kind==='rail'?.16:.08),vehicle.z];
       let best=km,cost=Infinity;
       const cover=group.position?.bore?group.position.ground-group.position.y:0;
       for(let i=0;i<=24;i++) {
@@ -220,21 +220,21 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
     });
     function passAt(p) {
       const km=lookup(distance,p);
-      let gap=Infinity,stop,cover=0,close=0,streetSlow=0;
+      let gap=Infinity,stop,cover=0,close=0,vehicleSlow=0;
       for(const entry of occupied) {
         const d=Math.abs(entry.km-km);
         if(d<gap) {gap=d;stop=entry.group;}
         cover=Math.max(cover,entry.cover*(1-ease(clamp((d-.7)/3,0,1))));
         if(entry.close) {
           close=Math.max(close,1-ease(clamp((d-.045)/3.2,0,1)));
-          streetSlow=Math.max(streetSlow,1-ease(clamp((d-.058)/.27,0,1)));
+          vehicleSlow=Math.max(vehicleSlow,1-ease(clamp((d-.075)/.40,0,1)));
         }
       }
       let blend=0;
       for(const entry of occupied) blend+=Math.exp((gap-Math.abs(entry.km-km))/2);
       const smooth=occupied.length?Math.max(0,gap-2*Math.log(blend)):Infinity;
-      const dip=1-ease(clamp((smooth-1)/22,0,1)),slow=1-ease(clamp((smooth-.35)/3.2,0,1));
-      return {dip,slow,cover,close,streetSlow,gap:smooth,stop:gap<3?stop:undefined};
+      const dip=1-ease(clamp((smooth-1)/22,0,1)),slow=1-ease(clamp((smooth-.50)/5,0,1));
+      return {dip,slow,cover,close,vehicleSlow,gap:smooth,stop:gap<3?stop:undefined};
     }
     for(let i=0;i<samples;i++) {
       let strength=0,name=null;
@@ -256,13 +256,13 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
     let prevYaw=yawAt(0);
     for(let i=1;i<=samples;i++) {
       const p=(i-.5)/samples,km=(distance[i-1]+distance[i])/2;
-      const {gap:memberGap,slow,streetSlow}=passAt(p);
+      const {gap:memberGap,slow,vehicleSlow}=passAt(p);
       const gap=Math.min(km,length-km,memberGap);
       const express=mix(cruise,11,ease(clamp((gap-10)/30,0,1)));
       const scenic=mix(express,cruise*.77,(weights[i-1]+weights[i])/2);
       const yaw=yawAt(i/samples);
       const kmStep=distance[i]-distance[i-1];
-      speeds.push(Math.min(.39*kmStep/Math.max(.000001,Math.abs(angleDelta(prevYaw,yaw))),mix(mix(scenic,.32,slow),.055,streetSlow)));
+      speeds.push(Math.min(.39*kmStep/Math.max(.000001,Math.abs(angleDelta(prevYaw,yaw))),mix(mix(scenic,.19,slow),.024,vehicleSlow)));
       prevYaw=yaw;
     }
     // Brake before a bend and ease back up to cruise after it. This also
@@ -274,7 +274,7 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
     for(let i=0;i<samples;i++) {
       times.push(times[i]+(distance[i+1]-distance[i])/speeds[i]);
     }
-    return {...clockTable(times),passAt,distanceAt,
+    return {...clockTable(times),passAt,distanceAt,progressAtDistance,
       landmarkAt(p){const i=wrap(Math.round(p*samples),samples);return weights[i]>.025?names[i]:null;}};
   }
   return {pose,timing,distanceAt,progressAtDistance,length,isStreet:p=>roadLeg(course,p)};
@@ -290,18 +290,22 @@ export function makeFlightPlan(groups, timing, end=groups.at(-1)?.progress??0) {
   }
   add('orbit', 6.2, 0);
   add('arrival', 4.2, 0);
-  if(end>0) add('course',timing.timeAt(end),end);
+  // The zero-point boat is berthed just off the quay. Let the camera pass it
+  // on the same clock even when no part of the race has been revealed yet.
+  const cameraEnd=groups.length?Math.max(end,timing.progressAtDistance(.065)):end;
+  if(cameraEnd>0) add('course',timing.timeAt(cameraEnd),end);
   add('pullback',8,end);
-  return { shots, duration: clock, timing,end };
+  return { shots, duration: clock, timing,end,cameraEnd };
 }
 
 export function flightAt(plan, seconds) {
   const shot = plan.shots.find(s => seconds < s.start + s.duration);
   if (!shot) return { kind: 'overview', progress: plan.end, t: 1 };
   const t = clamp((seconds - shot.start) / shot.duration, 0, 1);
-  const progress=shot.kind==='course' ? plan.timing.progressAt(t*shot.duration) : shot.to;
-  const {dip,stop}=plan.timing.passAt(progress),rider=shot.kind==='course'?stop:undefined;
-  return {kind:rider?'rider':shot.kind,progress,t,stop:rider,dip,timing:plan.timing,duration:shot.duration};
+  const cameraProgress=shot.kind==='course'?plan.timing.progressAt(t*shot.duration):shot.kind==='pullback'?plan.cameraEnd:shot.to;
+  const progress=Math.min(cameraProgress,plan.end);
+  const {dip,stop}=plan.timing.passAt(cameraProgress),rider=shot.kind==='course'?stop:undefined;
+  return {kind:rider?'rider':shot.kind,progress,cameraProgress,t,stop:rider,dip,timing:plan.timing,duration:shot.duration};
 }
 
 // A live score update must not send an in-progress flight back to orbit.
@@ -309,5 +313,5 @@ export function retimeFlight(old, plan) {
   if(old.progress>plan.end) return plan.shots.at(-1).start;
   const kind=old.kind==='rider'?'course':old.kind,shot=plan.shots.find(s=>s.kind===kind);
   if(!shot) return plan.shots.at(-1).start;
-  return shot.start+(kind==='course'?plan.timing.timeAt(old.progress):old.t*shot.duration);
+  return shot.start+(kind==='course'?plan.timing.timeAt(Math.min(old.cameraProgress??old.progress,plan.cameraEnd)):old.t*shot.duration);
 }

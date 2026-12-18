@@ -1,7 +1,7 @@
 import {clamp,ease,mix} from './geodesy.js';
 
 // Dimensions in kilometres in the scene, metres in source data.
-export const kerb=.00018,carLength=.0042,carWidth=.00186,carHeight=.00148;
+export const kerb=.00018,carLength=.0047,carWidth=.002,carHeight=.0016;
 export const roadLeg=(course,p)=>p>=course.waterEnd&&(p<course.railStart||p>course.railEnd);
 const roadClasses={motorway:14,trunk:9,primary:7,secondary:6.5,tertiary:6,residential:5.5,living_street:4.5};
 export function mappedStreetMetres({width,lanes,class:kind}) {
