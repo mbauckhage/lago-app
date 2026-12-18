@@ -66,16 +66,13 @@ export function raceDemo() {
         }
         const rows = members();
         const profile={...rows[0],homeAddress:homes[0].homeAddress??demoHomes[0]?.address??'',homeVisible:homes[0].homeVisible,crewEnabled:true,admin:false,calendar_prompt_seen:true,push_updates:false};
-        const homeSettings = () => ({
-          address: profile.homeAddress, revision: 'demo',
-          groups: [{ ...group, shared: profile.homeVisible }]
-        });
+        const homeSettings = () => ({ address: profile.homeAddress });
         const data = {
           '/me/home': homeSettings(),
           '/me': profile,
           '/me/groups': [group], '/members': rows, '/events': [], '/push': { endpoints: [] }
         };
-        if(['PATCH','PUT'].includes(req.method)&&path==='/me/home') {
+        if(req.method==='PUT'&&path==='/me/home') {
           let raw='';
           for await(const chunk of req) raw+=chunk;
           let body;
@@ -87,12 +84,9 @@ export function raceDemo() {
           if(Object.hasOwn(body,'addressId')) {
             const row=homes[0];
             Object.assign(row,home?{homeAddress:home.address,home_egid:home.egid,home_lat:home.lat,home_lon:home.lon,home_footprint:home.footprint??null}:{homeAddress:'',home_egid:null,home_lat:null,home_lon:null,home_footprint:null,homeVisible:false});
-            if(home) row.homeVisible=false;
+            if(home) row.homeVisible=true;
             profile.homeAddress=row.homeAddress;
             profile.homeVisible=row.homeVisible;
-          }
-          if(typeof body.shared==='boolean'&&homes[0].home_egid) {
-            homes[0].homeVisible=body.shared;profile.homeVisible=body.shared;
           }
           res.setHeader('Content-Type','application/json');res.end(JSON.stringify(homeSettings()));return;
         }

@@ -55,7 +55,7 @@ BEGIN
 END;
 $$;
 
--- Consent belongs to a membership and a specific saved address revision.
+-- Older addresses retain their per-membership permissions.
 CREATE TABLE IF NOT EXISTS member_homes (
   member_id integer PRIMARY KEY REFERENCES members ON DELETE CASCADE,
   revision uuid NOT NULL,
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS member_homes (
   lon double precision NOT NULL,
   footprint jsonb
 );
+ALTER TABLE member_homes ADD COLUMN IF NOT EXISTS all_crews boolean NOT NULL DEFAULT false;
 ALTER TABLE group_members ADD COLUMN IF NOT EXISTS shared_home_revision uuid;
 
 CREATE TABLE IF NOT EXISTS events (
