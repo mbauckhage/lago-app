@@ -12,8 +12,8 @@ export function unpackWeather(kind,data) {
   if(kind==='forecast') {
     if(!Number.isFinite(data.issuedAt)||!Number.isFinite(data.start)||!Number.isInteger(data.hours)||data.hours<2||data.hours>8)
       throw new Error('Ungültiger Prognosezeitraum');
-    const {values,...meta}=data;
-    return {...meta,bytes:decode(values,data.hours*meteoGrid.width*meteoGrid.height*forecastFields.length)};
+    const {values,fogTops,...meta}=data,count=data.hours*meteoGrid.width*meteoGrid.height;
+    return {...meta,bytes:decode(values,count*forecastFields.length),fogTops:fogTops==null?null:decode(fogTops,count)};
   }
   const unpack=l=>{
     if(!l) return null;

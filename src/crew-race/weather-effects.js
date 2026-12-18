@@ -1,10 +1,13 @@
 import * as T from 'three';
 import { meteoGrid,MINUTE } from '../../shared/race-weather.js';
 import { clamp,ease,geographic,surfacePoint } from './geodesy.js';
-import { cloudBase,cloudField,cloudGrid,cloudVisibility } from './cloud-field.js';
+import { cloudBase,cloudField,cloudGrid,cloudVisibility,fogImmersion,fogLayer } from './cloud-field.js';
+import { townTerrainWeight } from './rapperswil-data.js';
+import { reliefScale } from './earth-atlas.js';
 
 const g=meteoGrid, span=[(g.width-1)*g.dx,(g.height-1)*g.dy];
 const cellCount=g.width*g.height;
+const verticalScale=(lon,lat)=>1+(reliefScale*1000-1)*(1-townTerrainWeight(lon,lat));
 const cloudTexture=(bytes,grid)=>{
   const t=new T.DataTexture(bytes,grid.width,grid.height,T.RGBAFormat);
   t.minFilter=t.magFilter=T.LinearFilter;t.needsUpdate=true;return t;
@@ -21,13 +24,15 @@ export function weatherEffects(scene,field,feed,small,sun) {
   const U={localCloud:{value:cloud},localWet:{value:effect},wxRect:{value:new T.Vector4(g.west,g.south,...span)},
     cloudRect:{value:new T.Vector4(cloudGrid.west,cloudGrid.south,(cloudGrid.width-1)*g.dx,(cloudGrid.height-1)*g.dy)},
     cloudSun:sun,wxLight:{value:1},wxTime:{value:0},wxOpacity:{value:1}};
+  const fogNodes=[],fogHeights=new Float32Array(cellCount).fill(NaN);
   const geometry=(level)=>{
     const grid=level===0?g:cloudGrid,stride=small?2:1,cols=Math.ceil((grid.width-1)/stride)+1,rows=Math.ceil((grid.height-1)/stride)+1;
     const pos=[],uv=[],indices=[];
     for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) {
       const i=Math.min(grid.width-1,x*stride),j=Math.min(grid.height-1,y*stride);
       const lon=grid.west+i*g.dx,lat=grid.south+j*g.dy;
-      pos.push(...surfacePoint(lon,lat,cloudBase(level,field.height(lon,lat),lon,lat)));uv.push(i/(grid.width-1),j/(grid.height-1));
+      if(level===0) fogNodes.push({i,j,lon,lat});
+      pos.push(...surfacePoint(lon,lat,level===0?0:cloudBase(level,field.height(lon,lat),lon,lat)));uv.push(i/(grid.width-1),j/(grid.height-1));
       const a=y*cols+x;
       if(x+1<cols && y+1<rows) indices.push(a,a+1,a+cols,a+1,a+cols+1,a+cols);
     }
@@ -36,7 +41,7 @@ export function weatherEffects(scene,field,feed,small,sun) {
   };
   const layers=[],present=[false,false,false];
   for(let level=0;level<3;level++) {
-    const mat=new T.ShaderMaterial({name:'AtlasCloudDeck',uniforms:U,side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
+    const mat=new T.ShaderMaterial({name:level===0?'AtlasFogDeck':'AtlasCloudDeck',uniforms:U,side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
       vertexShader:`varying vec2 chart;varying vec3 wp;void main(){chart=uv;wp=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader:`uniform sampler2D localCloud,localWet;uniform vec3 cloudSun;uniform float wxLight,wxTime,wxOpacity;varying vec2 chart;varying vec3 wp;${noiseGL}
         void main(){
@@ -46,6 +51,7 @@ export function weatherEffects(scene,field,feed,small,sun) {
           vec2 p=chart*${level===2?'vec2(32.,53.)':'vec2(53.,36.)'}+vec2(wxTime*.0014,-wxTime*.0008)+${level.toFixed(1)}*13.;
           p+=vec2(noise(p*.43),noise(p*.43+19.))*1.6;
           float n=billow(p),volume=smoothstep(.86-cover*.52,1.01-cover*.40,n);
+          ${level===0?'float ripple=noise(wp.xz*2.4+vec2(wxTime*.001,0.));volume=mix(volume,volume*(.68+.32*ripple),1.-smoothstep(8.,25.,distance(cameraPosition,wp)));':''}
           float near=smoothstep(.045,.65,distance(cameraPosition,wp));
           vec2 edge=min(chart,1.-chart)*vec2(60.,38.);
           float facing=abs(dot(normalize(cameraPosition-wp),normalize(wp+vec3(0.,6371.,0.))));
@@ -106,14 +112,33 @@ export function weatherEffects(scene,field,feed,small,sun) {
   const flakes=new T.Points(sheetGeometry(particleBase),dotMat);flakes.frustumCulled=false;scene.add(flakes);
   let revision=-1,bucket=-1,localKey='',fieldCount=0;
   function paint(now) {
-    present.fill(false);visual.clear();
+    present.fill(false);visual.clear();let fogChanged=false;
     for(let j=0;j<g.height;j++) for(let i=0;i<g.width;i++) {
       const lon=g.west+i*g.dx,lat=g.south+j*g.dy,s=feed.sample(lon,lat,now),k=(j*g.width+i)*4;
       visual.write(i,j,s,s?.low==null && s?.mid==null && s?.high==null && field.country(lon,lat)==='Schweiz');
       effectBytes[k]=Math.round(255*(s?.rain||(!s?.snow?s?.intensity:0)||0));
       effectBytes[k+1]=Math.round(255*(s?.snow??0));effectBytes[k+2]=Math.round(255*(s?.hail??0));
-      effectBytes[k+3]=s?.fog?255:s?.stratus?105:0;
-      present[0]||=effectBytes[k+3]>3;present[1]||=s?.low>.015;present[2]||=s?.mid>.015;
+      effectBytes[k+3]=s?.fog?255:s?.stratus?220:0;
+      const top=effectBytes[k+3]?Math.fround(fogLayer(s,field.height(lon,lat),verticalScale(lon,lat)).top):NaN;
+      if(!Object.is(top,fogHeights[k/4])) {fogHeights[k/4]=top;fogChanged=true;}
+      present[0]||=effectBytes[k+3]>3;present[1]||=s?.low>.015 && !effectBytes[k+3];present[2]||=s?.mid>.015;
+    }
+    if(present[0] && fogChanged) {
+      const geo=layers[0].geometry,pos=geo.attributes.position,stride=small?2:1;
+      fogNodes.forEach(({i,j,lon,lat},n)=>{
+        let top=fogHeights[j*g.width+i];
+        if(!Number.isFinite(top)) {
+          // Keep the transparent edge at the neighbouring fog level, not on the
+          // mountainside. The depth buffer naturally cuts hills out of the sheet.
+          let sum=0,count=0;
+          for(let y=Math.max(0,j-stride);y<=Math.min(g.height-1,j+stride);y++) for(let x=Math.max(0,i-stride);x<=Math.min(g.width-1,i+stride);x++) {
+            const h=fogHeights[y*g.width+x];if(Number.isFinite(h)) {sum+=h;count++;}
+          }
+          top=count?sum/count:0;
+        }
+        pos.setXYZ(n,...surfacePoint(lon,lat,top));
+      });
+      pos.needsUpdate=true;geo.computeBoundingSphere();
     }
     visual.finish();cloud.needsUpdate=effect.needsUpdate=true;
   }
@@ -155,9 +180,10 @@ export function weatherEffects(scene,field,feed,small,sun) {
     flakes.geometry.instanceCount=fieldCount+(near?1:0);
     shafts.visible=fieldCount>0 && range<83;flakes.visible=flakes.geometry.instanceCount>0 && range<32;
     const [eyeLow,,,weight]=visual.sample(...eye);
-    const mist=.78*(atEye?.fog??0)*ease(clamp((.55-agl)/.48,0,1))+
+    const fog=fogImmersion(fogLayer(atEye,ground,verticalScale(...eye)),altitude);
+    const mist=.78*fog+
       .35*eyeLow*weight*Math.exp(-((altitude-cloudBase(1,ground,...eye))**2)/.36);
-    return {local,mist:Math.min(.85,mist)*visibility,visibility,animate:!reduced && flakes.visible};
+    return {local,mist:Math.min(.85,mist)*visibility,fog:fog*visibility,visibility,animate:!reduced && flakes.visible};
   }
   const earthCentre=new T.Vector3(0,-6371,0),vertical=new T.Vector3();
   return {uniforms:U,cloudsAt:visual.sample,update,dispose(){cloud.dispose();effect.dispose();}};

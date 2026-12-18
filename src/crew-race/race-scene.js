@@ -234,7 +234,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     sun.value.set(...solar.direction);night.value=lightLevel.night;
     const wx=weather.update(camera,ll,range,lightLevel,real,now,reduced.matches);
     const {air,immersion,cover:cloud}=sky.update(camera,seaAltitude,lightLevel,ll,real,feed.revision);
-    const groundFog=(wx.local?.fog??0)*wx.visibility;
+    const groundFog=wx.fog;
     // At building scale fog belongs between the eye and the surface. A uniform
     // screen veil would whiten the nearest house as much as the distant hillside.
     const streetMist=wx.mist*townTerrainWeight(...ll)*(1-ease(clamp((range-.4)/1.2,0,1)));

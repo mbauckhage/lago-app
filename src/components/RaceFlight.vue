@@ -157,6 +157,10 @@ defineExpose({ focus });
           <strong>Wetterregionen</strong>
           <p>MeteoSchweiz · Ortsprognose {{ issued(view.weather?.issuedAt) }} · Radar {{ view.weather?.radarTime?issued(view.weather.radarTime):'nicht verfügbar' }}.
             <template v-if="view.weather?.sample?.radar || view.weather?.sample?.forecast">Niederschlag hier: {{ view.weather.sample.radar?'Radar':'Ortsprognose' }}.</template>
+            <template v-if="view.weather?.sample?.fog || view.weather?.sample?.stratus">
+              <template v-if="view.weather.sample.fogTop!=null">Nebelobergrenze: ca. {{ Math.round(view.weather.sample.fogTop/50)*50 }} m ü. M. (aus Ortsprognosen geschätzt).</template>
+              <template v-else>Nebelobergrenze unbekannt · schematische Darstellung.</template>
+            </template>
             Das Wetter bleibt aktuell, auch während des Sonnenlaufs.</p>
           <button v-for="r in view.weather?.regions" :key="r.name" type="button" :aria-label="`Wetter in ${r.name} zeigen`" @click="weatherPlace($event,r)">
             <span>{{ r.name }}</span><span>{{ r.condition }}<template v-if="r.temperature!==null"> · {{ Math.round(r.temperature) }}°</template></span>

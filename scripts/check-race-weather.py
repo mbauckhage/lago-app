@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence",type=Path)
+    parser.add_argument("--fog-only",action="store_true",help="Check only the fog layer at a fixed camera position")
     args=parser.parse_args()
     if args.evidence: args.evidence.mkdir(exist_ok=True,parents=True)
     url="http://127.0.0.1:5183/?view=race"
@@ -22,13 +23,14 @@ def main():
         for j in range(76):
             for i in range(122):
                 x,y=5.84+i*.04,45.68+j*.03
-                if x<6.9: values=[28,98,28,5,0,124]
+                if x<6.9: values=[28,98,0,0,0,124]
                 elif x>9.6: values=[19,86,80,63,38,103]
                 elif x<8 and y<46.32: values=[18,82,91,68,31,112]
                 elif y<46.32: values=[24,91,97,90,64,142]
                 else: values=[17,74,85,55,47,131]
                 frame.extend(values)
-        return dict(version=1,start=stamp,issuedAt=stamp,hours=4,pointCount=5,usedPoints=5,values=encoded(frame*4))
+        tops=bytes(top if frame[k]==28 else 255 for top in (38,18,255,255) for k in range(0,len(frame),6))
+        return dict(version=1,start=stamp,issuedAt=stamp,hours=4,pointCount=5,usedPoints=5,values=encoded(frame*4),fogTops=encoded(tops))
     f=forecast()
     # This positive POH fixture is exclusively for the test browser. No fixture
     # endpoint or weather override exists in the app or the local demo middleware.
@@ -40,7 +42,7 @@ def main():
     radar=dict(version=1,rain=radar_grid(69),hail=radar_grid(93),hailStatus="available",rainStatus="available")
     with sync_playwright() as pw:
         b=pw.chromium.launch(channel="chromium")
-        ctx=b.new_context(**pw.devices["Pixel 7"]);page=ctx.new_page()
+        ctx=b.new_context(**pw.devices["Pixel 7"],reduced_motion="reduce" if args.fog_only else "no-preference");page=ctx.new_page()
         page.clock.set_fixed_time(initial)
         errors=[];images=[];page.on("pageerror",lambda e: errors.append(str(e)))
         page.on("request",lambda r:images.append(urlsplit(r.url).path) if r.resource_type=="image" else None)
@@ -53,8 +55,22 @@ def main():
           proto.drawArraysInstanced=function(mode,start,count,instances){if(mode===this.POINTS && instances>0)window.wetPoints++;return inst.apply(this,arguments)};
           proto.clear=function(){if(this.canvas.matches?.('.viewport')&&!bound.get(this))window.frames.push(performance.now());return clear.apply(this,arguments)};
         """)
+        # Inspect a fog-deck vertex near Geneva in the compact atlas, not just
+        # the panel text. The model exaggerates this region's elevations 1.45×.
+        page.add_init_script("""{const gl=WebGL2RenderingContext.prototype,link=gl.linkProgram,use=gl.useProgram,draw=gl.drawElements;
+          const attrs=new WeakMap(),active=new WeakMap();
+          gl.linkProgram=function(p){link.call(this,p);if(this.getAttachedShaders(p).some(s=>this.getShaderSource(s).includes('#define SHADER_NAME AtlasFogDeck')))
+            attrs.set(p,this.getAttribLocation(p,'position'))};
+          gl.useProgram=function(p){active.set(this,attrs.get(p));return use.apply(this,arguments)};
+          gl.drawElements=function(){const a=active.get(this);if(window.readFog && a>=0){window.readFog=false;
+            const last=this.getParameter(this.COPY_READ_BUFFER_BINDING),p=new Float32Array(3);
+            this.bindBuffer(this.COPY_READ_BUFFER,this.getVertexAttrib(a,this.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
+            this.getBufferSubData(this.COPY_READ_BUFFER,(9*62+4)*12,p);this.bindBuffer(this.COPY_READ_BUFFER,last);
+            window.fogMetres=(Math.hypot(p[0],p[1]+6371,p[2])-6371)*1000/1.45;}
+            return draw.apply(this,arguments)};
+        }""")
         page.goto(url,wait_until="networkidle")
-        page.get_by_role("button",name="Flug überspringen").tap()
+        if not args.fog_only:page.get_by_role("button",name="Flug überspringen").tap()
         page.wait_for_selector('[data-phase="overview"]')
         wide=page.locator(".atlas-label").count();assert wide<=6,wide
         def place(name,expected,record=True):
@@ -64,7 +80,30 @@ def main():
             page.wait_for_timeout(400)
             assert page.locator(".locator svg").get_attribute("aria-description")==f"Kameraposition: {name}"
             if record and args.evidence: page.screenshot(path=args.evidence/f"fixture-{name}.jpg",quality=82,scale="css")
-        for name,expected in [("Genève","Nebel"),("Scuol","Schnee"),("Zermatt","Schneeregen"),("Rapperswil","Regen"),("Lugano","Hagelsignal")]:
+        place("Genève","Nebel")
+        # With the exact same camera, the hourly top moves from above to below the eye.
+        mist="Number(document.querySelector('.mist').style.opacity)"
+        assert page.evaluate(mist)<.05
+        for _ in range(11):page.get_by_role("button",name="Vergrössern").tap()
+        page.wait_for_function(mist+">.6 && Number(document.querySelector('.flight').dataset.distance)<.253")
+        distance=float(page.locator(".flight").get_attribute("data-distance"))
+        card=page.locator(".weather-card")
+        page.locator("summary.weather-line").tap()
+        for hour,label in [(0,"ca. 950 m ü. M."),(1,"ca. 450 m ü. M."),(2,"Nebelobergrenze unbekannt")]:
+            page.clock.set_fixed_time(initial+timedelta(hours=hour))
+            page.evaluate("window.readFog=true;document.dispatchEvent(new Event('visibilitychange'))")
+            card.get_by_text(label,exact=False).first.wait_for()
+            if hour<2:
+                page.wait_for_function("top=>!window.readFog && Math.abs(window.fogMetres-top)<1",arg=950 if hour==0 else 450)
+            if hour==1:
+                page.wait_for_function(mist+"<.05")
+                assert abs(float(page.locator(".flight").get_attribute("data-distance"))-distance)<.02
+        if args.fog_only:
+            assert not errors,errors
+            print("Fog: above, inside, then clear at the same camera after the top falls; unknown height labelled.")
+            b.close();return
+        page.clock.set_fixed_time(initial);page.locator("summary.weather-line").tap()
+        for name,expected in [("Scuol","Schnee"),("Zermatt","Schneeregen"),("Rapperswil","Regen"),("Lugano","Hagelsignal")]:
             place(name,expected)
         assert page.evaluate("window.wetPoints>0"),"No instanced precipitation draw reached WebGL"
         assert page.evaluate("Number(document.querySelector('.flight').dataset.night)>.6")

@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sceneDay,solarAt,sunHeight } from '../src/crew-race/sun.js';
 import { normal } from '../src/crew-race/geodesy.js';
-import { cloudBase,cloudField,cloudVisibility } from '../src/crew-race/cloud-field.js';
+import { cloudBase,cloudField,cloudVisibility,fogLayer,fogImmersion } from '../src/crew-race/cloud-field.js';
 import { conditions,forecastFields,HOUR,MINUTE,lv95,meteoGrid,missing,radarAt,wetByte } from '../shared/race-weather.js';
-import { liveWeather } from '../src/crew-race/live-weather.js';
-import { pointGrid } from '../server/race-weather-source.js';
+import { liveWeather,unpackWeather } from '../src/crew-race/live-weather.js';
+import { pointGrid,fogTops } from '../server/race-weather-source.js';
 import { weatherService } from '../server/race-weather.js';
 
 const now=Date.UTC(2026,6,9,12,30),g=meteoGrid;
@@ -32,8 +32,8 @@ test('only cloud appearance spills past the last forecast cell and it clears wit
 
 test('valley fog stays below raised cloud decks; map-scale visibility is smooth and reversible',()=>{
   for(const ground of [.5,2.4,4.2]) {
-    const levels=[0,1,2].map(level=>cloudBase(level,ground,9,47));
-    assert.ok(levels[0]-ground<.2 && levels[1]-ground>.68 && levels[2]>levels[1]+.5);
+    const [fog,low,mid]=[fogLayer({fog:1},ground,1).top,cloudBase(1,ground,9,47),cloudBase(2,ground,9,47)];
+    assert.ok(fog-ground<.2 && low-ground>.68 && mid>low+.5);
   }
   const ramp=Array.from({length:351},(_,i)=>cloudVisibility(i));
   assert.equal(ramp[30],1);assert.equal(ramp[240],0);
@@ -93,11 +93,47 @@ test('hail requires a fresh colocated POH signal; downpours and thunderstorms ca
 });
 
 test('forecast raster keeps separate point types and does not extrapolate across an entire country',()=>{
-  const csv='point_id;point_type_id;point_coordinates_wgs84_lon;point_coordinates_wgs84_lat\n7;1;8.08;46.85\n7;2;8.56;47.39';
+  const csv='point_id;point_type_id;point_coordinates_wgs84_lon;point_coordinates_wgs84_lat;point_height_masl\n7;1;8.08;46.85;510\n7;2;8.56;47.39;630';
   const {used,index}=pointGrid(csv);
   assert.equal(used.size,2);
   const cell=(x,y)=>index[Math.round((y-g.south)/g.dy)*g.width+Math.round((x-g.west)/g.dx)];
   assert.equal(cell(8.08,46.85),used.get(71));assert.equal(cell(8.56,47.39),used.get(72));assert.equal(cell(6.14,46.20),-1);
+});
+
+test('only locally bracketed forecast fog gets a height, including evidence from off-grid slopes',()=>{
+  const lon=g.west+70*g.dx,lat=g.south+50*g.dy;
+  const header='point_id;point_type_id;point_coordinates_wgs84_lon;point_coordinates_wgs84_lat;point_height_masl';
+  const grid=pointGrid([header,...[[0,410],[.012,490],[.018,710],[.024,760],[.25,520]].map(([dx,h],i)=>`${i};1;${lon+dx};${lat};${h}`)].join('\n'));
+  const n=grid.used.size,code=new Uint8Array(4*n),low=new Uint8Array(4*n);
+  for(let t=0;t<4;t++) for(let i=0;i<5;i++) {
+    const k=t*n+grid.used.get(i*10+1);code[k]=i===2||i===3?1:28;low[k]=code[k]===1?10:98;
+    if(t===1 && i===2) low[k]=missing; // Only one clear report remains.
+    if(t===2) {code[k]=i%2?1:28;low[k]=code[k]===1?10:98;} // interleaved heights
+    if(t===3 && i===0) code[k]=27; // low stratus is not evidence of fog at station height
+  }
+  const tops=fogTops(grid,code,low,4),cell=50*g.width+70,count=g.width*g.height;
+  assert.equal(tops[cell]*25,600);
+  for(let h=1;h<4;h++) assert.equal(tops[h*count+cell],missing);
+  assert.equal(tops[cell+6],missing,'do not borrow a distant valley profile');
+  const {bytes,...meta}=forecast(now,28),payload={...meta,values:Buffer.from(bytes).toString('base64'),fogTops:tops.toString('base64')};
+  const f=unpackWeather('forecast',payload);
+  assert.equal(conditions(f,null,lon,lat,f.start).fogTop,600);
+  assert.equal(conditions(f,null,lon,lat,f.start+HOUR).fogTop,null);
+  assert.equal(conditions(f,null,lon,lat,f.start+7*HOUR),null);
+  f.bytes[cell*6]=1;assert.equal(conditions(f,null,lon,lat,f.start).fogTop,null);
+});
+
+test('a bounded fog bank clears the camera and hills at the same top; high stratus also clears below',()=>{
+  const s={fog:1,fogTop:800},scale=1.45,a=fogLayer(s,.45*scale,scale),hill=fogLayer(s,1*scale,scale);
+  assert.equal(a.top,hill.top);
+  assert.equal(fogImmersion(a,.65*scale),1);assert.equal(fogImmersion(a,.81*scale),0);
+  assert.equal(fogImmersion(hill,1.05*scale),0);
+  const stratus=fogLayer({stratus:true,fogTop:800},.4,1);
+  assert.equal(fogImmersion(stratus,.45),0);assert.ok(fogImmersion(stratus,.72)>.8);
+  assert.equal(fogImmersion(stratus,.82),0);
+  const clouds=cloudField();clouds.write(60,40,{fog:1,low:1,mid:.5},true);clouds.finish();
+  const [low,mid]=clouds.sample(g.west+60*g.dx,g.south+40*g.dy);
+  assert.equal(low,0);assert.ok(mid>.49);
 });
 
 test('server coalesces readers, rechecks new runs and refuses expired last-good weather',async()=>{

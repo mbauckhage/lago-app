@@ -4,8 +4,19 @@ import { clamp,ease,mix } from './geodesy.js';
 const g=meteoGrid,pad=11,fringeKm=30;
 export const cloudGrid={...g,west:g.west-pad*g.dx,south:g.south-pad*g.dy,width:g.width+2*pad,height:g.height+2*pad};
 export const cloudVisibility=range=>1-ease(clamp((range-80)/160,0,1));
+// Heights are in scene km. Only the estimated top has a meteorological datum;
+// the underside of elevated stratus is illustrative.
+export function fogLayer(sample,ground,scale) {
+  if(!(sample?.fog||sample?.stratus)) return null;
+  const top=sample.fogTop!=null?sample.fogTop*.001*scale:ground+(sample.stratus ? .48 : .12)*scale;
+  return {top,base:sample.stratus?Math.max(ground,top-.18*scale):ground,ground,scale,stratus:sample.stratus};
+}
+export function fogImmersion(layer,height) {
+  if(!layer || layer.top<=layer.ground || height>=layer.top) return 0;
+  const edge=Math.min(.09*layer.scale,(layer.top-layer.base)/2);
+  return ease(clamp((layer.top-height)/edge,0,1))*(layer.stratus?ease(clamp((height-layer.base)/edge,0,1)):1);
+}
 export function cloudBase(level,ground,lon,lat) {
-  if(level===0) return ground+.12;
   const swell=.12*Math.sin(lon*8+lat*3)+.09*Math.cos(lat*11-lon*2);
   return (level===1?Math.max(1.85+ground*.15,ground+.91):Math.max(4.65+ground*.08,ground+1.55))+swell;
 }
@@ -18,7 +29,8 @@ export function cloudField() {
   function write(i,j,s,swiss) {
     const k=(j+pad)*w+i+pad;
     if(!swiss && s?.low==null && s?.mid==null && s?.high==null) return;
-    bytes[k*4]=Math.round(255*(s?.low??0));bytes[k*4+1]=Math.round(255*(s?.mid??0));bytes[k*4+2]=Math.round(255*(s?.high??0));
+    // Fog/stratus has its own layer. Do not duplicate it as a high bank above the top.
+    bytes[k*4]=s?.fog||s?.stratus?0:Math.round(255*(s?.low??0));bytes[k*4+1]=Math.round(255*(s?.mid??0));bytes[k*4+2]=Math.round(255*(s?.high??0));
     bytes[k*4+3]=255;dist[k]=0;source[k]=k;
   }
   function extend(k,j,cost) {

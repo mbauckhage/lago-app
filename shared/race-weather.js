@@ -2,6 +2,7 @@
 export const meteoGrid = { west:5.84, south:45.68, dx:.04, dy:.03, width:122, height:76 };
 export const HOUR = 3600000, MINUTE = 60000, missing = 255;
 export const forecastFields = ['jww003i0','nprolohs','npromths','nprohihs','rre150h0','tre200h0'];
+export const fogHeightStep = 25; // metres above sea level per byte; 255 = no bracket
 export const radarMaxAge = 20*MINUTE, forecastMaxAge = 6*HOUR;
 export const wetByte = mm => Math.min(254,Math.round(20*Math.sqrt(Math.max(0,mm))));
 export const wetRate = byte => byte===missing?null:(byte/20)**2;
@@ -49,9 +50,9 @@ export function forecastAt(data,lon,lat,now) {
     }
     return weight?sum/weight/100:null;
   }
-  const temp=data.bytes[base+5];
+  const temp=data.bytes[base+5],top=data.fogTops?.[end*count+cell]??missing;
   return {code,low:cloud(1),mid:cloud(2),high:cloud(3),amount:wetRate(data.bytes[base+4]),
-    temp:temp===missing?null:(temp-110)/2};
+    fogTop:(code===27||code===28)&&top!==missing?top*fogHeightStep:null,temp:temp===missing?null:(temp-110)/2};
 }
 
 export function conditions(forecast,radar,lon,lat,now) {
@@ -73,6 +74,6 @@ export function conditions(forecast,radar,lon,lat,now) {
   const cover=f && [low,mid,high].some(v=>v!==null)?1-(1-(low??0))*(1-(mid??0))*(1-(high??0)):null;
   const label=hail?'Hagelsignal':amount>0?(!phaseKnown?'Niederschlag':ice>.75?'Schnee':ice>.20?'Schneeregen':'Regen'):
     fog?'Nebel':stratus?'Hochnebel':thunder.has(code)?'Gewitterneigung':cover===null?'Radardaten':cover>.8?'Bedeckt':cover>.35?'Bewölkt':cover>.10?'Leicht bewölkt':'Klar';
-  return {low,mid,high,cover,fog,stratus,thunder:thunder.has(code),rain,snow:flakes,hail,poh,amount,intensity,
+  return {low,mid,high,cover,fog,stratus,fogTop:f?.fogTop??null,thunder:thunder.has(code),rain,snow:flakes,hail,poh,amount,intensity,
     temperature:f?.temp??null,label,forecast:Boolean(f),radar:rate!==null};
 }

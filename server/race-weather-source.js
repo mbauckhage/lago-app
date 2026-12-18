@@ -1,5 +1,5 @@
 import { parentPort,workerData } from 'node:worker_threads';
-import { HOUR,MINUTE,forecastFields,forecastMaxAge,lv95,meteoGrid,missing,radarMaxAge,wetByte } from '../shared/race-weather.js';
+import { HOUR,MINUTE,fogHeightStep,forecastFields,forecastMaxAge,lv95,meteoGrid,missing,radarMaxAge,wetByte } from '../shared/race-weather.js';
 
 const host='https://data.geo.admin.ch', catalog=`${host}/api/stac/v1/collections`;
 const local='ch.meteoschweiz.ogd-local-forecasting';
@@ -46,12 +46,14 @@ export function pointGrid(csv) {
   const [header,...lines]=csv.trim().split(/\r?\n/),cols=header.split(';');
   const col=k=>{const i=cols.indexOf(k);if(i<0) throw new Error(`Missing MeteoSwiss column ${k}`);return i;};
   const lon=col('point_coordinates_wgs84_lon'),lat=col('point_coordinates_wgs84_lat'),id=col('point_id'),type=col('point_type_id');
-  const points=[],buckets=new Map(),g=meteoGrid;
+  const elevation=cols.indexOf('point_height_masl'),points=[],buckets=new Map(),g=meteoGrid;
+  if(elevation===-1) console.warn('MeteoSwiss: point heights unavailable; fog top unknown');
   const bx=x=>Math.floor(x/.12),by=y=>Math.floor(y/.08);
   for(const line of lines) {
     const row=line.split(';'),x=Number(row[lon]),y=Number(row[lat]);
     if(!(x>=g.west-.12 && y>=g.south-.08 && x<=g.west+g.width*g.dx+.12 && y<=g.south+g.height*g.dy+.08)) continue;
-    const p={x,y,id:Number(row[id])*10+Number(row[type])},k=bx(x)+','+by(y);
+    const h=row[elevation]?.trim();
+    const p={x,y,h:h?Number(h):NaN,id:Number(row[id])*10+Number(row[type])},k=bx(x)+','+by(y);
     if(!buckets.has(k)) buckets.set(k,[]);
     buckets.get(k).push(p);points.push(p);
   }
@@ -65,7 +67,56 @@ export function pointGrid(csv) {
     }
     if(closest) {if(!used.has(closest.id)) used.set(closest.id,used.size);index[j*g.width+i]=used.get(closest.id);}
   }
-  return {used,index,pointCount:points.length};
+  const usedPoints=used.size,sites=[];
+  // Summit and slope locations are useful vertical evidence even when a closer
+  // valley location supplies the horizontal grid cell's forecast.
+  for(const p of points) {
+    if(!used.has(p.id)) used.set(p.id,used.size);
+    p.index=used.get(p.id);sites[p.index]=p;
+  }
+  function neighbours(p) {
+    const near=[],seen=new Set();
+    for(let j=-2;j<=2;j++) for(let i=-2;i<=2;i++) for(const q of buckets.get((bx(p.x)+i)+','+(by(p.y)+j))??[]) {
+      const d2=((q.x-p.x)*76)**2+((q.y-p.y)*111.2)**2;
+      if(d2>15**2 || !Number.isFinite(q.h)||q.h<0||q.h>4600) continue;
+      const key=`${Math.round(q.x*500)},${Math.round(q.y*500)},${Math.round(q.h/25)}`;
+      if(!seen.has(key)) {near.push({h:q.h,index:q.index,w:1/(1+d2/25)});seen.add(key);}
+    }
+    return near.sort((a,b)=>a.h-b.h);
+  }
+  return {used,index,pointCount:points.length,usedPoints,sites,neighbours};
+}
+
+// Fit one inversion to the local vertical transect. Reject ambiguous horizontal
+// weather fronts, isolated summit reports and wide gaps, rather than inventing a top.
+export function fogTops(grid,codes,low,hours) {
+  const n=grid.used.size,perSite=new Uint8Array(n*hours).fill(missing),count=grid.index.length;
+  for(let i=0;i<grid.usedPoints;i++) {
+    const site=grid.sites[i];if(!Number.isFinite(site.h)) continue;
+    let near;
+    for(let t=0;t<hours;t++) {
+      const k=t*n,code=codes[k+i];if(code!==28 && code!==27) continue;
+      near??=grid.neighbours(site);
+      const samples=near.filter(p=>codes[k+p.index]===28 ||
+        (codes[k+p.index]!==27 && codes[k+p.index]!==missing && low[k+p.index]<=25));
+      const fog=samples.filter(p=>codes[k+p.index]===28),clear=samples.filter(p=>codes[k+p.index]!==28);
+      if(fog.length<2||clear.length<2) continue;
+      const weight=a=>a.reduce((s,p)=>s+p.w,0),fw=weight(fog),cw=weight(clear);
+      let below=0,above=cw,nb=0,nc=clear.length,best=0;
+      for(let j=0;j+1<samples.length;j++) {
+        const p=samples[j],q=samples[j+1];
+        if(codes[k+p.index]!==28) {above-=p.w;nc--;continue;}
+        below+=p.w;nb++;
+        if(codes[k+q.index]===28 || q.h<=p.h || q.h-p.h>400 || nb<2 || nc<2) continue;
+        const top=(q.h+p.h)/2,score=below/fw+above/cw;
+        if(top<=site.h || below/fw<.75 || above/cw<.75 || score<=best) continue;
+        best=score;perSite[k+i]=Math.round(top/fogHeightStep);
+      }
+    }
+  }
+  const tops=Buffer.alloc(count*hours,missing);
+  for(let t=0;t<hours;t++) for(let i=0;i<count;i++) if(grid.index[i]>=0) tops[t*count+i]=perSite[t*n+grid.index[i]];
+  return tops;
 }
 
 async function readParameter(url,field,grid,hours,start) {
@@ -110,14 +161,16 @@ async function forecast(now,known) {
   if(known?.issuedAt===run.time && known.until>now+HOUR/2) return {unchanged:true};
   const meta=await bytes(await response(`${host}/${local}/ogd-local-forecasting_meta_point.csv`),2_000_000);
   const grid=pointGrid(meta.toString('latin1')),hours=4,start=Math.floor(now/HOUR)*HOUR,count=grid.index.length,stride=forecastFields.length;
-  const packed=Buffer.alloc(count*hours*stride,missing);
+  const packed=Buffer.alloc(count*hours*stride,missing),profile=[];
   for(let batch=0;batch<stride;batch+=2) await Promise.all(forecastFields.slice(batch,batch+2).map(async (key,offset)=>{
     const values=await readParameter(run.files[key],key,grid,hours,start);
+    if(batch+offset<2) profile[batch+offset]=values;
     for(let h=0;h<hours;h++) for(let i=0;i<count;i++) {
       const p=grid.index[i];if(p>=0) packed[(h*count+i)*stride+batch+offset]=values[h*grid.used.size+p];
     }
   }));
-  return {version:1,issuedAt:run.time,start,hours,pointCount:grid.pointCount,usedPoints:grid.used.size,values:packed.toString('base64')};
+  return {version:1,issuedAt:run.time,start,hours,pointCount:grid.pointCount,usedPoints:grid.usedPoints,values:packed.toString('base64'),
+    fogTops:fogTops(grid,profile[0],profile[1],hours).toString('base64')};
 }
 
 function radarFile(list,prefix,now) {
