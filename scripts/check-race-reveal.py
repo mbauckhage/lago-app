@@ -106,6 +106,9 @@ def main():
                         page.wait_for_function(f"n=>({count_road})()>3*n",arg=partial)
                         toggle.uncheck();page.wait_for_function(f"n=>({count_road})()===n",arg=partial)
                     else: assert toggle.count()==0
+                    page.get_by_role("link",name="3D erneut laden").click()
+                    page.wait_for_selector('.flight[data-phase="overview"] canvas.viewport')
+                    assert page.locator('.viewport').evaluate("c=>!c.getContext('webgl2').isContextLost()")
                     assert not errors,errors
                     page.close()
                 assert outlines[0]==outlines[1],"Production disclosed a different route than the default demo"

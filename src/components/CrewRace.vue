@@ -289,9 +289,10 @@ function showRacer(id) {
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
         @pointercancel="pointers.delete($event.pointerId)" @lostpointercapture="pointers.delete($event.pointerId)"
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
-      <p v-if="fallback" role="status" class="pointer-events-none absolute start-4 bottom-20 m-0 max-w-[85%] rounded bg-panel px-3 py-1 text-xs">
-        3D nicht verfügbar · Illustrierte Rennkarte
-      </p>
+      <div v-if="fallback" class="absolute start-4 bottom-20 flex max-w-[85%] flex-wrap items-center gap-x-3 rounded bg-panel px-3 text-xs">
+        <span role="status">3D nicht verfügbar · Illustrierte Rennkarte</span>
+        <a :href="tunnelDemo ? '?view=race&demo=tunnels' : '?view=race'" class="inline-flex min-h-11 items-center font-semibold underline">3D erneut laden</a>
+      </div>
       <div v-if="!useFlight && development" class="race-preview">
         <RaceRoutePreview v-model="fullPreview" />
         <button v-if="trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
