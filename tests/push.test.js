@@ -53,6 +53,7 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
     assert.equal((await db.query('SELECT * FROM push_subscriptions')).rowCount, 1);
     await app.inject({ method: 'DELETE', url: '/api/push', headers, payload: { endpoint: subscription.endpoint } });
     assert.equal((await db.query('SELECT * FROM push_subscriptions')).rowCount, 0);
+    await db.query("INSERT INTO lago_groups (id,name) VALUES ('Lago Nostre','Lago Nostre'),('Lago Plus','Lago Plus') ON CONFLICT DO NOTHING");
     await db.query("INSERT INTO group_members VALUES ('Lago Nostre',2)");
     await db.query(`INSERT INTO events (host_id,title,starts_at,place,note,people,groups)
       VALUES (1,'Test',now(),'','',ARRAY[2],ARRAY['Lago Nostre'])`);

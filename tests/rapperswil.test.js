@@ -109,7 +109,7 @@ test('member homes follow the saved owner identity and shared EGID, never standi
   assert.equal(approximate[0].footprint,null);
 });
 
-test('only approved members of Lago Nostre receive opted-in named home locations',async t=>{
+test('a crew map requires current membership and never returns another crew’s homes',async t=>{
   const app=Fastify();t.after(()=>app.close());
   const error=(statusCode,message)=>Object.assign(new Error(message),{statusCode});
   const egid=catalogue.addresses[sample[0]],ll=catalogue.buildings[egid].ll;
@@ -122,12 +122,21 @@ test('only approved members of Lago Nostre receive opted-in named home locations
     if(req.headers.session==='pending') throw error(403,'Pending');
     return {id:req.headers.session==='crew'?1:2};
   };
-  const db={query:async(sql,args=[])=>sql.startsWith('SELECT 1')
-    ?{rowCount:Number(args[0]===1)}
-    :{rows:homes.filter(home=>home.home_visible)}};
+  const db={query:async(sql,[viewer,group])=>{
+    assert.match(sql,/h.revision=gm.shared_home_revision/);
+    assert.match(sql,/homes.group_name=viewer.group_name/);
+    if(viewer!==1) return {rows:[]};
+    if(group==='North & West') return {rows:homes.filter(h=>h.home_visible)};
+    if(group==='private') return {rows:[{id:null}]};
+    return {rows:[]};
+  }};
   setupRaceBuildings(app,db,member,error);
+  const headers={session:'crew'};
+  assert.equal((await app.inject({url:'/api/race/buildings',headers})).statusCode,400);
+  assert.equal((await app.inject({url:'/api/race/buildings?group=unknown',headers})).statusCode,403);
+  assert.deepEqual((await app.inject({url:'/api/race/buildings?group=private',headers})).json().targets,[]);
   for(const [session,status] of [['',401],['pending',403],['other',403],['crew',200]]) {
-    const res=await app.inject({url:'/api/race/buildings',headers:{session}});
+    const res=await app.inject({url:'/api/race/buildings?group=North%20%26%20West',headers:{session}});
     assert.equal(res.statusCode,status,res.body);assert.equal(res.headers['cache-control'],'private, no-store');
     if(status===200) assert.deepEqual(surveyPlaces(res.json()).map(a=>[a.label,a.egid]),[['Lea Keller',egid]]);
     else assert.equal(res.json().targets,undefined);

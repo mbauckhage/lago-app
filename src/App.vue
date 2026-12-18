@@ -22,6 +22,7 @@ import AppButton from './components/ui/AppButton.vue';
 import AppSheet from './components/ui/AppSheet.vue';
 import AppTab from './components/ui/AppTab.vue';
 import AppAvatar from './components/ui/AppAvatar.vue';
+import CrewHome from './components/CrewHome.vue';
 import FormField from './components/ui/FormField.vue';
 import TimeField from './components/ui/TimeField.vue';
 import EventChat from './components/EventChat.vue';
@@ -1120,6 +1121,7 @@ function resetCalendar() {
                 <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
                   :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
               </FormField>
+              <CrewHome :key="me.id" :api="api" />
             </template>
             <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
               @saved="announce('Profilfoto aktualisiert')" />

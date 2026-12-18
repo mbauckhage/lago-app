@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS group_members (
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='group_members'::regclass AND conname='group_members_group_fk') THEN
-    INSERT INTO lago_groups (id,name) VALUES ('Lago Nostre','Lago Nostre'),('Lago Plus','Lago Plus')
+    INSERT INTO lago_groups (id,name) SELECT DISTINCT group_name,group_name FROM group_members WHERE true
       ON CONFLICT DO NOTHING;
     ALTER TABLE group_members DROP CONSTRAINT IF EXISTS group_members_group_name_check;
     ALTER TABLE group_members ADD CONSTRAINT group_members_group_fk
@@ -55,6 +55,18 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- Consent belongs to a membership and a specific saved address revision.
+CREATE TABLE IF NOT EXISTS member_homes (
+  member_id integer PRIMARY KEY REFERENCES members ON DELETE CASCADE,
+  revision uuid NOT NULL,
+  label text NOT NULL,
+  egid bigint NOT NULL,
+  lat double precision NOT NULL,
+  lon double precision NOT NULL,
+  footprint jsonb
+);
+ALTER TABLE group_members ADD COLUMN IF NOT EXISTS shared_home_revision uuid;
 
 CREATE TABLE IF NOT EXISTS events (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -350,6 +362,7 @@ DECLARE
 BEGIN
   IF TG_TABLE_NAME = 'group_members' THEN
     FOR recipient IN SELECT coalesce(NEW.member_id, OLD.member_id)
+      UNION SELECT member_id FROM group_members WHERE group_name=coalesce(NEW.group_name, OLD.group_name)
       UNION SELECT e.host_id FROM events e WHERE coalesce(NEW.group_name, OLD.group_name)=ANY(e.groups)
       UNION SELECT eh.member_id FROM event_hosts eh JOIN events e ON e.id=eh.event_id WHERE coalesce(NEW.group_name, OLD.group_name)=ANY(e.groups)
       UNION SELECT g.member_id FROM event_guests g JOIN events e ON e.id=g.event_id
