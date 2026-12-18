@@ -464,6 +464,14 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   UNIQUE(event_id, sender_id, client_id)
 );
 CREATE INDEX IF NOT EXISTS chat_history ON chat_messages(event_id, id);
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_id integer REFERENCES chat_messages ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS chat_replies ON chat_messages(reply_to_id) WHERE reply_to_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS chat_reactions (
+  message_id integer NOT NULL REFERENCES chat_messages ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  emoji text NOT NULL,
+  PRIMARY KEY(message_id, member_id)
+);
 CREATE TABLE IF NOT EXISTS chat_reads (
   event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
