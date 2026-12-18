@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memberEvents } from '../src/member-events.js';
-import { overviewEvents } from '../src/overview-events.js';
+import { DateTime } from 'luxon';import { calendarMonth, overviewEvents } from '../src/overview-events.js';
 
 const events = [
   { id: 3, host_id: 7, guests: [{ id: 7 }], cancelled: true },
@@ -36,4 +36,14 @@ test('past events remain under all events, including past hosted events', () => 
   const past = { id: 4, host_id: 7, guests: [], finished: true };
   assert.deepEqual(memberEvents([past, ...events], 7, 'all').map(event => event.id), [4, 3, 2, 1]);
   assert.deepEqual(memberEvents([past, ...events], 7, 'own').map(event => event.id), [3]);
+});
+
+test('a finished event stays in the month grid and day agenda after leaving the overview', () => {
+  const past = { date: '2026-12-05', time: '10:00', finished: true };
+  const events = [past, { ...past, date: '2026-11-05' }];
+  const month = calendarMonth(events, [], DateTime.fromISO('2026-12-01', { zone: 'Europe/Zurich' }));
+  assert.deepEqual(month.days[4].events, [past]);
+  assert.deepEqual(month.agenda(past.date), [past]);
+  assert.deepEqual(month.agenda(null), [past]);
+  assert.deepEqual(overviewEvents(events, Date.parse('2026-12-18')), []);
 });

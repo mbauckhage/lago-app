@@ -1,7 +1,7 @@
 <script setup>
 import vHorizontalSwipe from './horizontal-swipe.js';
 import { memberColor } from './member-color.js';
-import { overviewEvents } from './overview-events.js';
+import { calendarMonth, overviewEvents } from './overview-events.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { readPhoto } from './photos.js';
@@ -365,15 +365,12 @@ const birthdayEvents = computed(() => (crewEnabled.value ? members.value : []).f
   if (monthDay === '02-29' && !month.value.isInLeapYear) date = `${month.value.toFormat('yyyy')}-02-28`;
   return [{ id: `birthday-${person.id}`, title: `Geburtstag · ${person.name}`, date, time: '00:00', birthday: true, member: person }];
 }));
-const monthEvents = computed(() => [...upcomingEvents.value.filter(event => event.date.startsWith(month.value.toFormat('yyyy-MM'))), ...birthdayEvents.value]
-  .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)));
-const visibleDays = computed(() => Array.from({ length: month.value.daysInMonth }, (_, i) => {
-  const date = month.value.set({ day: i + 1 }).toISODate();
-  return { date, number: i + 1, events: monthEvents.value.filter(event => event.date === date) };
-}));
-const calendarEvents = computed(() => day.value ? monthEvents.value.filter(event => event.date === day.value) : monthEvents.value);
+const calendar = computed(() => calendarMonth(events.value, birthdayEvents.value, month.value));
+const visibleDays = computed(() => calendar.value.days);
+const calendarEvents = computed(() => calendar.value.agenda(day.value));
 const labelDate = (date, options = { weekday: 'short', day: 'numeric', month: 'short' }) =>
-  DateTime.fromISO(date, { zone }).setLocale(locale).toLocaleString(options);
+  DateTime.fromISO(date, { zone }).setLocale(locale).toLocaleString(
+    options.day && date.slice(0, 4) !== currentDate.value.slice(0, 4) ? { year: 'numeric', ...options } : options);
 
 let noticeTimer;
 function announce(message) {
