@@ -6,6 +6,14 @@
       "description": "Biete in den Termindetails freie Plätze an oder frage nach einer Mitfahrt. Fahrer können Abholorte und Abholzeiten mit ihren Mitfahrenden teilen."
     },
     {
+      "title": "Eine Begleitperson anfragen",
+      "description": "Wenn der Gastgeber «Plus eins willkommen» aktiviert hat, kannst du eine Begleitperson anfragen. Den Entscheid siehst du direkt beim Termin."
+    },
+    {
+      "title": "Kommende Termine schneller finden",
+      "description": "Laufende und kommende Termine stehen in der Übersicht nach Zeit sortiert. Vergangene Termine findest du im Profil unter «Alle Termine»."
+    },
+    {
       "title": "Abgesagte Termine löschen",
       "description": "Als Gastgeber kannst du einen abgesagten Termin mitsamt Chat und Antworten endgültig für alle löschen."
     }
