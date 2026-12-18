@@ -9,12 +9,14 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 
-def check_playback_cycle(page):
-    button = page.locator(".playback-rate")
-    expect(button).to_have_text("1x")
-    for speed in ("1.5x", "2x", "3x", "5x", "1x"):
-        button.click()
-        expect(button).to_have_text(speed)
+def check_playback_selection(page):
+    trigger = page.locator(".playback-rate")
+    expect(trigger).to_have_text("1×")
+    for speed in ("5×", "1.5×", "3×", "2×", "1×"):
+        trigger.click()
+        page.get_by_role("group", name="Flugtempo").get_by_role("button", name=speed, exact=True).click()
+        expect(trigger).to_have_text(speed)
+        expect(trigger).to_have_attribute("aria-expanded", "false")
 
 
 def main():
@@ -22,7 +24,7 @@ def main():
     parser.add_argument("--evidence", type=Path, help="directory for dummy-data screenshots")
     parser.add_argument("--video", type=Path, help="optional WebM recording of the desktop run")
     args = parser.parse_args()
-    url = "http://127.0.0.1:5183/?view=race"
+    url = "http://127.0.0.1:5183/?view=race&diagnostics=1"
     if args.evidence:
         args.evidence.mkdir(exist_ok=True, parents=True)
     if args.video:
@@ -206,8 +208,8 @@ def main():
         desktop.wait_for_selector('[data-phase="overview"]')
         desktop.get_by_role("button",name="Rundflug starten").click()
         desktop.wait_for_selector('[data-phase="orbit"]')
-        check_playback_cycle(desktop)
-        desktop.get_by_role("button",name="Flug überspringen").click()
+        check_playback_selection(desktop)
+        desktop.get_by_role("button",name="Ganze Strecke zeigen").click()
         desktop.wait_for_selector('[data-phase="overview"]')
         def place(label):
             desktop.locator(".places > summary").click()

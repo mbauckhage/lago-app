@@ -49,7 +49,7 @@ def main():
                       CanvasRenderingContext2D.prototype.drawImage=function(src,...args){
                         if(src instanceof HTMLCanvasElement&&src.width===3200&&src.height===2000&&this.canvas.isConnected)window.plate=src;
                         return draw.call(this,src,...args)};""")
-                    page.goto(url+"/?view=race",wait_until="networkidle");page.wait_for_selector('[data-phase="overview"]')
+                    page.goto(url+"/?view=race&diagnostics=1",wait_until="networkidle");page.wait_for_selector('[data-phase="overview"]')
                     assert not page.locator(".locator").inner_text().strip()
                     assert page.locator(".locator :is(summary,button,a),.flight :is(h2,h3,.caption,.coordinates,.timeline)").count()==0
                     assert page.get_by_role("button",name="Crew Points").is_visible()

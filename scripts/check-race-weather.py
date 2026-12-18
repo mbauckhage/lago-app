@@ -44,7 +44,7 @@ def main():
     parser.add_argument("--upper-only",action="store_true",help="Check high-cloud pixels, altitude and draw budget without replaying the tour")
     args=parser.parse_args()
     if args.evidence: args.evidence.mkdir(exist_ok=True,parents=True)
-    url="http://127.0.0.1:5183/?view=race"
+    url="http://127.0.0.1:5183/?view=race&diagnostics=1"
     initial=datetime(2026,7,12,21,0,tzinfo=timezone.utc)
     stamp=int(initial.timestamp()*1000)
     def encoded(v):return base64.b64encode(v).decode()
@@ -128,7 +128,7 @@ def main():
               }}""")
         if args.upper_only:watch_cloud_draws(page)
         page.goto(url,wait_until="networkidle")
-        if not (args.fog_only or args.upper_only):page.get_by_role("button",name="Flug überspringen").tap()
+        if not (args.fog_only or args.upper_only):page.get_by_role("button",name="Ganze Strecke zeigen").tap()
         page.wait_for_selector('[data-phase="overview"]')
         wide=page.locator(".atlas-label").count();assert wide<=6,wide
         def place(name,expected,record=True):
