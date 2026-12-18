@@ -226,13 +226,14 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
         cover=Math.max(cover,entry.cover*(1-ease(clamp((d-.7)/3,0,1))));
         if(entry.close) {
           close=Math.max(close,1-ease(clamp((d-.045)/3.2,0,1)));
-          vehicleSlow=Math.max(vehicleSlow,1-ease(clamp((d-.075)/.40,0,1)));
+          vehicleSlow=Math.max(vehicleSlow,1-ease(clamp((d-.075)/.14,0,1)));
         }
       }
       let blend=0;
       for(const entry of occupied) blend+=Math.exp((gap-Math.abs(entry.km-km))/2);
       const smooth=occupied.length?Math.max(0,gap-2*Math.log(blend)):Infinity;
-      const dip=1-ease(clamp((smooth-1)/22,0,1)),slow=1-ease(clamp((smooth-.50)/5,0,1));
+      const dip=1-ease(clamp((smooth-1)/22,0,1));
+      const slow=1-ease(clamp((smooth-.25)/1.50,0,1));
       return {dip,slow,cover,close,vehicleSlow,gap:smooth,stop:gap<3?stop:undefined};
     }
     for(let i=0;i<samples;i++) {
