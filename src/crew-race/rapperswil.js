@@ -2,6 +2,7 @@ import * as T from 'three';
 import { accentSurveyVertices,readSurveyTile,survey,surveyAccents } from './rapperswil-data.js';
 import { surfacePoint } from './geodesy.js';
 import { facadeLightGLSL } from './night-lights.js';
+import { buildingBloom } from './building-bloom.js';
 
 const assets=import.meta.glob('./assets/rapperswil/*.rjb.gz',{query:'?url&no-inline',import:'default',eager:true});
 const townCentre=new T.Vector3(...surfacePoint((survey.bounds[0]+survey.bounds[2])/2,(survey.bounds[1]+survey.bounds[3])/2,.65));
@@ -19,6 +20,7 @@ async function tileBytes(url,signal) {
 
 export function rapperswilBuildings(scene,night,invalidate,small) {
   const root=new T.Group();scene.add(root);
+  const bloom=buildingBloom(small,night);
   const mat=new T.MeshLambertMaterial({name:'RapperswilSurvey',flatShading:true,side:T.DoubleSide});
   const ink=new T.LineBasicMaterial({name:'RapperswilCreases',color:'#504d4a',transparent:true,depthWrite:false});
   mat.polygonOffset=true;mat.polygonOffsetFactor=1;mat.polygonOffsetUnits=1;
@@ -48,22 +50,28 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
   };
   const tiles=survey.tiles.map(info=>({...info,sphere:new T.Sphere(new T.Vector3(...info.centre),info.radius),
     url:assets[`./assets/rapperswil/${info.key}.rjb.gz`],accents:[],wanted:false,used:0,retry:0}));
+  function updateBloom(t) {
+    if(t.glow) {t.mesh.remove(t.glow);t.glow.geometry.dispose();t.glow=null;}
+    if(!t.accents.length) return;
+    const g=t.mesh.geometry;t.glow=bloom.mesh(g.attributes.surveyClass.data.array,g.index.array);
+    if(t.glow) {t.glow.visible=t.drawBloom;t.mesh.add(t.glow);}
+  }
   function setHighlights(places) {
     for(const t of tiles) {
       const accents=places.filter(a=>a.ranges[t.key]).map(a=>({ranges:a.ranges[t.key],slot:a.slot}));
-      if(t.mesh && (accents.length||t.accents.length)) {
+      const previous=t.accents;t.accents=accents;
+      if(t.mesh && (accents.length||previous.length)) {
         const v=t.mesh.geometry.getAttribute('surveyClass').data;
-        for(const a of t.accents) accentSurveyVertices(v.array,a.ranges,0);
+        for(const a of previous) accentSurveyVertices(v.array,a.ranges,0);
         for(const a of accents) accentSurveyVertices(v.array,a.ranges,a.slot);
-        v.needsUpdate=true;
+        v.needsUpdate=true;updateBloom(t);
       }
-      t.accents=accents;
     }
     invalidate();
   }
   const frustum=new T.Frustum(),vp=new T.Matrix4(),abort=new AbortController();
   let running=0,dead=false,changed=false,generation=0,resident=0,status='';
-  function drop(t) {root.remove(t.mesh);t.lines.geometry.dispose();t.mesh.geometry.dispose();t.mesh=t.lines=null;resident-=t.bytes;}
+  function drop(t) {root.remove(t.mesh);t.glow?.geometry.dispose();t.lines.geometry.dispose();t.mesh.geometry.dispose();t.mesh=t.lines=t.glow=null;resident-=t.bytes;}
   async function load(t) {
     running++;t.loading=true;
     try {
@@ -84,7 +92,7 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
       const wire=new T.BufferGeometry();wire.setAttribute('position',geometry.getAttribute('position'));
       wire.setIndex(new T.BufferAttribute(edges,1));wire.boundingSphere=geometry.boundingSphere;
       t.lines=new T.LineSegments(wire,ink);t.lines.visible=t.drawEdges;mesh.add(t.lines);
-      t.mesh=mesh;root.add(mesh);resident+=t.bytes;changed=true;t.retry=0;
+      t.mesh=mesh;updateBloom(t);root.add(mesh);resident+=t.bytes;changed=true;t.retry=0;
     } catch(error) {
       if(!dead) {t.retry=performance.now()+60000;console.warn(`Rennatlas: Gebäudekachel ${t.key} nicht verfügbar.`,error.message);}
     } finally {running--;t.loading=false;if(!dead) invalidate();}
@@ -93,6 +101,7 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
     const now=performance.now(),reach=Math.min(15,Math.max(3,height*(small?.010:.014)));
     root.visible=range<24 && camera.position.distanceTo(townCentre)<reach+7.5;
     if(!root.visible) {status='';return false;}
+    bloom.resize(camera.aspect,height);
     generation++;frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     const area=Math.min(7,Math.max(1.0,range*1.15));
     const candidates=[];
@@ -107,7 +116,8 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
     for(const t of candidates.sort((a,b)=>a.order-b.order)) {
       if(triangles+t.triangles>(small?110000:220000)) continue;
       triangles+=t.triangles;t.wanted=true;t.used=generation;t.drawEdges=range<2 && t.sphere.distanceToPoint(focus)<1.15;
-      if(t.mesh) {t.mesh.visible=true;t.lines.visible=t.drawEdges;}else queue.push(t);
+      t.drawBloom=range<3;
+      if(t.mesh) {t.mesh.visible=true;t.lines.visible=t.drawEdges;if(t.glow)t.glow.visible=t.drawBloom;}else queue.push(t);
     }
     for(const t of queue) {
       if(running>=(small?1:2)) break;
@@ -121,5 +131,5 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
     const dirty=changed;changed=false;return dirty;
   }
   return {update,setHighlights,
-    get status(){return status;},dispose(){dead=true;abort.abort();scene.remove(root);for(const t of tiles) if(t.mesh) drop(t);mat.dispose();ink.dispose();}};
+    get status(){return status;},dispose(){dead=true;abort.abort();scene.remove(root);for(const t of tiles) if(t.mesh) drop(t);mat.dispose();ink.dispose();bloom.dispose();}};
 }

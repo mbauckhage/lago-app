@@ -51,9 +51,11 @@ def anchors(small,places):
         radius=6371+height(lon,lat)+.025
         p,l=math.radians(lat),math.radians(lon-8.22);c=math.cos(p)*math.cos(l)
         out.setdefault(key,[]).append([radius*math.cos(p)*math.sin(l),radius*(cp*c+sp*math.sin(p))-6371,radius*(sp*c-cp*math.sin(p)),-18])
-    js="import{landmarks}from'./src/crew-race/models.js';import{worldXZ}from'./src/crew-race/geodesy.js';console.log(JSON.stringify([...landmarks,{name:'pin/105',xz:worldXZ([8.815,47.226]),height:.16}]))"
+    js="import{landmarks}from'./src/crew-race/models.js';import{worldXZ}from'./src/crew-race/geodesy.js';import{createRaceCourse,unproject}from'./src/crew-race/illustration.js';console.log(JSON.stringify([...landmarks,{name:'pin/105',xz:worldXZ(unproject(createRaceCourse(true).places.home)),height:.16}]))"
     for feature in json.loads(subprocess.check_output(["node","--input-type=module","-e",js],cwd=ASSETS.parents[2])):
         x,z=feature["xz"];pin=feature["name"]=="pin/105"
+        if pin:
+            k=math.hypot(x,6371+local_floor(x,z),z)/6371;x*=k;z*=k
         out.setdefault(feature["name"] if pin else "site/"+feature["name"],[]).append([x,local_floor(x,z)+feature["height"],z,0 if pin else 10])
     for a in places:out["address/"+a["name"]]=[[*a["anchor"],-20]]
     return out

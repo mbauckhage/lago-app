@@ -1,4 +1,6 @@
-// Both renderers measure season progress along this same projected spline.
+import streets from './assets/rapperswil-road.json' with {type:'json'};
+
+// Both renderers measure season progress along the same projected course.
 export const project = ([lon, lat]) => [80 + (lon - 5.95) * 310, 85 + (47.80 - lat) * 442];
 export const unproject = ([x, y]) => [5.95 + (x - 80) / 310, 47.80 - (y - 85) / 442];
 // BFS / GEOSTAT, 2021, distributed by Swiss Maps. WGS84 polygon rings.
@@ -31,7 +33,8 @@ export const lakePolygons=[
   [[[6.84904,46.38967],[6.8298,46.3877],[6.80613,46.39534],[6.79189,46.39473],[6.75341,46.4057],[6.73695,46.40656],[6.71864,46.41002],[6.67832,46.40915],[6.66852,46.40656],[6.63708,46.40817],[6.61932,46.40509],[6.58917,46.40398],[6.54552,46.39645],[6.51482,46.40595],[6.49244,46.39941],[6.48282,46.39189],[6.48301,46.38338],[6.47746,46.37697],[6.43362,46.36193],[6.41346,46.36094],[6.39071,46.34158],[6.36352,46.34849],[6.3528,46.36008],[6.35002,46.36883],[6.34447,46.3713],[6.33116,46.37093],[6.32709,46.37303],[6.30415,46.3676],[6.27752,46.35108],[6.2777,46.34664],[6.25773,46.32629],[6.25902,46.32124],[6.25033,46.30829],[6.24219,46.30582],[6.24293,46.29929],[6.23683,46.29152],[6.22887,46.28671],[6.21722,46.27302],[6.21001,46.26711],[6.19947,46.26501],[6.19484,46.25872],[6.19355,46.23912],[6.17283,46.21335],[6.15434,46.20582],[6.15452,46.22247],[6.15101,46.22925],[6.15378,46.24701],[6.15859,46.25638],[6.17043,46.27155],[6.17228,46.27722],[6.16858,46.28375],[6.17117,46.29559],[6.18282,46.3057],[6.18837,46.3115],[6.19651,46.31815],[6.2015,46.32654],[6.20779,46.33973],[6.20945,46.34923],[6.21371,46.35416],[6.22776,46.36772],[6.24792,46.38449],[6.24922,46.38758],[6.25976,46.39386],[6.27493,46.39164],[6.27881,46.39658],[6.28307,46.39892],[6.28251,46.40681],[6.2912,46.41544],[6.29194,46.4237],[6.29786,46.42568],[6.31044,46.43345],[6.32098,46.44467],[6.33264,46.45046],[6.34614,46.46168],[6.35243,46.46218],[6.38035,46.46563],[6.39256,46.46131],[6.40588,46.46057],[6.4192,46.46859],[6.43695,46.47179],[6.44953,46.475],[6.45582,46.47981],[6.46211,46.47919],[6.46414,46.48721],[6.47191,46.49202],[6.48042,46.49214],[6.48818,46.50262],[6.4978,46.50607],[6.50705,46.51581],[6.51389,46.51606],[6.52333,46.51581],[6.54034,46.50866],[6.55921,46.50866],[6.56568,46.51298],[6.58103,46.51877],[6.58732,46.5184],[6.59232,46.51927],[6.60193,46.51322],[6.60859,46.51359],[6.62894,46.50607],[6.64336,46.5057],[6.66593,46.50644],[6.6687,46.50509],[6.67684,46.50472],[6.70292,46.49695],[6.72271,46.48671],[6.73917,46.49017],[6.75101,46.48745],[6.76118,46.48042],[6.77875,46.47475],[6.78726,46.47438],[6.79947,46.47216],[6.8139,46.47019],[6.83258,46.46809],[6.83628,46.46131],[6.85274,46.45749],[6.8605,46.44775],[6.87789,46.44639],[6.88122,46.44245],[6.90508,46.43924],[6.91007,46.43098],[6.9184,46.43012],[6.92413,46.42222],[6.9306,46.40965],[6.92025,46.39707],[6.90083,46.39744],[6.89583,46.39534],[6.87771,46.39645],[6.86753,46.39423],[6.85976,46.39547],[6.85884,46.38708],[6.84904,46.38967]]]
 ];
 export function createRaceCourse(showCityStages) {
-const home=project([8.815,47.226]), island=project([8.782,47.219]), dock=project([8.780,47.204]);
+const outbound=showCityStages?streets.outbound.map(project):[],finish=showCityStages?streets.finish.map(project):[];
+const home=showCityStages?finish.at(-1):project([8.815,47.226]),island=project([8.782,47.219]),dock=showCityStages?outbound[0]:project([8.780,47.204]);
 const zurich=project([8.54,47.38]), fiesch=project([8.13,46.40]);
 const tenero = project(showCityStages ? [8.882, 46.182] : [8.85, 46.17]);
 const scuol=project([10.30,46.795]), sent=project([10.336,46.817]), bendel=project([9.14,47.28]);
@@ -40,9 +43,10 @@ const lausanne = project([6.633, 46.522]), stGallen = project([9.377, 47.424]);
 const klosters = project([9.884, 46.856]), sagliains = project([10.096, 46.762]);
 const via=(...coords)=>coords.map(project);
 const corners=[
-  home, ...via([8.801,47.221],[8.790,47.217]), island, ...via([8.774,47.215]), dock,
+  home, ...(showCityStages?via([8.808,47.2255],[8.794,47.224]):via([8.801,47.221],[8.790,47.217])), island,
+  ...(showCityStages?via([8.792,47.2175],[8.806,47.2234],[8.8126,47.2258]):via([8.774,47.215])), dock,
   // Left bank to Zürich, then across the Mittelland to Lake Geneva.
-  ...via([8.758,47.200],[8.714,47.201],[8.674,47.204],[8.641,47.220],[8.604,47.245],[8.577,47.263],[8.554,47.291],[8.536,47.307],[8.535,47.338]), zurich,
+  ...(showCityStages?outbound.slice(1):via([8.758,47.200])), ...via([8.714,47.201],[8.674,47.204],[8.641,47.220],[8.604,47.245],[8.577,47.263],[8.554,47.291],[8.536,47.307],[8.535,47.338]), zurich,
   ...(showCityStages ? [
     ...via([8.49,47.36],[8.41,47.31],[8.38,47.25],[8.41,47.20],[8.43,47.16],[8.38,47.115],[8.32,47.09]), luzern,
     ...via([8.26,47.054],[8.19,47.08],[8.165,47.12],[8.095,47.164],[7.99,47.188],[7.88,47.214],
@@ -98,10 +102,11 @@ const corners=[
       [9.445,47.257],[9.442,47.308],[9.465,47.359],[9.443,47.402]), stGallen,
     ...via([9.315,47.435],[9.26,47.423],[9.216,47.393],[9.185,47.353],[9.14,47.329],[9.117,47.303])
   ] : via([9.56,46.98],[9.51,47.04],[9.48,47.09],[9.46,47.14],[9.40,47.15],[9.35,47.20],[9.31,47.20],[9.26,47.21],[9.20,47.22],[9.17,47.24],[9.13,47.26])), bendel,
-  ...via([9.12,47.265],[9.09,47.275],[9.08,47.245],[9.065,47.235],[9.04,47.225],[9.01,47.224],[8.98,47.216],[8.94,47.22],[8.89,47.23],[8.85,47.23],[8.833,47.229])
+  ...via([9.12,47.265],[9.09,47.275],[9.08,47.245],[9.065,47.235],[9.04,47.225],[9.01,47.224],[8.98,47.216],[8.94,47.22]),
+  ...(showCityStages?finish.slice(0,-1):via([8.89,47.23],[8.85,47.23],[8.833,47.229]))
 ];
-const dockIndex=corners.indexOf(dock);
-const path = [], dist = [];
+const dockCorner=corners.indexOf(dock),exitCorner=corners.indexOf(outbound.at(-1)),finishCorner=corners.indexOf(finish[0]);
+const path = [], dist = [], starts=[];
 let length = 0;
 function append(p) {
   const prev = path.at(-1);
@@ -110,7 +115,15 @@ function append(p) {
   dist.push(length);
 }
 for (let i = 0; i < corners.length; i++) {
+  starts.push(path.length);
   const [a, b, c, d] = [-1, 0, 1, 2].map(j => corners[(i + j + corners.length) % corners.length]);
+  // Keep the mapped bends and intersections. Densify long straights for terrain
+  // sampling without rounding corners or giving every OSM vertex 32 samples.
+  if(showCityStages && ((i>=dockCorner && i<exitCorner)||i>=finishCorner)) {
+    const steps=Math.max(1,Math.ceil(Math.hypot(c[0]-b[0],c[1]-b[1])/.10));
+    for(let j=0;j<steps;j++) append(b.map((v,k)=>v+(c[k]-v)*j/steps));
+    continue;
+  }
   for (let j = 0; j < 32; j++) {
     const t = j / 32;
     append(b.map((v, k) => 0.5 * (2*v + (-a[k]+c[k])*t +
@@ -149,9 +162,9 @@ function progressNear([x,y]) {
   }
   return dist[index]/length;
 }
-const waterEnd=dist[dockIndex*32]/length;
-const railStartIndex = corners.indexOf(sagliains) * 32;
-const railEndIndex = corners.indexOf(klosters) * 32;
+const dockIndex=starts[dockCorner],waterEnd=dist[dockIndex]/length;
+const railStartIndex = starts[corners.indexOf(sagliains)];
+const railEndIndex = starts[corners.indexOf(klosters)];
 const railStart = showCityStages ? dist[railStartIndex] / length : 0;
 const railEnd = showCityStages ? dist[railEndIndex] / length : 0;
 const stationApproach = 28 / length;
@@ -160,7 +173,9 @@ const vereina = showCityStages ? {
   end: railEnd + stationApproach,
   ...pose((railStart + railEnd) / 2)
 } : null;
-return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
+const localRoad=i=>showCityStages && ((i>=dockIndex && i<=starts[exitCorner])||i>=starts[finishCorner]);
+const seedamm=showCityStages?{spans:streets.bridges.map(pair=>pair.map(i=>starts[dockCorner+i])),last:starts[dockCorner+streets.causewayEnd]}:null;
+return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,waterEnd,railStart,railEnd,stationApproach,vereina,dockIndex,railStartIndex,railEndIndex,localRoad,seedamm,
   places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, klosters, sagliains, stGallen, bendel } };
 }
 
@@ -270,13 +285,13 @@ for(const polygon of lakePolygons){
 }
 ellipse(island[0],island[1],3,1.8,'#f2d59e');ellipse(island[0],island[1]-1,2.5,1.3,'#74a46c');
 const roads = vereina
-  ? [path.slice(dockIndex * 32, railStartIndex + 1), path.slice(railEndIndex)]
-  : [path.slice(dockIndex * 32)];
+  ? [path.slice(dockIndex, railStartIndex + 1), path.slice(railEndIndex)]
+  : [path.slice(dockIndex)];
 for (const road of roads) {
   if(road.length<2) continue;
   line(road,'#576d5b',15);line(road,'#f7e4b7',12);line(road,'#a35845',8);line(road,'#f9ae75',4);
 }
-const water = path.slice(0, dockIndex * 32 + 1);
+const water = path.slice(0, dockIndex + 1);
 if (vereina && routeEnd>=railStart) {
   const tracks = path.slice(railStartIndex, railEndIndex + 1);
   line(tracks, '#71826d', 12);

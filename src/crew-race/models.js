@@ -63,7 +63,7 @@ function workshop(cellSize = Infinity,kit=null) {
   return { base,part,finish };
 }
 
-export function scenery(field,course,night) {
+export function scenery(field,network,night) {
   const {base,part,finish}=workshop(Infinity,{facade:facadeMaterial(night)});
   const stone = '#e8d9ae', white = '#f2e7cb', tile = '#aa503a', slate = '#53656b', copper = '#71a298';
   const set = (ll,angle,scale=1) => {
@@ -79,8 +79,8 @@ export function scenery(field,course,night) {
     part('box',x,h*.72,z+w*.51,w*.19,h*.15,.025,slate);
     part('spire',x,h,z,w*1.64,top,w*1.64,color);
   }
-  const [startX,startZ]=coursePosition(course,0),[runX,runZ]=coursePosition(course,.0004);
-  base(startX,field.at(startX,startZ)+.009,startZ,-Math.atan2(runZ-startZ,runX-startX),.12);
+  const start=network.position(0),run=network.position(.0004);
+  base(start.x,start.y+.009,start.z,-Math.atan2(run.z-start.z,run.x-start.x),.12);
   for (const z of [-.22,.22]) part('box',0,0,z,.026,.29,.026,slate);
   for (let i=0;i<8;i++) for (let j=0;j<2;j++) {
     part('box',0,.23+j*.055,-.1925+i*.055,.035,.055,.055,(i+j)%2?slate:white);

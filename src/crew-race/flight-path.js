@@ -11,6 +11,7 @@ export function coursePlaces({ places,progressNear }) {
   return [
     ['Rapperswil', 'Start / Ziel · Zürichsee', places.home],
     ['Insel Lützelau', 'Seeetappe · Zürichsee', places.island],
+    ['Seedamm','Strassenbrücke · Hurden',project([8.80810,47.21935])],
     ['Zürich', 'Limmatstadt · ZH', places.zurich],
     ['Luzern', 'Vierwaldstättersee · LU', places.luzern],
     ['Bern', 'Aareschlaufe · BE', places.bern],

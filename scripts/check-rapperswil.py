@@ -14,7 +14,7 @@ from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PIL import Image,ImageColor
+from PIL import Image,ImageChops,ImageColor
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -35,9 +35,12 @@ PROBE="""const gl=WebGL2RenderingContext.prototype,bind=gl.bindFramebuffer,link=
    return [(1+x/w)*c.clientWidth/2,(1-y/w)*c.clientHeight/2]};
  gl.bindFramebuffer=function(t,fb){if(t===this.FRAMEBUFFER||t===this.DRAW_FRAMEBUFFER)targets.set(this,fb);return bind.apply(this,arguments)};
  gl.linkProgram=function(p){link.call(this,p);const src=this.getAttachedShaders(p).map(s=>this.getShaderSource(s)).join(' ');
-   tags.set(p,src.match(/#define SHADER_NAME (RapperswilSurvey|RapperswilCreases)/)?.[1])};
+   tags.set(p,src.match(/#define SHADER_NAME (RapperswilSurvey|RapperswilCreases|SurveyBuildingBloom|SeedammDeck)/)?.[1])};
  gl.useProgram=function(p){active.set(this,tags.get(p));return use.apply(this,arguments)};
- gl.clear=function(){if(!targets.get(this)&&this.canvas.matches?.('.viewport')){window.surveyDraw={triangles:0,edges:0};frames.push(performance.now())}return clear.apply(this,arguments)};
+ gl.clear=function(){if(!targets.get(this)&&this.canvas.matches?.('.viewport')){window.surveyDraw={triangles:0,edges:0,bloom:0,deck:0};frames.push(performance.now())}return clear.apply(this,arguments)};
+ const inst=gl.drawArraysInstanced,arrays=gl.drawArrays;
+ gl.drawArraysInstanced=function(){if(active.get(this)==='SurveyBuildingBloom'){surveyDraw.bloom++;if(window.muteBloom)return}return inst.apply(this,arguments)};
+ gl.drawArrays=function(){if(!targets.get(this)&&active.get(this)==='SeedammDeck')surveyDraw.deck++;return arrays.apply(this,arguments)};
  gl.drawElements=function(mode,count){if(!targets.get(this)){const tag=active.get(this);
    if(tag==='RapperswilSurvey')surveyDraw.triangles+=count/3;if(tag==='RapperswilCreases')surveyDraw.edges+=count/2}
    return draw.apply(this,arguments)};"""
@@ -70,6 +73,29 @@ def check_roof(page,place,swatch):
         h,s,v=colorsys.rgb_to_hsv(r,g,b)
         if abs((h-hue+.5)%1-.5)<.055 and s>.32 and v>=200:matches+=1
     assert matches>18,"No brightly lit pixels matching the shortcut swatch at the surveyed roof"
+
+def bloom_frame(page,mute):
+    n=page.evaluate("value=>{window.muteBloom=value;document.dispatchEvent(new Event('visibilitychange'));return frames.length}",mute)
+    page.wait_for_function("n=>frames.length>n",arg=n)
+    return Image.open(io.BytesIO(page.locator(".viewport").screenshot(scale="css"))).convert("RGB")
+
+def check_bloom(page,points):
+    off,on=bloom_frame(page,True),bloom_frame(page,False)
+    assert page.evaluate("surveyDraw.bloom>0")
+    xs,ys=zip(*page.evaluate("ps=>ps.map(roofPixel)",points))
+    left,right,top,bottom=min(xs),max(xs),min(ys),max(ys)
+    lit=0
+    for y in range(max(0,int(top)-24),min(on.height,math.ceil(bottom)+25)):
+        for x in range(max(0,int(left)-24),min(on.width,math.ceil(right)+25)):
+            # Outside the bounding box of *all* source vertices, even a bright façade
+            # cannot pass this assertion without light spreading past the silhouette.
+            gap=max(left-x,x-right,top-y,y-bottom)
+            if gap<=1:continue
+            gain=max(b-a for a,b in zip(off.getpixel((x,y)),on.getpixel((x,y))))
+            if gain>5:
+                assert gap<22,"Bloom leaking past the local kernel"
+                lit+=1
+    assert lit>20,"No bloom beyond the selected shell"
 
 
 def main():
@@ -118,6 +144,7 @@ def main():
                         p.wait_for_timeout(260);p.wait_for_load_state("networkidle")
                         assert p.evaluate("points=>inFrame(points)",shell_points(a,survey)),f"Shell clipped in the arrival view for entry {i+1}"
                         check_roof(p,a,swatches[-1])
+                        if i==0:check_bloom(p,shell_points(a,survey))
                         state=p.evaluate("surveyDraw");assert 0<state["triangles"]<=(110000 if mobile else 220000)
                         assert p.locator(".locator svg").get_attribute("aria-description")==f"Kameraposition: {name}"
                         assert not p.locator(".atlas-label-address").count()
@@ -139,6 +166,7 @@ def main():
                         visit(p,f"Gebäude {len(places)}")
                         p.wait_for_function("Number(document.querySelector('.flight').dataset.night)>.95 && surveyDraw.triangles>0")
                         check_roof(p,places[-1],swatches[-1])
+                        check_bloom(p,shell_points(places[-1],survey))
                         scene=p.locator(".viewport").screenshot(scale="css",style=".atlas-label,.pin,.tools,.race-ticker,.locator,.weather-pop{visibility:hidden!important}")
                         rgb=Image.open(io.BytesIO(scene)).convert("RGB").tobytes()
                         assert sum(r>185 and r>1.13*g and g>1.24*b for r,g,b in zip(rgb[::3],rgb[1::3],rgb[2::3]))>75,"No cartographic night lights on the surveyed blocks"
@@ -150,8 +178,17 @@ def main():
                     p.wait_for_function("Number(document.querySelector('.flight').dataset.distance)>3.9 && surveyDraw.triangles>0")
                     p.wait_for_timeout(300);p.wait_for_load_state("networkidle")
                     if args.evidence:p.screenshot(path=args.evidence/f"{'phone' if mobile else 'desktop'}-town.jpg",quality=90,scale="css")
+                    p.locator(".places > summary").click();p.get_by_role("button",name="Seedamm · Strassenbrücke").click()
+                    p.wait_for_function("surveyDraw.deck>0 && Number(document.querySelector('.flight').dataset.distance)<.6")
+                    p.wait_for_timeout(350);p.wait_for_load_state("networkidle")
+                    # The oblique view can include selected houses on the far shore.
+                    # The central deck and lake must stay unchanged, even then.
+                    off,on=bloom_frame(p,True),bloom_frame(p,False)
+                    w,h=on.size;deck=(w//4,h*2//5,3*w//4,h*4//5)
+                    assert not ImageChops.difference(off.crop(deck),on.crop(deck)).getbbox(),"The lake or bridge emits bloom"
+                    if args.evidence:p.screenshot(path=args.evidence/f"{'phone' if mobile else 'desktop'}-seedamm.jpg",quality=90,scale="css")
                     p.get_by_role("button",name="Ganze Strecke zeigen").click();p.wait_for_selector('[data-phase="overview"]')
-                    assert p.evaluate("surveyDraw.triangles===0") and not p.locator(".atlas-label-address").count()
+                    assert p.evaluate("surveyDraw.triangles===0 && surveyDraw.bloom===0") and not p.locator(".atlas-label-address").count()
                     assert 0<len(files)<len(survey["tiles"]),len(files)
                     assert not foreign and street_files,(foreign,street_files)
                     print("Phone" if mobile else "Desktop","verified",len(places),"surveyed roof accents;",len(files),"local mesh tiles;",len(street_files),"local street tiles; no external requests.")
@@ -161,14 +198,13 @@ def main():
                         p.locator(".places > summary").click();assert not p.locator(".building-places").count()
                         p.get_by_role("button",name="Rapperswil · Start / Ziel").click()
                         p.wait_for_function("surveyDraw.triangles>0");p.wait_for_load_state("networkidle")
-                        assert not p.locator(".atlas-label-address").count()
-                        if args.evidence:
-                            p.screenshot(path=args.evidence/"municipal-survey.jpg",quality=91,scale="css")
-                            for _ in range(5):p.get_by_role("button",name="Vergrössern").click()
-                            p.wait_for_function("Number(document.querySelector('.flight').dataset.distance)<.8 && surveyDraw.triangles>0")
-                            p.locator(".atlas-label-street").first.wait_for()
-                            p.wait_for_load_state("networkidle")
-                            p.screenshot(path=args.evidence/"rapperswil-old-town.jpg",quality=91,scale="css")
+                        assert not p.locator(".atlas-label-address").count() and not p.evaluate("surveyDraw.bloom")
+                        if args.evidence:p.screenshot(path=args.evidence/"municipal-survey.jpg",quality=91,scale="css")
+                        for _ in range(5):p.get_by_role("button",name="Vergrössern").click()
+                        p.wait_for_function("Number(document.querySelector('.flight').dataset.distance)<.8 && surveyDraw.triangles>0")
+                        p.locator(".atlas-label-street").first.wait_for();p.wait_for_load_state("networkidle")
+                        assert not p.evaluate("surveyDraw.bloom"),"Unselected buildings must not emit bloom even at street scale"
+                        if args.evidence:p.screenshot(path=args.evidence/"rapperswil-old-town.jpg",quality=91,scale="css")
                         fixtures["/api/race/buildings"]=overlay
                     assert not fail,fail;ctx.close()
         finally:server.shutdown()

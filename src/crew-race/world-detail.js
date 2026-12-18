@@ -64,7 +64,9 @@ export function worldDetail(invalidate) {
     const local=lon>w+.12&&lon<e-.12&&lat>s+.12&&lat<n-.12;
     const nextHeight=!saveData && !local && mercator && range<180?job('height',8,lon,lat):null;
     const z=clamp(Math.round(Math.log2(40075*Math.cos(lat*Math.PI/180)/Math.max(1.15*range,.16))),8,17);
-    const town=exploring && range<1.6 && surveyedTown(lon,lat);
+    // The local street plates also cover the crossing outside the municipal polygon.
+    const seedamm=lon>=8.791 && lon<=8.815 && lat>=47.205 && lat<=47.224;
+    const town=exploring && range<1.6 && (seedamm||surveyedTown(lon,lat));
     const nextInk=town?job('ink',Math.max(14,z),lon,lat,true):
       !saveData&&exploring&&mercator&&(range<1.6||(!local&&range<38))?job('ink',z,lon,lat):null;
     if(nextHeight?.key!==wanted.height?.key || nextInk?.key!==wanted.ink?.key) {

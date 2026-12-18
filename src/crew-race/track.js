@@ -2,8 +2,7 @@ import * as T from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { clamp,worldXZ } from './geodesy.js';
-import { unproject } from './illustration.js';
+import { clamp } from './geodesy.js';
 import { roadLamps } from './night-lights.js';
 import { portalScale } from './tunnels.js';
 
@@ -58,8 +57,9 @@ function tunnelPortals(scene,mouths) {
 export function buildCourse(scene,course,field,night,network,end) {
   if(end===0) return ()=>{};
   const reached=course.indexAt(end);
-  const points=course.prefix(end).map((xy,i)=>i<=reached?network.points[i]:worldXZ(unproject(xy)));
-  const dock=course.dockIndex*32,legs=[[0,dock,'water']];
+  const points=network.points.slice(0,reached+1);
+  if(end>course.progressAtIndex(reached)) {const {x,z}=network.position(end);points.push([x,z]);}
+  const dock=course.dockIndex,legs=[[0,dock,'water']];
   let cursor=dock;
   for(const bore of network.spans) {
     if(cursor<bore.first) legs.push([cursor,bore.first,'road']);
@@ -67,7 +67,7 @@ export function buildCourse(scene,course,field,night,network,end) {
   }
   legs.push([cursor,points.length-1,'road']);
   const lines=[], widthUniform={value:1};
-  const lamps=roadLamps(scene,points,field,night,network.covered),portals=tunnelPortals(scene,network.mouths.filter(m=>m.index<=reached));
+  const lamps=roadLamps(scene,points,field,night,network.covered,course.localRoad,network.deckAt),portals=tunnelPortals(scene,network.mouths.filter(m=>m.index<=reached));
   const batches=new Map(),traces=new Map();
   for(const [first,legEnd,kind,bore] of legs) {
     const last=Math.min(legEnd,points.length-1);if(last<=first) continue;
@@ -80,28 +80,30 @@ export function buildCourse(scene,course,field,night,network,end) {
       const [x,z]=points[i], before=points[Math.max(0,i-1)], after=points[Math.min(i+1,points.length-1)];
       const dx=after[0]-before[0],dz=after[1]-before[1],len=Math.hypot(dx,dz)||1;
       if(i>first) km+=Math.hypot(x-before[0],z-before[1]);
-      const width=kind==='road'?.065:kind==='rail'?.046:.032;
+      const local=kind==='road' && course.localRoad(i);
+      const width=local?.0035:kind==='road'?.065:kind==='rail'?.046:.032;
       const p=Math.min(end,course.progressAtIndex(i)),ground=field.at(x,z),y=bore?network.floor(bore,p,ground):ground;
+      const deck=local?(i>reached?network.position(end).y:network.deckAt(i)):undefined;
       for(const side of [-1,1]) {
         const px=x-side*width*dz/len,pz=z+side*width*dx/len;
         const gy=field.at(px,pz);
-        vertices.push(px,(bore?network.floor(bore,p,gy):gy)+.036,pz);uv.push((side+1)/2,km);
-        spine.push(x,y+.010,z);
+        vertices.push(px,local?(deck??gy)+.002:(bore?network.floor(bore,p,gy):gy)+.036,pz);uv.push((side+1)/2,km);
+        spine.push(x,(deck??y)+(local?.002:.010),z,Number(local));
       }
       if(i>first && Math.min(previousDepth,ground-y)<.10) {
         const a=offset+2*(i-first-1);indices.push(a,a+1,a+2,a+2,a+1,a+3);
       }
       previousDepth=ground-y;
-      if((i-first)%2===0||i===last) {const pt=[x,ground+.062,z];if(previous) centre.push(...previous,...pt);previous=pt;}
+      if(local||(i-first)%2===0||i===last) {const pt=[x,ground+.062,z];if(previous) centre.push(...previous,...pt);previous=pt;}
     }
   }
   for(const [kind,{vertices,spine,uv,indices}] of batches) {
     const geometry=new T.BufferGeometry();
     geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
-    geometry.setAttribute('spine',new T.Float32BufferAttribute(spine,3));
+    geometry.setAttribute('spine',new T.Float32BufferAttribute(spine,4));
     geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geometry.setIndex(indices);
     const ribbon=new T.ShaderMaterial({side:T.DoubleSide,uniforms:{widthFactor:widthUniform,night},
-      vertexShader:`attribute vec3 spine;uniform float widthFactor;varying vec2 track;void main(){track=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(mix(spine,position,widthFactor),1.);}`,
+      vertexShader:`attribute vec4 spine;uniform float widthFactor;varying vec2 track;void main(){track=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(mix(spine.xyz,position,mix(widthFactor,1.,spine.w)),1.);}`,
       fragmentShader:`varying vec2 track;uniform float night;void main(){float side=abs(track.x-.5)*2.;
         vec3 col=${kind==='road' ? `mix(vec3(.092,.10,.10),mix(vec3(.91,.18,.07),vec3(.98,.88,.68),step(.5,fract(track.y*2.7))),smoothstep(.66,.8,side))` :
           kind==='water'?'vec3(.17,.79,.87)':`mix(vec3(.21,.14,.12),vec3(.81,.8,.71),step(.48,side)*step(side,.74))`};

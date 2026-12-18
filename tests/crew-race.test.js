@@ -11,9 +11,10 @@ import { vehicles } from '../src/crew-race/models.js';
 import { buildCourse } from '../src/crew-race/track.js';
 
 test('the inset and uploaded boat, road and tunnel geometry end at the exact leader, not the next sample',()=>{
-  const c=createRaceCourse(true),field={at:()=>0,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
+  const c=createRaceCourse(true),field={at:(x,z)=>Math.sqrt(radius**2-x*x-z*z)-radius,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
   const key=(x,z)=>`${Math.fround(x)},${Math.fround(z)}`;
-  for(const end of [0,c.waterEnd*.43,.21,c.railStart+(c.railEnd-c.railStart)*.347,1]) {
+  const [a,b]=c.seedamm.spans[1];
+  for(const end of [0,c.waterEnd*.43,(c.progressAtIndex(a)+c.progressAtIndex(b))/2,.21,c.railStart+(c.railEnd-c.railStart)*.347,1]) {
     const group=new Group(),trace=buildCourse(group,c,field,{value:0},net,end);trace(20);
     if(!end) {assert.equal(group.children.length,0);continue;}
     const {x,y}=c.pose(end),last=worldXZ(unproject([x,y])),tip=key(...last),allowed=new Set(c.prefix(end).map(pt=>key(...worldXZ(unproject(pt)))));
@@ -135,13 +136,33 @@ test('road and rail tunnel passes slow while the riders are framed, including on
 
 test('the flight, kart map and inset meet at the start, dock and Vereina stations', () => {
   const c = createRaceCourse(true);
-  for (const [t, ll] of [[0,[8.815,47.226]],[c.waterEnd,[8.780,47.204]],
-    [c.railStart,[10.096,46.762]],[c.railEnd,[9.884,46.856]],[1,[8.815,47.226]]]) {
+  const quay=[8.813711,47.226126];
+  for (const [t, ll] of [[0,quay],[c.waterEnd,quay],
+    [c.railStart,[10.096,46.762]],[c.railEnd,[9.884,46.856]],[1,quay]]) {
     const actual = coursePosition(c,t), expected = worldXZ(ll);
     assert.ok(Math.hypot(actual[0]-expected[0],actual[1]-expected[1]) < 1e-8);
     const {x,y}=c.pose(t);
     assert.deepEqual(project(unproject([x,y])).map(Math.round),[x,y].map(Math.round));
   }
+});
+
+test('the detailed course follows mapped street vertices in order and takes the Seedamm road deck, not the footbridge',()=>{
+  const c=createRaceCourse(true),net=courseTunnels(c,{at:(x,z)=>Math.sqrt((radius+.59)**2-x*x-z*z)-radius});
+  const controls=[[8.816376,47.226974],[8.816437,47.225264],[8.813315,47.223662],
+    [8.808536,47.219715],[8.807657,47.218990],[8.799732,47.213554],[8.7937,47.207183],
+    [8.890529,47.231022],[8.858712,47.229614],[8.83292,47.229137]];
+  let last=c.dockIndex;
+  for(const ll of controls) {
+    const xy=project(ll),i=c.path.findIndex(([x,y],j)=>j>last && Math.hypot(x-xy[0],y-xy[1])<1e-8);
+    assert.ok(i>last && c.localRoad(i));last=i;
+  }
+  for(const [a,b] of c.seedamm.spans) {
+    const p=(c.progressAtIndex(a)+c.progressAtIndex(b))/2,position=net.position(p);
+    assert.equal(position.bore,undefined);assert.ok(position.y>position.ground);
+    const {x,y}=c.pose(p),actual=geographic(position.x,position.ground,position.z);
+    assert.ok(Math.hypot(...actual.map((v,i)=>(v-unproject([x,y])[i])*111000))<.05,'3D road and map must agree at the elevated surface');
+  }
+  assert.equal(createRaceCourse(false).seedamm,null);
 });
 
 test('one uninterrupted course passes every occupied distance in order and keeps ties together', () => {

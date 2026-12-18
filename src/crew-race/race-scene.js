@@ -8,6 +8,7 @@ import { worldDetail } from './world-detail.js';
 import { clearance, explorer, flightCamera, gestures, riderCamera } from './atlas-camera.js';
 import { atmosphere } from './sky.js';
 import { buildCourse } from './track.js';
+import { seedamm } from './seedamm.js';
 import { courseTunnels } from './tunnels.js';
 import { tunnelCutaways } from './tunnel-cutaways.js';
 import { landmarks, scenery, vehicles, worldSymbols } from './models.js';
@@ -77,12 +78,13 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   Object.assign(light.shadow.camera,{left:-10,right:10,top:10,bottom:-10,near:1,far:170});
   light.shadow.camera.updateProjectionMatrix();light.shadow.bias=-.00028;light.shadow.normalBias=.014;light.shadow.intensity=.44;
   const tunnels=courseTunnels(course,field);
+  race.add(seedamm(course.seedamm,tunnels));
   const cutaways=tunnelCutaways(scene,small);
   const symbols=worldSymbols(scene,field,course,schedule,small,night,tunnels.covered);
   const nearTicino=m=>Math.hypot((m.ll[0]-8.90)*76,(m.ll[1]-46.425)*111.2);
   const bookmarks={rail:tunnels.mouths.find(m=>m.bore.kind==='rail'),
     road:tunnels.mouths.filter(m=>m.bore.kind==='road').reduce((a,b)=>nearTicino(a)<nearTicino(b)?a:b)};
-  race.add(scenery(field,course,night));
+  race.add(scenery(field,tunnels,night));
   scene.fog=new T.FogExp2('#c3d6d5',.003);
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();onLost();},{signal});
 
@@ -104,8 +106,8 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     manual('focus');focusId=id;
     pose=riderCamera(rail,field,group);
   }
-  function locate(lon,lat,distance=14,regionName=null) {
-    manual('explore');nav.set([lon,lat],distance,Math.PI+.20,1.02);
+  function locate(lon,lat,distance=14,regionName=null,tilt=1.02) {
+    manual('explore');nav.set([lon,lat],distance,Math.PI+.20,tilt);
     if(regionName) selectedRegion={name:regionName,region:'Wetterregion',lon,lat};
   }
   function locateBuilding(egid) {

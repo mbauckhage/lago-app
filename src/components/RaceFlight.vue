@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import Icon from '../Icon.vue';
-import { countryRings, createRaceCourse, project } from '../crew-race/illustration.js';
+import { countryRings, createRaceCourse, project,unproject } from '../crew-race/illustration.js';
 import { coursePlaces, occupiedPositions } from '../crew-race/flight-path.js';
 import { survey,surveyAccents,surveyPlaces } from '../crew-race/rapperswil-data.js';
 
@@ -23,7 +23,7 @@ const view = shallowRef({ kind:'loading',place:initialPlace,xy:initialPlace.xy,m
 const line = points => points.map(([x,y],i) => `${i ? 'L' : 'M'}${Math.round(x)},${Math.round(y)}`).join('');
 const border = line(countryRings[0].filter((_,i)=>i%4===0).map(project))+'Z';
 const circuit = computed(()=>props.routeEnd>0?line(course.prefix(props.routeEnd,12)):'');
-const sent=places.find(p=>p.name==='Sent');
+const sent=places.find(p=>p.name==='Sent'),seedamm=places.find(p=>p.name==='Seedamm');
 const sentReached=computed(()=>sent.progress<=props.routeEnd);
 const dots = computed(()=>occupiedPositions(props.standings).map(g=>({...course.pose(g.progress),color:g.riders[0].color})));
 const inTour = computed(()=>['orbit','arrival','course','rider','pullback'].includes(view.value.kind));
@@ -36,7 +36,9 @@ const weatherText=computed(()=>{
   return w.label+(s?.poh>=80?` · ${s.poh} %`:'')+(s?.temperature!=null?` · ${Math.round(s.temperature)}°`:'');
 });
 const atlasPlaces=computed(()=>[
-  ['Rapperswil · Start / Ziel',8.815,47.226,4],...(sentReached.value?[['Sent · Wendepunkt',10.336,46.817,5]]:[]),
+  ['Rapperswil · Start / Ziel',...unproject(initialPlace.xy),4],
+  ...(props.routeEnd>=seedamm.progress?[['Seedamm · Strassenbrücke',...unproject(seedamm.xy),.55,null,.36]]:[]),
+  ...(sentReached.value?[['Sent · Wendepunkt',10.336,46.817,5]]:[]),
   ['Rheintal · Vaduz',9.52,47.14,16],['Genfersee · Évian',6.59,46.40,19],
   ['Comersee · Italien',9.24,46.00,16],['Schwarzwald · Deutschland',8.13,47.88,20],
   ['Innsbruck · Österreich',11.40,47.27,18],['Fuji · Japan',138.73,35.36,35],
