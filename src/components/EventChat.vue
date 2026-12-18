@@ -209,7 +209,8 @@ function reply(message) {
   if (sending.value) return;
   replyTo.value = message;
   closeActions();
-  composer.value?.focus({ preventScroll: true });
+  // Keep focus in the gesture handler so the browser can open the keyboard and reveal the field.
+  composer.value?.focus();
 }
 
 async function react(message, emoji) {
