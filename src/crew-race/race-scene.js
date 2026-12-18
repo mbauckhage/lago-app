@@ -330,7 +330,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function hud(now) {
     if(now-hudTime>260) {
       const bounds=canvas.getBoundingClientRect(),root=surface.parentElement;
-      const nodes=[...root.querySelectorAll('.weather-pop,.locator,.tools,details[open] > .map-panel'),root.parentElement.querySelector('.race-ticker')];
+      const nodes=[...root.querySelectorAll('.locator,.tools'),...root.parentElement.querySelectorAll('.race-ticker,.race-preview-3d')];
       reserved=nodes.filter(Boolean).map(el=>{const r=el.getBoundingClientRect();return [r.left-bounds.left+r.width/2,r.top-bounds.top+r.height/2,r.width,r.height];});
       hudTime=now;
     }
