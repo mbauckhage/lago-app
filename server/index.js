@@ -8,6 +8,7 @@ import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
+import { setupOnboarding } from './onboarding.js';
 import { seedDevelopment } from './development-data.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
@@ -132,8 +133,8 @@ async function member(req, access = 'approved', connection = db) {
 }
 
 function account(user) {
-  const { id, name, approved, admin, photo, birthday, nicknames, email_updates, push_updates, calendar_prompt_seen, calendar_token } = user;
-  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames } : {}), email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
+  const { id, name, approved, admin, photo, birthday, nicknames, email_updates, push_updates, calendar_prompt_seen, calendar_token, onboarding_stage } = user;
+  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames } : {}), email_updates, push_updates, calendar_prompt_seen, onboarding_stage, calendar_token: approved ? calendar_token : null };
 }
 
 const deliver = await setupPush(app, db, member, invalid);
@@ -141,6 +142,7 @@ await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
 setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
+setupOnboarding(app, db, member, invalid);
 if (crewEnabled) setupCrewHomes(app, db, member, error);
 if (crewEnabled) setupRaceWeather(app, member);
 if (crewEnabled) setupCrewScoring(app, db, member, error);
@@ -210,14 +212,18 @@ app.get('/api/me', async req => account(await member(req, 'signed-in')));
 
 app.patch('/api/me', async req => {
   const user = await member(req);
-  const { name, photo, birthday: submittedBirthday, nicknames: submittedNicknames, email_updates, push_updates } = req.body ?? {};
+  const { name, photo, birthday: submittedBirthday, nicknames: submittedNicknames, email_updates, push_updates, completeOnboardingFor } = req.body ?? {};
+  const completingOnboarding = completeOnboardingFor !== undefined;
+  if (completingOnboarding && completeOnboardingFor !== user.id) throw invalid('Dieses Profil gehört zu einem anderen Konto.');
   const hasBirthday = Object.hasOwn(req.body ?? {}, 'birthday');
   const hasNicknames = Object.hasOwn(req.body ?? {}, 'nicknames');
   if (!crewEnabled && (hasBirthday || hasNicknames)) throw error(403, 'Crew ist nicht verfügbar.');
   const displayName = name === undefined ? null : clean(name);
   const birthday = clean(submittedBirthday);
   const nicknames = Array.isArray(submittedNicknames) ? submittedNicknames.map(clean).filter(Boolean) : null;
-  if (displayName !== null && (!displayName || displayName.length > 35)) throw invalid('Gib einen Anzeigenamen mit höchstens 35 Zeichen ein.');
+  if ((completingOnboarding || displayName !== null) && (!displayName || displayName.length > 35)) {
+    throw invalid('Gib einen Anzeigenamen mit höchstens 35 Zeichen ein.');
+  }
   if (hasBirthday && submittedBirthday != null && typeof submittedBirthday !== 'string') throw invalid('Gib ein gültiges Geburtsdatum aus der Vergangenheit ein.');
   if (birthday && (!/^\d{4}-\d{2}-\d{2}$/.test(birthday) || !DateTime.fromISO(birthday, { zone: 'UTC' }).isValid || birthday > DateTime.now().setZone(zone).toISODate())) {
     throw invalid('Gib ein gültiges Geburtsdatum aus der Vergangenheit ein.');
@@ -230,8 +236,11 @@ app.patch('/api/me', async req => {
     if (preference !== undefined && typeof preference !== 'boolean') throw invalid('Wähle deine Benachrichtigungseinstellungen.');
   }
   const { rows: [updated] } = await db.query(
-    'UPDATE members SET name=coalesce($1,name),photo=coalesce($2,photo),birthday=CASE WHEN $3 THEN $4::date ELSE birthday END,nicknames=CASE WHEN $5 THEN $6::text[] ELSE nicknames END,email_updates=coalesce($7,email_updates),push_updates=coalesce($8,push_updates) WHERE id=$9 RETURNING *',
-    [displayName, photo, hasBirthday, birthday || null, hasNicknames, nicknames, email_updates, push_updates, user.id]
+    `UPDATE members SET name=coalesce($1,name),photo=coalesce($2,photo),
+      birthday=CASE WHEN $3 THEN $4::date ELSE birthday END,nicknames=CASE WHEN $5 THEN $6::text[] ELSE nicknames END,
+      email_updates=coalesce($7,email_updates),push_updates=coalesce($8,push_updates),
+      onboarding_stage=CASE WHEN $9 THEN 'complete' ELSE onboarding_stage END WHERE id=$10 RETURNING *`,
+    [displayName, photo, hasBirthday, birthday || null, hasNicknames, nicknames, email_updates, push_updates, completingOnboarding, user.id]
   );
   return account(updated);
 });

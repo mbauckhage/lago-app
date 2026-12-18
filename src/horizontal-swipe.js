@@ -6,7 +6,7 @@ export default {
     element.addEventListener('touchstart', event => {
       swipe = null;
       if (!element.onHorizontalSwipe || event.touches.length !== 1 ||
-          event.target.closest('input, textarea, select, [contenteditable]')) return;
+          event.target.closest('input, textarea, select, [contenteditable], [data-no-horizontal-swipe]')) return;
       if (window.getSelection()?.type === 'Range') return;
       const touch = event.touches[0];
       // Leave the system's edge navigation gesture available.

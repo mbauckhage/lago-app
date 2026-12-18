@@ -48,6 +48,21 @@
   legend { @apply text-[13px] font-bold; }
 }
 
+.birthday-date-hint {
+  color: var(--color-surface);
+  -webkit-text-fill-color: currentColor;
+}
+
+.birthday-date-hint::-webkit-datetime-edit {
+  color: inherit;
+  -webkit-text-fill-color: currentColor;
+}
+
+.birthday-date-hint::-webkit-date-and-time-value {
+  color: inherit;
+  -webkit-text-fill-color: currentColor;
+}
+
 @utility page-gutter {
   padding-inline: 1.25rem;
 

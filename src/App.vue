@@ -14,6 +14,7 @@ import ProfilePhoto from './components/ProfilePhoto.vue';
 import AdminSettings from './components/AdminSettings.vue';
 import InstallApp from './components/InstallApp.vue';
 import WhatsNew from './components/WhatsNew.vue';
+import Onboarding from './components/Onboarding.vue';
 import InstallSettings from './components/InstallSettings.vue';
 import SettingsRow from './components/SettingsRow.vue';
 import PushSettings from './components/PushSettings.vue';
@@ -56,7 +57,7 @@ const ready = ref(false);
 const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const linkParams = new URLSearchParams(location.search);
 const requestedEvent = Number(linkParams.get('event'));
-let requestedMembers = linkParams.get('view') === 'members';
+const requestedMembers = ref(linkParams.get('view') === 'members');
 let requestedRace = linkParams.get('view') === 'race';
 let firstOpening = true;
 try {
@@ -65,7 +66,7 @@ try {
 } catch { /* Storage can be unavailable in private browsing. */ }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !requestedRace && !reducedMotion.matches);
+const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers.value && !requestedRace && !reducedMotion.matches);
 const slowStartup = ref(false);
 const openingImageLoaded = ref(false);
 const openingDuration = 16500;
@@ -280,9 +281,12 @@ const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.i
 const activeCrewId = computed(() => activeCrew.value?.id ?? null);
 const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
 const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+const onboardingActive = computed(() => me.value?.approved && me.value.onboarding_stage !== 'complete');
+const onboardingEligible = computed(() => ready.value && !showOpening.value && !busy.value
+  && !error.value && !pushOccupied.value && !modalOpen.value && !(requestedMembers.value && me.value?.admin));
 const whatsNewEligible = computed(() => ready.value && !showOpening.value && !busy.value
   && !error.value && !pushOccupied.value && !modalOpen.value && !fullPage.value
-  && !requestedMembers && tab.value === 'Feed');
+  && !onboardingActive.value && !requestedMembers.value && tab.value === 'Feed');
 const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
 const widePage = computed(() => crewDetailPage.value || displayedProfile.value
   || (!fullPage.value && me.value?.approved && (tab.value === 'Calendar' || settingsPage.value === 'overview')));
@@ -510,7 +514,7 @@ async function loadAccount() {
     if (problem.status !== 401) throw problem;
     me.value = null;
   }
-  if (me.value?.approved && !(requestedMembers && me.value.admin)) await updateFeed();
+  if (me.value?.approved && !(requestedMembers.value && me.value.admin)) await updateFeed();
 }
 
 onMounted(async () => {
@@ -528,11 +532,11 @@ async function openLinkTarget() {
     tab.value = 'Crew';
     return;
   }
-  if (requestedMembers && me.value?.approved && me.value.admin) {
+  if (requestedMembers.value && me.value?.approved && me.value.admin) {
     tab.value = 'Profile';
     await nextTick();
     await showSettings('admin');
-    requestedMembers = false;
+    requestedMembers.value = false;
     const url = new URL(location.href);
     url.searchParams.delete('view');
     history.replaceState(history.state, '', url);
@@ -552,7 +556,7 @@ function authenticate(form) {
   return run(async () => {
     me.value = await api(signingUp.value ? '/register' : '/login', 'POST', fields);
     if (me.value.approved) {
-      if (!(requestedMembers && me.value.admin)) await updateFeed();
+      if (!(requestedMembers.value && me.value.admin)) await updateFeed();
       await openLinkTarget();
     }
   });
@@ -581,7 +585,7 @@ function signOut() {
 
 async function promptCalendarSubscription() {
   const account = me.value;
-  if (!account?.approved || account.calendar_prompt_seen) return;
+  if (!account?.approved || account.calendar_prompt_seen || onboardingActive.value) return;
   account.calendar_prompt_seen = true;
   try {
     const { showPrompt } = await api('/me/calendar/prompt', 'PUT');
@@ -837,6 +841,15 @@ function moveMonth(step) {
   day.value = '';
 }
 
+async function onboardingProfileSaved(updated) {
+  if (me.value?.id !== updated.id) return;
+  me.value = updated;
+  if (updated.onboarding_stage === 'complete' && tab.value === 'Calendar') {
+    await nextTick();
+    if (me.value?.id === updated.id && tab.value === 'Calendar') void promptCalendarSubscription();
+  }
+}
+
 async function patchProfile(field, value, id = me.value?.id) {
   if (!id || me.value?.id !== id) return;
   profilePending.value.add(field);
@@ -855,16 +868,16 @@ async function saveProfileField(field, input) {
   const checkbox = input.type === 'checkbox';
   const value = checkbox ? input.checked : input.value.trim();
   if (profilePending.value.has(field)) return;
-  const previous = field === 'nicknames' ? (me.value.nicknames || []).join('\n') : (me.value[field] ?? '');
+  const previous = field === 'nicknames' ? (me.value.nicknames || []).join(', ') : (me.value[field] ?? '');
   if (value === previous) {
     if (!checkbox) input.value = value;
     return;
   }
   profileError.value = '';
   try {
-    const submitted = field === 'nicknames' ? value.split(/\r?\n/).map(name => name.trim()).filter(Boolean) : value;
+    const submitted = field === 'nicknames' ? value.split(',').map(name => name.trim()).filter(Boolean) : value;
     const saved = await patchProfile(field, submitted);
-    if (!checkbox && saved !== undefined) input.value = field === 'nicknames' ? saved.join('\n') : (saved ?? '');
+    if (!checkbox && saved !== undefined) input.value = field === 'nicknames' ? saved.join(', ') : (saved ?? '');
     announce('Änderung gespeichert');
   } catch (err) {
     if (checkbox && me.value) input.checked = me.value[field];
@@ -1114,12 +1127,11 @@ function resetCalendar() {
             <template v-if="crewEnabled">
               <FormField>Geburtstag
                 <input type="date" autocomplete="bday" class="box-border max-w-full appearance-none" :max="today().toISODate()" :value="me.birthday || ''"
-                  :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
+                  :class="{ 'birthday-date-hint': !me.birthday }" :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
               </FormField>
-              <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
               <FormField>Spitznamen
-                <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
-                  :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
+                <input type="text" maxlength="738" :value="(me.nicknames || []).join(', ')" placeholder="Mehrere Spitznamen mit Komma trennen"
+                  :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)" @keydown.enter.prevent="$event.currentTarget.blur()">
               </FormField>
               <CrewHome :key="me.id" :api="api" />
             </template>
@@ -1270,8 +1282,12 @@ function resetCalendar() {
     <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
   </div>
   <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
+  <Onboarding v-if="ready && onboardingActive" :key="me.id" :account="me" :api="api" :app-error="error"
+    :eligible="onboardingEligible" :save-photo="(value, id) => patchProfile('photo', value, id)"
+    @account="onboardingProfileSaved"
+    @signout="signOut" />
   <WhatsNew v-if="me?.approved" :key="me.id" :account-id="me.id" :eligible="whatsNewEligible" />
-  <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
+  <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !onboardingActive && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
 </template>
 
 <style scoped>
