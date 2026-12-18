@@ -1,20 +1,13 @@
-export function setupOnboarding(app, db, member, error, invalid) {
+export function setupOnboarding(app, db, member, invalid) {
   app.put('/api/me/onboarding', async req => {
     const user = await member(req);
     const { stage } = req.body ?? {};
-    if (!['tour', 'complete'].includes(stage)) throw invalid('Dieser Einführungsschritt ist ungültig.');
+    // Older clients request 'tour' after saving the required profile.
+    if (stage !== 'complete' && stage !== 'tour') throw invalid('Dieser Profilstatus ist ungültig.');
     const { rows: [updated] } = await db.query(
-      `UPDATE members SET onboarding_stage=CASE
-        WHEN onboarding_stage='complete' THEN 'complete'
-        WHEN $1='tour' THEN 'tour'
-        WHEN onboarding_stage='tour' THEN 'complete'
-        ELSE onboarding_stage END
-      WHERE id=$2 RETURNING onboarding_stage`,
-      [stage, user.id]
+      "UPDATE members SET onboarding_stage='complete' WHERE id=$1 RETURNING onboarding_stage",
+      [user.id]
     );
-    if (updated.onboarding_stage !== stage && updated.onboarding_stage !== 'complete') {
-      throw error(409, 'Bitte vervollständige zuerst dein Profil.');
-    }
     return updated;
   });
 }

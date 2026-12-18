@@ -577,7 +577,6 @@ function signOut() {
     confirmedEvents.value = [];
     members.value = [];
     profileError.value = '';
-    onboardingOrigin = null;
     memberProfile.value = null;
     tab.value = 'Feed';
     signingUp.value = false;
@@ -842,51 +841,12 @@ function moveMonth(step) {
   day.value = '';
 }
 
-let onboardingOrigin = null;
-function onboardingNavigate(destination) {
-  if (!onboardingOrigin) {
-    onboardingOrigin = {
-      account: me.value?.id, tab: tab.value, detailEventId: detailEventId.value, chatId: chatId.value,
-      chatOpenedFromOverview: chatOpenedFromOverview.value, memberProfile: memberProfile.value,
-      settingsPage: settingsPage.value, selectedCrewId: selectedCrewId.value,
-      crewShowingMembers: crewShowingMembers.value, profileTab: profileTab.value,
-      profileOrigins: [...profileOrigins], scroll: content.value?.scrollTop ?? 0
-    };
-  }
-  detailEventId.value = null;
-  memberProfile.value = null;
-  profileOrigins.length = 0;
-  settingsPage.value = null;
-  showChatInbox();
-  tab.value = destination;
-}
-
-async function onboardingStage(stage) {
-  const account = me.value?.id;
-  if (stage === 'complete' && onboardingOrigin?.account === account) {
-    const origin = onboardingOrigin;
-    onboardingOrigin = null;
-    tab.value = origin.tab;
+async function onboardingProfileSaved(updated) {
+  if (me.value?.id !== updated.id) return;
+  me.value = updated;
+  if (updated.onboarding_stage === 'complete' && tab.value === 'Calendar') {
     await nextTick();
-    if (me.value?.id !== account) return;
-    detailEventId.value = origin.detailEventId;
-    chatId.value = origin.chatId;
-    chatOpenedFromOverview.value = origin.chatOpenedFromOverview;
-    memberProfile.value = origin.memberProfile;
-    settingsPage.value = origin.settingsPage;
-    selectedCrewId.value = origin.selectedCrewId;
-    profileTab.value = origin.profileTab;
-    profileOrigins.splice(0, profileOrigins.length, ...origin.profileOrigins);
-    await nextTick();
-    if (me.value?.id !== account) return;
-    crewShowingMembers.value = origin.crewShowingMembers;
-    if (content.value) content.value.scrollTop = origin.scroll;
-  }
-  if (me.value?.id !== account) return;
-  me.value.onboarding_stage = stage;
-  if (stage === 'complete' && tab.value === 'Calendar') {
-    await nextTick();
-    void promptCalendarSubscription();
+    if (me.value?.id === updated.id && tab.value === 'Calendar') void promptCalendarSubscription();
   }
 }
 
@@ -1324,9 +1284,8 @@ function resetCalendar() {
   <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
   <Onboarding v-if="ready && onboardingActive" :key="me.id" :account="me" :api="api" :app-error="error"
     :eligible="onboardingEligible" :save-photo="(value, id) => patchProfile('photo', value, id)"
-    @account="updated => { if (me?.id === updated.id) me = updated; }"
-    @stage="onboardingStage"
-    @navigate="onboardingNavigate" @signout="signOut" />
+    @account="onboardingProfileSaved"
+    @signout="signOut" />
   <WhatsNew v-if="me?.approved" :key="me.id" :account-id="me.id" :eligible="whatsNewEligible" />
   <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !onboardingActive && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
 </template>

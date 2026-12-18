@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS members (
 
 ALTER TABLE members ADD COLUMN IF NOT EXISTS calendar_prompt_seen boolean NOT NULL DEFAULT false;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS onboarding_stage text NOT NULL DEFAULT 'profile' CHECK (onboarding_stage IN ('profile', 'tour', 'complete'));
+UPDATE members SET onboarding_stage='complete' WHERE onboarding_stage='tour';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS owner boolean NOT NULL DEFAULT false CHECK (NOT owner OR (admin AND approved));
 CREATE UNIQUE INDEX IF NOT EXISTS members_single_owner ON members(owner) WHERE owner;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS birthday date;

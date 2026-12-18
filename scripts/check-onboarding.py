@@ -18,7 +18,7 @@ def account(crew=False, approved=True):
 def check(browser, crew, viewport, admin_link=False):
     user = account(crew)
     user["admin"] = admin_link
-    failures = {"profile": True, "complete": True}
+    submissions = []
     requests = []
     context = browser.new_context(viewport=viewport, reduced_motion="reduce", service_workers="block")
     context.add_init_script("""
@@ -33,28 +33,27 @@ def check(browser, crew, viewport, admin_link=False):
         requests.append((request.method, path))
         status = 200
         if path == "/api/me" and request.method == "PATCH":
-            if failures["profile"]:
-                failures["profile"] = False
+            completion_for = body.pop("completeOnboardingFor", None)
+            if completion_for is not None:
+                assert completion_for == user["id"]
+                submissions.append(body.copy())
+            if completion_for is not None and len(submissions) == 1:
                 status, result = 400, {"message": "Profil konnte nicht gespeichert werden."}
             else:
                 user.update(body)
+                if completion_for is not None:
+                    user["onboarding_stage"] = "complete"
                 result = user
         elif path == "/api/me":
             result = user
         elif path == "/api/me/onboarding":
-            stage = body["stage"]
-            if stage == "complete" and failures["complete"]:
-                failures["complete"] = False
-                status, result = 500, {"message": "Einführung konnte nicht gespeichert werden."}
-            else:
-                user["onboarding_stage"] = stage
-                result = {"onboarding_stage": stage}
+            raise AssertionError("Profile setup must complete in the same PATCH that saves the profile")
         elif path == "/api/me/home":
             result = {"address": None}
         elif path.endswith("/points"):
             result = {"attendance": 0, "hosting": 0}
         elif path == "/api/me/calendar/prompt":
-            raise AssertionError("Tour must not consume the calendar prompt")
+            raise AssertionError("Profile setup on another page must not consume the calendar prompt")
         else:
             result = []
         route.fulfill(status=status, content_type="application/json", body=json.dumps(result))
@@ -71,9 +70,10 @@ def check(browser, crew, viewport, admin_link=False):
     if crew:
         dialog.get_by_label("Geburtstag (optional)").fill("1990-05-04")
         dialog.get_by_label("Spitznamen (optional)").fill("Lex")
-    dialog.get_by_role("button", name="Weiter zur Einführung").click()
+    dialog.get_by_role("button", name="Los geht’s").click()
     expect(dialog.get_by_role("alert")).to_have_text("Profil konnte nicht gespeichert werden.")
-    assert user["onboarding_stage"] == "profile"
+    assert user["name"] == "Alex" and user["onboarding_stage"] == "profile"
+    assert ("PUT", "/api/me/onboarding") not in requests
     if not crew:
         image = page.evaluate("""() => {
           const canvas = document.createElement('canvas');
@@ -86,33 +86,13 @@ def check(browser, crew, viewport, admin_link=False):
         })
         expect(dialog.get_by_role("button", name="Foto entfernen")).to_be_visible()
         assert user["photo"].startswith("data:image/")
-    dialog.get_by_role("button", name="Weiter zur Einführung").click()
-    tour = page.get_by_role("dialog", name="Deine Übersicht")
-    expect(tour).to_be_visible()
-    assert user["name"] == "Alex Neu" and user["onboarding_stage"] == "tour"
+    dialog.get_by_role("button", name="Los geht’s").click()
+    expect(dialog).to_have_count(0)
+    assert user["name"] == "Alex Neu" and user["onboarding_stage"] == "complete"
+    assert len(submissions) == 2
+    assert ("PUT", "/api/me/onboarding") not in requests
     if crew:
         assert user["birthday"] == "1990-05-04" and user["nicknames"] == ["Lex"]
-    if not admin_link:
-        page.reload(wait_until="networkidle")
-        tour = page.get_by_role("dialog", name="Deine Übersicht")
-        expect(tour).to_be_visible()
-    for title in ["Im Gespräch bleiben", "Alles im Kalender"] + (["Deine Crew"] if crew else []) + ["Dein Profil"]:
-        tour.get_by_role("button", name="Weiter").click()
-        tour = page.get_by_role("dialog", name=title)
-        expect(tour).to_be_visible()
-    tour.get_by_role("button", name="Zurück").click()
-    tour = page.get_by_role("dialog", name="Deine Crew" if crew else "Alles im Kalender")
-    expect(tour).to_be_visible()
-    if crew:
-        tour.get_by_role("button", name="Weiter").click()
-        tour = page.get_by_role("dialog", name="Dein Profil")
-    finish = "Los geht’s" if crew else "Überspringen"
-    tour.get_by_role("button", name=finish).click()
-    expect(tour.get_by_role("alert")).to_have_text("Einführung konnte nicht gespeichert werden.")
-    assert user["onboarding_stage"] == "tour"
-    tour.get_by_role("button", name=finish).click()
-    expect(tour).to_have_count(0)
-    assert user["onboarding_stage"] == "complete"
     if admin_link:
         expect(page.get_by_role("heading", name="Mitglieder verwalten")).to_be_visible()
     page.reload(wait_until="networkidle")
