@@ -222,7 +222,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(playing) {
       dayClock.advance(elapsed/1000,plan.duration-clock);
       clock+=elapsed/1000;shot=flightAt(plan,clock);
-      if(shot.kind==='overview') reset();else pose=director(shot,overview,camera.aspect);
+      if(shot.kind==='overview') reset();else pose=director(shot,overview);
     } else if(mode==='explore') pose=nav.pose(dt||1/60);
     if(playing||pose.moving||now-lastInput<160) budget(elapsed);
     camera.position.copy(pose.eye);

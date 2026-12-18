@@ -53,9 +53,8 @@ export function occupiedPositions(rows) {
 }
 
 const cruise = 5; // map kilometres per playback second
-const samples = 2048;
-const trail = 12.8, lookAhead = .7, sightline = trail+lookAhead;
-const passAdvance=trail-2.6;
+const samples = 4096;
+const sightline=13.5, closeSight=1.15;
 export const flightFov = 51;
 const tanHalfFov = Math.tan(flightFov*Math.PI/360);
 
@@ -131,94 +130,79 @@ function landmarkSight(pose,site,ground) {
 export function cameraRail(course,ground,landmarks=[]) {
   const raw=Array.from({length:samples},(_,i)=>coursePosition(course,i/samples));
   const roadKm=raw.reduce((sum,[x,z],i)=>{const prev=raw[wrap(i-1,samples)];return sum+Math.hypot(x-prev[0],z-prev[1]);},0);
-  // Only the camera uses these widely spaced controls. Karts and the inset still
-  // use the full road, including switchbacks that the aerial camera rounds off.
-  const n=Math.max(8,Math.round(roadKm/8.5)), keys=Array.from({length:n},(_,i)=>coursePosition(course,i/n));
-  const xs=keys.map(v=>v[0]),zs=keys.map(v=>v[1]),floor=keys.map(([x,z])=>ground(x,z));
-  // Fit the same sparse knots to the entire road. This keeps the outside of a
-  // hairpin in a portrait frame without reintroducing a steering key at every bend.
-  const shifts=keys.map(()=>[0,0,0]);
-  raw.forEach(([x,z],i)=>{
-    const p=i/samples,j=Math.floor(p*n),t=p*n-j,dx=x-spline(xs,p),dz=z-spline(zs,p);
-    for(const [k,w] of [[j,1-t],[(j+1)%n,t]]) {
-      shifts[k][0]+=w*dx;shifts[k][1]+=w*dz;shifts[k][2]+=w;
-    }
-  });
-  shifts.forEach(([dx,dz,w],i)=>{xs[i]+=dx/w;zs[i]+=dz/w;});
-  const turns=Math.max(8,Math.round(roadKm/23)), directionKeys=Array.from({length:turns},(_,i)=>coursePosition(course,i/turns));
-  const headings=directionKeys.map((_,i)=>{
-    const [ax,az]=directionKeys[wrap(i-1,turns)], [bx,bz]=directionKeys[wrap(i+1,turns)];
+  // Sample the *eye* on the incoming road. The positive B-spline weights
+  // keep it inside four neighbouring controls even on a switchback.
+  const n=Math.max(8,Math.ceil(roadKm/.48));
+  const keys=Array.from({length:n},(_,i)=>coursePosition(course,wrap(i/n-closeSight/roadKm,1)));
+  const xs=keys.map(v=>v[0]),zs=keys.map(v=>v[1]);
+  const headings=keys.map((_,i)=>{
+    const [ax,az]=keys[i], [bx,bz]=keys[(i+3)%n];
     return Math.atan2(bx-ax,az-bz);
   });
   const yaw=[headings[0]];
-  for(let i=1;i<=turns;i++) yaw[i]=yaw[i-1]+angleDelta(headings[i-1],headings[i%turns]);
-  const winding=yaw[turns]-yaw[0], angle=i=>yaw[wrap(i,turns)]+Math.floor(i/turns)*winding;
-  const bearings=directionKeys.map((_,i)=>(angle(i-2)+4*angle(i-1)+6*angle(i)+4*angle(i+1)+angle(i+2))/16);
-  function horizontal(p) {
-    const heading=spline(bearings,p,winding),cx=spline(xs,p),cz=spline(zs,p);
-    const dx=Math.sin(heading),dz=-Math.cos(heading);
-    return {x:cx-trail*dx,z:cz-trail*dz,lx:cx+lookAhead*dx,lz:cz+lookAhead*dz,heading};
+  for(let i=1;i<=n;i++) yaw[i]=yaw[i-1]+angleDelta(headings[i-1],headings[i%n]);
+  const winding=yaw[n]-yaw[0], angle=i=>yaw[wrap(i,n)]+Math.floor(i/n)*winding;
+  const bearings=keys.map((_,i)=>(angle(i-2)+4*angle(i-1)+6*angle(i)+4*angle(i+1)+angle(i+2))/16);
+  // From cruising height anticipate the broad bend, not every local turn.
+  // Average unwrapped angles so entering the close view never flips at north.
+  const broad=keys.map((_,i)=>{
+    let sum=0;
+    for(let j=-20;j<=20;j++) sum+=(21-Math.abs(j))*angle(i+j+4);
+    return sum/441;
+  });
+  const headingAt=(p,dip)=>mix(spline(broad,p,winding),spline(bearings,p,winding),dip);
+  function horizontal(p,dip=0) {
+    return {x:spline(xs,p),z:spline(zs,p),heading:headingAt(p,dip)};
   }
-  const required=[],lower=[],distance=[0],bendLimit=[];
+  const required=[],lower=[],distance=[0],floor=[],lowerFloor=[];
   let prev=horizontal(0);
   for(let i=0;i<=samples;i++) {
-    const p=i/samples,v=horizontal(p),[x,z]=raw[i%samples],y=ground(x,z)+.16;
+    const p=i/samples,v=horizontal(p),[x,z]=raw[i%samples];
     if(i) {
       const km=Math.hypot(v.x-prev.x,v.z-prev.z);
       distance.push(distance[i-1]+km);
-      bendLimit[i]=Math.max(cruise,.42*km/Math.max(.000001,Math.abs(angleDelta(prev.heading,v.heading))));
     }
     prev=v;
-    const floor=ground(v.x,v.z),lx=v.x+4*Math.sin(v.heading),lz=v.z-4*Math.cos(v.heading),ly=ground(lx,lz)+.16;
-    let safe=Math.max(floor+3.25,y+3),low=Math.max(floor+.90,ly+.72);
-    for(let k=1;k<=20;k++) {
-      const f=k/20;
-      const visible=y+(ground(mix(x,v.x,f),mix(z,v.z,f))+.08-y)/f;
-      safe=Math.max(safe,visible);
-      low=Math.max(low,ly+(ground(mix(lx,v.x,f),mix(lz,v.z,f))+.08-ly)/f);
-    }
-    required[i]=safe;lower[i]=low;
+    const groundY=ground(v.x,v.z),dx=Math.sin(v.heading),dz=-Math.cos(v.heading);
+    required[i]=groundY+3.45;lower[i]=groundY+.53;
+    floor[i]=ground(v.x+sightline*dx,v.z+sightline*dz);
+    lowerFloor[i]=ground(x,z);
   }
-  bendLimit[0]=bendLimit[samples];
-  const length=distance[samples],levels=Math.max(8,Math.round(length/13));
-  function profile(required,viewFloor,viewKm,minPitch) {
+  const length=distance[samples];
+  function profile(required,viewFloor,viewKm,minPitch,spacing,grade) {
+    const levels=Math.max(8,Math.round(length/spacing));
     const heights=new Array(levels).fill(-Infinity);
     required.forEach((y,i)=>{
       const k=wrap(Math.round(distance[i]/length*levels),levels);
       heights[k]=Math.max(heights[k],y);
     });
-    // Both height profiles clear the whole sightline, not just the camera.
+    // Keep the smooth altitude envelope above the sampled terrain peaks.
     const lift=new Array(levels).fill(0);
     required.forEach((y,i)=>{
       const s=distance[i]/length,gap=y+.06-spline(heights,s),j=Math.floor(s*levels);
       if(gap>0) for(let k=j-1;k<=j+2;k++) lift[wrap(k,levels)]=Math.max(lift[wrap(k,levels)],gap);
     });
     for(let k=0;k<levels;k++) heights[k]+=lift[k];
-    const rise=.18*length/levels;
+    const rise=grade*length/levels;
     for(const step of [1,-1]) for(let j=0;j<2*levels;j++) {
       const k=wrap(j*step,levels);
       heights[k]=Math.max(heights[k],heights[wrap(k-step,levels)]-rise);
     }
     const pitches=heights.map((_,k)=>{
       const s=k/levels,p=invert(distance,s*length);
-      return Math.max(minPitch,Math.atan2(spline(heights,s)-spline(viewFloor,p)-.20,viewKm));
+      return Math.max(minPitch,Math.atan2(spline(heights,s)-lookup(viewFloor,p)-.10,viewKm));
     });
     const tilt=pitches.map((a,k)=>(pitches[wrap(k-1,levels)]+2*a+pitches[(k+1)%levels])/4);
     return {heights,tilt};
   }
-  const lowerFloor=keys.map((_,i)=>{
-    const v=horizontal(i/n);
-    return ground(v.x+4*Math.sin(v.heading),v.z-4*Math.cos(v.heading));
-  });
-  const high=profile(required,floor,sightline,.05),low=profile(lower,lowerFloor,4,.40);
-  const along=(p,dip)=>lookup(distance,p)+passAdvance*dip;
+  const high=profile(required,floor,sightline,.08,12,.17),low=profile(lower,lowerFloor,closeSight,.19,.85,.38);
+  const distanceAt=p=>lookup(distance,p);
   const progressAtDistance=km=>invert(distance,wrap(km,length));
-  function pose(p,dip=0,aspect=1) {
-    const km=along(p,dip),carrier=progressAtDistance(km),v=horizontal(carrier),[x,z]=coursePosition(course,p),s=wrap(km,length)/length;
-    const w=dip*Math.min(1,Math.sqrt(aspect/.75));
-    const y=mix(spline(high.heights,s),spline(low.heights,s),w),tilt=mix(spline(high.tilt,s),spline(low.tilt,s),w);
-    const ahead=mix(sightline,4,w);
-    return {eye:[v.x,y,v.z],look:[v.x+ahead*Math.sin(v.heading),y-ahead*Math.tan(tilt),v.z-ahead*Math.cos(v.heading)],
+  function pose(p,dip=0,cover=0) {
+    const s=distanceAt(p)/length,v=horizontal(p,dip),[x,z]=coursePosition(course,p);
+    const y=mix(spline(high.heights,s),spline(low.heights,s),dip),tilt=mix(spline(high.tilt,s),spline(low.tilt,s),dip);
+    const ahead=mix(sightline,closeSight,dip);
+    return {eye:[v.x,y,v.z],look:[v.x+ahead*Math.sin(v.heading),y-ahead*Math.tan(tilt)-dip*cover,v.z-ahead*Math.cos(v.heading)],
       anchor:[x,ground(x,z)+.13,z],heading:v.heading};
   }
   const sites=landmarks.map(s=>({...s,y:ground(...s.xz)+s.height}));
@@ -230,34 +214,32 @@ export function cameraRail(course,ground,landmarks=[]) {
     const times=[0], weights=[], names=[];
     const occupied=groups.map(group=>{
       const km=lookup(distance,group.progress),[x,z]=coursePosition(course,group.progress);
-      const point=group.anchor?[group.anchor.x,group.anchor.y,group.anchor.z]:[x,ground(x,z)+.13,z];
+      const vehicle=group.position;
+      const point=vehicle?[vehicle.x,vehicle.y+(vehicle.bore?.kind==='rail'?.16:.08),vehicle.z]:[x,ground(x,z)+.08,z];
       let best=km,cost=Infinity;
-      // The rounded rail can pass a hairpin's rider before its road parameter.
-      // Pick the close, forward-facing view without adding a tracking rotation.
-      for(let i=0;i<=64;i++) {
-        const candidate=mix(Math.max(0,km-32),km,i/64),view=projectSight(pose(invert(distance,candidate),1,aspect),point);
+      const cover=group.position?.bore?group.position.ground-group.position.y:0;
+      for(let i=0;i<=24;i++) {
+        const candidate=Math.max(0,km-1.6*i/24),view=projectSight(pose(invert(distance,candidate),1,cover),point);
         if(!view) continue;
         const score=view.d+20*(view.screenX/aspect)**2+8*view.screenY**2;
         if(score<cost) {cost=score;best=candidate;}
       }
-      return {group,km:best};
+      return {group,km:best,cover};
     });
     function passAt(p) {
       const km=lookup(distance,p);
-      let gap=Infinity,stop;
+      let gap=Infinity,stop,cover=0;
       for(const entry of occupied) {
         const d=Math.abs(entry.km-km);
         if(d<gap) {gap=d;stop=entry.group;}
+        cover=Math.max(cover,entry.cover*(1-ease(clamp((d-.7)/3,0,1))));
       }
       let blend=0;
       for(const entry of occupied) blend+=Math.exp((gap-Math.abs(entry.km-km))/2);
       const smooth=occupied.length?Math.max(0,gap-2*Math.log(blend)):Infinity;
-      // The broad envelope also advances along the existing rail. Its bounded
-      // gradient keeps that advance moving forward as the camera rises again.
-      const dip=1-ease(clamp((smooth-2)/28,0,1)),slow=1-ease(clamp((smooth-.55)/4.45,0,1));
-      return {dip,slow,gap:smooth,stop:gap<4?stop:undefined};
+      const dip=1-ease(clamp((smooth-1)/22,0,1)),slow=1-ease(clamp((smooth-.35)/3.2,0,1));
+      return {dip,slow,cover,gap:smooth,stop:gap<3?stop:undefined};
     }
-    const distanceAt=p=>along(p,passAt(p).dip);
     for(let i=0;i<samples;i++) {
       let strength=0,name=null;
       for(const sight of sightings[i]) {
@@ -273,20 +255,32 @@ export function cameraRail(course,ground,landmarks=[]) {
       weights[i]=Math.min(weights[i],weights[prev]+(distance[k+1]-distance[k])/4);
     }
     weights.push(weights[0]);
+    const speeds=[];
+    let prevYaw=headingAt(0,passAt(0).dip);
     for(let i=1;i<=samples;i++) {
       const p=(i-.5)/samples,km=(distance[i-1]+distance[i])/2;
       const {gap:memberGap,slow}=passAt(p);
       const gap=Math.min(km,length-km,memberGap);
       const express=mix(cruise,11,ease(clamp((gap-10)/30,0,1)));
-      const turnLimit=lookup(bendLimit,progressAtDistance(distanceAt(p)));
-      const scenic=mix(Math.min(express,turnLimit),cruise*.77,(weights[i-1]+weights[i])/2);
-      const speed=mix(scenic,.55,slow);
-      times.push(times[i-1]+(distanceAt(i/samples)-distanceAt((i-1)/samples))/speed);
+      const scenic=mix(express,cruise*.77,(weights[i-1]+weights[i])/2);
+      const yaw=headingAt(i/samples,passAt(i/samples).dip);
+      const kmStep=distance[i]-distance[i-1];
+      speeds.push(Math.min(.39*kmStep/Math.max(.000001,Math.abs(yaw-prevYaw)),mix(scenic,.32,slow)));
+      prevYaw=yaw;
+    }
+    // Brake before a bend and ease back up to cruise after it. This also
+    // prevents a single sharp heading sample from producing a speed step.
+    for(const step of [1,-1]) for(let j=0;j<2*samples;j++) {
+      const i=wrap(step*j,samples),prev=wrap(i-step,samples);
+      speeds[i]=Math.min(speeds[i],Math.sqrt(speeds[prev]**2+4*(distance[i+1]-distance[i])));
+    }
+    for(let i=0;i<samples;i++) {
+      times.push(times[i]+(distance[i+1]-distance[i])/speeds[i]);
     }
     return {...clockTable(times),passAt,distanceAt,
       landmarkAt(p){const i=wrap(Math.round(p*samples),samples);return weights[i]>.025?names[i]:null;}};
   }
-  return {pose,timing,distanceAt:p=>lookup(distance,p),progressAtDistance,length};
+  return {pose,timing,distanceAt,progressAtDistance,length};
 }
 
 export function makeFlightPlan(groups, timing, end=groups.at(-1)?.progress??0) {

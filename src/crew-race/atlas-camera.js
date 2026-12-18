@@ -27,26 +27,24 @@ function between(a,b,t,field,minClearance=.09) {
 }
 
 export function riderCamera(rail,field,group) {
-  const look=group.anchor,r=rail.pose(group.progress),eye=v(r.eye);
-  const {ground,y,bore}=group.position,cover=ground-y;
-  if(bore) {
-    eye.sub(v(r.look));eye.y=0;
-    eye.applyAxisAngle(new Vector3(0,1,0),1.04).setLength(1.48);eye.y=1.10+cover;
-  } else eye.sub(look).setLength(2.8);
-  eye.add(look);lift(eye,field,.25);
+  const bore=group.position.bore;
+  const p=bore?rail.progressAtDistance(Math.max(0,rail.distanceAt(group.progress)-.7)):group.progress;
+  const look=group.anchor,eye=v(rail.pose(p,1).eye);
+  lift(eye,field,bore?1:.25);
   return {eye,look,anchor:look};
 }
 
 export function flightCamera(rail,field,home) {
-  function road(p,timing,aspect) {
-    const r=rail.pose(p,timing?.passAt(p).dip??0,aspect);
+  function road(p,timing) {
+    const pass=timing?.passAt(p);
+    const r=rail.pose(p,pass?.dip??0,pass?.cover);
     return {eye:v(r.eye),look:v(r.look),anchor:v(r.anchor)};
   }
   const start=road(0), inset=start.eye.clone().sub(start.look), startAz=az(inset);
-  function drift(pose,shot,seconds,aspect) {
+  function drift(pose,shot,seconds) {
     const {timing}=shot,s=timing.timeAt(shot.progress);
     const a=Math.max(0,s-.02),b=Math.min(timing.timeAt(1),s+.02);
-    const from=road(timing.progressAt(a),timing,aspect),to=road(timing.progressAt(b),timing,aspect);
+    const from=road(timing.progressAt(a),timing),to=road(timing.progressAt(b),timing);
     for(const key of ['eye','look','anchor']) pose[key].addScaledVector(to[key].sub(from[key]),seconds/(b-a));
     lift(pose.eye,field,.25);
     return pose;
@@ -58,18 +56,18 @@ export function flightCamera(rail,field,home) {
     const eye=home.clone().add(polar(range,bearing,mix(1.0,.96,q)));
     return {eye,look,anchor:home.clone()};
   }
-  return (shot,overview,aspect=1)=>{
+  return (shot,overview)=>{
     if(shot.kind==='orbit') return entry(shot.t);
     if(shot.kind==='arrival') {
-      const pose=between(entry(1),road(0,shot.timing,aspect),ease(shot.t),field);
-      return drift(pose,shot,(shot.t-1)*shot.t**3*shot.duration,aspect);
+      const pose=between(entry(1),road(0,shot.timing),ease(shot.t),field);
+      return drift(pose,shot,(shot.t-1)*shot.t**3*shot.duration);
     }
     if(shot.kind==='pullback') {
-      const pose=between(road(shot.progress,shot.timing,aspect),overview,ease(shot.t),field,.25);
-      return drift(pose,shot,shot.t*(1-shot.t)**3*shot.duration,aspect);
+      const pose=between(road(shot.progress,shot.timing),overview,ease(shot.t),field,.25);
+      return drift(pose,shot,shot.t*(1-shot.t)**3*shot.duration);
     }
     if(shot.kind==='overview') return overview;
-    return road(shot.progress,shot.timing,aspect);
+    return road(shot.progress,shot.timing);
   };
 }
 
