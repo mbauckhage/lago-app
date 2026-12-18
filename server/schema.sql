@@ -17,6 +17,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS members_single_owner ON members(owner) WHERE o
 ALTER TABLE members ADD COLUMN IF NOT EXISTS birthday date;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS nicknames text[] NOT NULL DEFAULT '{}';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS category text CHECK (category IN ('core', 'ad_on', 'circle'));
+ALTER TABLE members ADD COLUMN IF NOT EXISTS home_address text;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS home_address_id bigint;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS home_egid bigint;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS home_lat double precision;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS home_lon double precision;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS home_footprint jsonb;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS home_visible boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS crew_race_points (
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,

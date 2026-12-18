@@ -44,13 +44,27 @@ export function surveyPlaces(overlay) {
     throw new Error('Gebäudeauswahl und Vermessungsstand stimmen nicht überein.');
   const keys=new Set(survey.tiles.map(t=>t.key));
   return overlay.targets.map((a,i)=>{
-    const tiles=Object.keys(a.ranges);
-    if(!Number.isSafeInteger(a.egid)||typeof a.name!=='string'||!a.name.length||
-      ![a.anchor,a.size].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite))||
-      !tiles.length||!tiles.every(key=>keys.has(key)&&Array.isArray(a.ranges[key])))
+    if(typeof a.id!=='string'||!a.id||typeof a.name!=='string'||!a.name.trim()||
+      !Number.isInteger(a.slot)||a.slot<1||a.slot>surveyAccents.length)
       throw new Error('Ungültige Gebäudeauswahl.');
-    return {egid:a.egid,ranges:a.ranges,anchor:a.anchor,size:a.size,tiles,
-      label:`Gebäude ${i+1}`,slot:1+i%surveyAccents.length};
+    if(a.ranges) {
+      const tiles=Object.keys(a.ranges);
+      if(!Number.isSafeInteger(a.egid)||![a.anchor,a.size].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite))||
+        !tiles.length||!tiles.every(key=>keys.has(key)&&Array.isArray(a.ranges[key])))
+        throw new Error('Ungültige Gebäudeauswahl.');
+      return {id:a.id,egid:a.egid,ranges:a.ranges,anchor:a.anchor,size:a.size,tiles,
+        label:a.name,slot:a.slot};
+    }
+    const footprint=a.footprint;
+    if(!Number.isSafeInteger(a.egid)||!Number.isFinite(a.lon)||!Number.isFinite(a.lat)||
+    a.lon<5.5||a.lon>11||a.lat<45.5||a.lat>48.5||
+    !['openstreetmap','approximate'].includes(a.source)||
+      (footprint!==null&&footprint!==undefined&&(!Array.isArray(footprint.coordinates)||footprint.coordinates.length<4||
+      footprint.coordinates.length>256||!footprint.coordinates.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&p[0]>=5.5&&p[0]<=11&&p[1]>=45.5&&p[1]<=48.5)||
+      footprint.coordinates[0][0]!==footprint.coordinates.at(-1)[0]||footprint.coordinates[0][1]!==footprint.coordinates.at(-1)[1]||
+        !Number.isFinite(footprint.height)||footprint.height<2||footprint.height>100)))
+      throw new Error('Ungültige Gebäudeauswahl.');
+    return {id:a.id,egid:a.egid,lon:a.lon,lat:a.lat,footprint:footprint??null,source:a.source,label:a.name,slot:a.slot};
   });
 }
 

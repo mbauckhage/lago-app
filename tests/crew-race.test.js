@@ -46,9 +46,14 @@ test('lake course uses capped, close-set buoy markers and never draws a highligh
     assert.ok(buoys.count>0&&buoys.count<=18);
     assert.ok(!group.children.some(obj=>obj.name==='RacewaterRibbon'));
     const trace=group.children.find(obj=>obj.name==='RacewaterTrace');
-    assert.ok(trace && trace.material.linewidth<=1.1);
+    assert.ok(trace && trace.material.linewidth>=2.5);
     assert.ok(trace.geometry.attributes.instanceStart.count>0);
-    assert.ok(trace.material.opacity>0&&trace.material.opacity<.4);
+    const nearOpacity=trace.material.opacity;
+    assert.ok(trace.material.transparent&&nearOpacity>0&&nearOpacity<.4);
+    update(70);
+    assert.ok(trace.material.opacity>0&&trace.material.opacity<nearOpacity);
+    update(90);
+    assert.equal(trace.material.visible,false);
     const allowed=courseTunnels(c,field).points.slice(0,c.indexAt(end)+1);
     const exact=courseTunnels(c,field).position(end);
     if(end>c.progressAtIndex(c.indexAt(end))) allowed.push([exact.x,exact.z]);

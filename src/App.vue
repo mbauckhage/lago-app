@@ -320,6 +320,12 @@ const expandedGroup = ref(null);
 const expandedMembers = computed(() => members.value.filter(person => person.groups.includes(expandedGroup.value)));
 const profileError = ref('');
 const profilePending = ref(new Set());
+const homeAddressQuery = ref('');
+const homeAddressSuggestions = ref([]);
+const homeAddressSearching = ref(false);
+const homeAddressError = ref('');
+let homeAddressSearchRequest = 0;
+let homeAddressSearchTimer;
 const busy = ref(false);
 const error = ref('');
 const sheetError = ref('');
@@ -834,6 +840,10 @@ async function patchProfile(field, value, id = me.value?.id) {
   try {
     const updated = await api('/me', 'PATCH', { [field]: value });
     if (me.value?.id !== id) return;
+    if (field === 'homeAddressId') {
+      me.value.homeAddress = updated.homeAddress;
+      me.value.homeVisible = updated.homeVisible;
+    }
     me.value[field] = updated[field];
     if (['name', 'photo', 'birthday', 'nicknames'].includes(field)) void updateFeed().catch(() => {});
     return updated[field];
@@ -860,6 +870,68 @@ async function saveProfileField(field, input) {
   } catch (err) {
     if (checkbox && me.value) input.checked = me.value[field];
     profileError.value = err.message;
+  }
+}
+
+function searchHomeAddress(query) {
+  homeAddressQuery.value = query;
+  homeAddressSuggestions.value = [];
+  homeAddressError.value = '';
+  clearTimeout(homeAddressSearchTimer);
+  const search = query.trim();
+  const request = ++homeAddressSearchRequest;
+  if (search.length < 3) {
+    homeAddressSearching.value = false;
+    return;
+  }
+  homeAddressSearching.value = true;
+  homeAddressSearchTimer = setTimeout(async () => {
+    try {
+      const { results } = await api('/me/home-addresses', 'POST', { query: search });
+      if (request === homeAddressSearchRequest) homeAddressSuggestions.value = results;
+    } catch (err) {
+      if (request === homeAddressSearchRequest) homeAddressError.value = err.message;
+    } finally {
+      if (request === homeAddressSearchRequest) homeAddressSearching.value = false;
+    }
+  }, 250);
+}
+
+async function chooseHomeAddress(candidate) {
+  if (profilePending.value.has('homeAddressId')) return;
+  clearTimeout(homeAddressSearchTimer);
+  homeAddressSearchRequest++;
+  homeAddressError.value = '';
+  homeAddressSearching.value = false;
+  profilePending.value.add('homeAddressId');
+  try {
+    await patchProfile('homeAddressId', candidate.addressId);
+    homeAddressQuery.value = '';
+    homeAddressSuggestions.value = [];
+    announce('Adresse gespeichert');
+  } catch (err) {
+    homeAddressError.value = err.message;
+  } finally {
+    profilePending.value.delete('homeAddressId');
+  }
+}
+
+async function clearHomeAddress() {
+  if (profilePending.value.has('homeAddressId')) return;
+  clearTimeout(homeAddressSearchTimer);
+  homeAddressSearchRequest++;
+  homeAddressSearching.value = false;
+  profilePending.value.add('homeAddressId');
+  homeAddressError.value = '';
+  try {
+    await patchProfile('homeAddressId', null);
+    homeAddressQuery.value = '';
+    homeAddressSuggestions.value = [];
+    announce('Adresse entfernt');
+  } catch (err) {
+    homeAddressError.value = err.message;
+  } finally {
+    profilePending.value.delete('homeAddressId');
   }
 }
 
@@ -1107,6 +1179,27 @@ function resetCalendar() {
                 <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
                   :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
               </FormField>
+              <FormField>Adresse für dein Zuhause
+                <input :value="homeAddressQuery || me.homeAddress || ''" autocomplete="street-address" maxlength="120"
+                  placeholder="Schweizer Adresse suchen" :readonly="profilePending.has('homeAddressId')"
+                  @input="searchHomeAddress($event.currentTarget.value)">
+              </FormField>
+              <p class="-mt-3 text-xs leading-relaxed text-muted">Die Suche prüft Adressen bei swisstopo. Deine gespeicherte Adresse bleibt privat; eine OpenStreetMap-Gebäudesuche erfolgt erst, wenn du die Kartenfreigabe einschaltest. Fehlt dort ein Gebäude, wird ein schematisches Haus verwendet.</p>
+              <div v-if="homeAddressSearching" class="-mt-3 text-sm text-muted" role="status">Adressen werden gesucht …</div>
+              <div v-if="homeAddressSuggestions.length" class="-mt-3 grid overflow-hidden rounded-xl border border-line bg-panel" role="listbox" aria-label="Gefundene Schweizer Adressen">
+                <button v-for="candidate in homeAddressSuggestions" :key="candidate.addressId" type="button" class="min-h-11 border-b border-line px-3 py-2 text-left text-sm last:border-0"
+                  role="option" @click="chooseHomeAddress(candidate)">{{ candidate.label }}</button>
+              </div>
+              <p v-if="homeAddressError" class="-mt-2 text-sm text-danger" role="alert">{{ homeAddressError }}</p>
+              <button v-if="me.homeAddress" type="button" class="w-fit text-sm text-muted underline underline-offset-2"
+                :disabled="profilePending.has('homeAddressId')" @click="clearHomeAddress">Adresse entfernen</button>
+              <label class="flex min-h-14 cursor-pointer items-center justify-between gap-4 rounded-xl border border-line bg-panel px-4 py-3">
+                <span><strong class="block text-sm">Zuhause auf der Crewkarte zeigen</strong>
+                  <small class="text-muted">Dein Name und die Hausposition sind für freigegebene Mitglieder von Lago Nostre sichtbar. Die genaue Adresse bleibt privat.</small></span>
+                <input type="checkbox" role="switch" class="settings-switch" :checked="me.homeVisible"
+                  :disabled="!me.homeAddress || profilePending.has('homeVisible')"
+                  @change="saveProfileField('homeVisible', $event.currentTarget)">
+              </label>
             </template>
             <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
               @saved="announce('Profilfoto aktualisiert')" />

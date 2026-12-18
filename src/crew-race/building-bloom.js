@@ -38,5 +38,14 @@ export function buildingBloom(small,night) {
     g.setAttribute('tap',taps);g.instanceCount=count;
     const glow=new T.Mesh(g,material);glow.renderOrder=3;return glow;
   }
-  return {mesh,resize:(aspect,height)=>pixel.set(2/(aspect*height),2/height),dispose:()=>material.dispose()};
+  function meshGeometry(source,slot) {
+    const position=source.getAttribute('position');
+    if(!position||!source.index) return null;
+    const g=new T.InstancedBufferGeometry();
+    g.setAttribute('position',position);
+    g.setAttribute('slot',new T.Float32BufferAttribute(new Float32Array(position.count).fill(slot),1));
+    g.setAttribute('tap',taps);g.setIndex(source.index);g.instanceCount=count;
+    const glow=new T.Mesh(g,material);glow.renderOrder=3;return glow;
+  }
+  return {mesh,meshGeometry,resize:(aspect,height)=>pixel.set(2/(aspect*height),2/height),dispose:()=>material.dispose()};
 }

@@ -47,7 +47,7 @@ const atlasPlaces=computed(()=>[
 function goPlace(event,entry) {scene.locate(...entry.slice(1));event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function weatherPlace(event,r) {scene.locate(r.lon,r.lat,9,r.name);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
 function goPortal(event,kind) {scene.locatePortal(kind);event.currentTarget.closest('details').open=false;canvas.value.focus({preventScroll:true});}
-function goBuilding(event,egid) {scene.locateBuilding(egid);event.currentTarget.closest('.places').open=false;canvas.value.focus({preventScroll:true});}
+function goBuilding(event,id) {scene.locateBuilding(id);event.currentTarget.closest('.places').open=false;canvas.value.focus({preventScroll:true});}
 async function loadBuildingPlaces() {
   buildingError.value=false;
   try {
@@ -206,8 +206,8 @@ defineExpose({ focus });
               </div>
               <slot name="route-preview" />
               <details v-if="buildingPlaces.length" class="building-places">
-                <summary>Gebäude in Rapperswil-Jona <Icon name="next"/></summary>
-                <div><button v-for="a in buildingPlaces" :key="a.egid" type="button" :style="{'--accent':surveyAccents[a.slot-1]}" @click="goBuilding($event,a.egid)">{{ a.label }}</button></div>
+                <summary>Zuhause der Crew <Icon name="next"/></summary>
+                <div><button v-for="a in buildingPlaces" :key="a.id" type="button" :style="{'--accent':surveyAccents[a.slot-1]}" @click="goBuilding($event,a.id)">{{ a.label }}<small v-if="a.source==='approximate'"> · schematisch</small></button></div>
               </details>
               <button v-else-if="buildingError" type="button" @click="loadBuildingPlaces">Gebäudeauswahl erneut laden</button>
               <button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
@@ -235,7 +235,8 @@ defineExpose({ focus });
                 <a href="https://doi.org/10.5281/zenodo.7254221" target="_blank" rel="noreferrer">© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium</a>.</p>
               <p>Strassen und Gebäude: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>,
                 <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a>,
-                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap-Mitwirkende</a>.</p>
+                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap-Mitwirkende</a>.
+                Adresssuche: <a href="https://www.swisstopo.admin.ch/en/official-directory-of-building-addresses" target="_blank" rel="noreferrer">swisstopo</a>.</p>
               <p v-if="view.detailStatus">{{ view.detailStatus }}</p>
             </div>
           </details>
@@ -287,6 +288,8 @@ details:not([open]) > .map-panel { display:none; }
 .atlas-label-water,.atlas-label-river { color:#c6f5f6; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-peak,.atlas-label-pass { color:#f1e7c7; }.atlas-label-peak::before { content:'▴ '; }
 .atlas-label-site,.atlas-label-land { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
+.atlas-label-home { color:#e4fffa; background:#0f3239dc; border:1px solid #53d8ca; border-radius:999px; padding:.2rem .42rem; box-shadow:0 0 12px #38e6a355; }
+.atlas-label-home::before { content:'⌂ '; color:#70f1db; }
 .atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .tools { position:absolute; z-index:2; right:var(--edge); bottom:calc(4.8rem + env(safe-area-inset-bottom,0px)); display:grid; justify-items:end; gap:.38rem; }
 .tour { padding:.55rem .8rem; min-height:40px; font-size:.77rem; font-weight:650; }

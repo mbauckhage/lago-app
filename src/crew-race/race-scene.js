@@ -58,10 +58,12 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function invalidate() {uiDirty=true;schedule();}
   const dayClock=sceneDay(),sun={value:new T.Vector3()},night={value:0},feed=liveWeather(invalidate);
   const weather=weatherEffects(scene,field,feed,small,sun),names=atlasNames(field,invalidate);
-  const town=rapperswilBuildings(scene,night,invalidate,small);
+  const town=rapperswilBuildings(scene,night,invalidate,small,field);
   let addresses=[];
   function setBuildings(places) {
-    town.setHighlights(places);addresses=places.map(a=>({...a,roof:new T.Vector3(...a.anchor)}));
+    town.setHighlights(places);addresses=places.map(a=>({...a,roof:a.anchor
+      ?new T.Vector3(...a.anchor)
+      :new T.Vector3(...surfacePoint(a.lon,a.lat,field.height(a.lon,a.lat)+.025+(a.footprint?.height??6)*.001))}));
     if(selectedRegion?.building) selectedRegion=null;
   }
   const relief=planetSurface(scene,images,schedule,small,detail,field,sun,weather.uniforms);
@@ -111,12 +113,13 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     manual('explore');nav.set([lon,lat],distance,Math.PI+.20,tilt);
     if(regionName) selectedRegion={name:regionName,region:'Wetterregion',lon,lat};
   }
-  function locateBuilding(egid) {
-    const a=addresses.find(a=>a.egid===egid);if(!a) throw new RangeError('Unbekanntes Gebäude');
+  function locateBuilding(id) {
+    const a=addresses.find(a=>a.id===id);if(!a) throw new RangeError('Unbekanntes Gebäude');
     const ll=geographic(a.roof.x,a.roof.y,a.roof.z);
     const top=a.roof.distanceTo(centre)-radius-field.height(...ll);
-    const distance=Math.max(.14,Math.hypot(a.size[0],a.size[1])*.0025/Math.min(1,camera.aspect));
-    manual('explore');nav.set(ll,distance,Math.PI+.52,.82,Math.max(.002,top-a.size[2]*.0003));
+    const distance=Math.max(.14,(a.size?Math.hypot(a.size[0],a.size[1])*.0025:.04)/Math.min(1,camera.aspect));
+    const height=a.size?.[2]??a.footprint?.height??6;
+    manual('explore');nav.set(ll,distance,Math.PI+.52,.82,Math.max(.002,top-height*.0003));
     selectedRegion={name:a.label,lon:ll[0],lat:ll[1],building:a};
   }
   function locatePortal(kind) {
@@ -336,6 +339,13 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       marks.push({key:'rider/'+racer.id,racer,extra,tunnel,anchor:g.anchor,stem,compact});
     }
     pinSlots=nextSlots;
+    if(range<10) for(const home of addresses) {
+      if(!visibleAnchor(home.roof,Math.max(1.5,range*3))) continue;
+      const x=(pointer.x+1)*width/2,y=(1-pointer.y)*height/2-7,w=measure.measureText(home.label).width+14;
+      if(x<w/2+4||x>width-w/2-4||y<8||y>height-25||collides(x,y,w,18)||
+        reserved.some(b=>Math.abs(x-b[0])<(w+b[2])/2+3&&Math.abs(y-b[1])<(18+b[3])/2+2)) continue;
+      boxes.push([x,y,w,18]);labels.push({name:home.label,key:`home/${home.id}`,type:'home',anchor:home.roof.clone(),offsetY:-7});
+    }
     measure.font='italic 13px Georgia';
     for(const {name,xz:[x,z],height:heightAboveGround} of landmarks) {
       if(name!==landmark && (kind==='course'||kind==='orbit'||range>35||distance>1200)) continue;

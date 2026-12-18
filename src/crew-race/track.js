@@ -161,7 +161,7 @@ export function buildCourse(scene,course,field,night,network,end) {
   }
   for(const [kind,centre] of traces) {
     const tunnel=kind==='tunnel',water=kind==='water',geo=new LineSegmentsGeometry();geo.setPositions(centre);
-    const mat=new LineMaterial({color:tunnel?'#ffe0a6':water?'#a0c8ca':'#ed673e',linewidth:tunnel?1.7:water?1.05:2.55,
+    const mat=new LineMaterial({color:tunnel?'#ffe0a6':water?'#a0c8ca':'#ed673e',linewidth:tunnel?1.7:water?3:2.55,
       transparent:true,dashed:kind!=='road'&&!water,dashSize:tunnel?.62:.4,gapSize:tunnel?.52:.32,depthWrite:false});
     const line=new LineSegments2(geo,mat);line.computeLineDistances();scene.add(line);lines.push({mat,tunnel,water});
     line.name=`Race${kind}Trace`;
@@ -177,7 +177,7 @@ export function buildCourse(scene,course,field,night,network,end) {
     widthUniform.value=clamp(distance/5.5,.085,1);
     portals(portalScale(distance),distance);
     for(const {mat:m,tunnel,water} of lines) {
-      m.opacity=(water?.36*clamp((90-distance)/35,0,1):tunnel?.70*clamp((distance-1.6)/9,0,1):clamp((distance-6)/35,0,1))*clamp((2000-distance)/900,0,1);
+      m.opacity=(water?.32*clamp((90-distance)/35,0,1):tunnel?.70*clamp((distance-1.6)/9,0,1):clamp((distance-6)/35,0,1))*clamp((2000-distance)/900,0,1);
       if(tunnel) m.dashScale=1/clamp(distance/45,1,7);
       m.visible=m.opacity>0;
       m.depthTest=distance<100;

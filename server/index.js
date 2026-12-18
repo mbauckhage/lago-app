@@ -2,7 +2,8 @@ import Fastify from 'fastify';
 import { setupCarpools } from './carpools.js';
 import { setupCrewScoring } from './crew-scoring.js';
 import { setupRaceWeather } from './race-weather.js';
-import { setupRaceBuildings } from './race-buildings.js';
+import { hasSurveyedHome, setupRaceBuildings } from './race-buildings.js';
+import { lookupOpenStreetMapFootprint, resolveSwissAddress, searchSwissAddresses } from './swiss-addresses.js';
 import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
@@ -47,7 +48,7 @@ app.addHook('onRequest', async (req, reply) => {
   }
 });
 app.setErrorHandler((err, req, reply) => {
-  if (err.statusCode && err.statusCode < 500) {
+  if ((err.statusCode && err.statusCode < 500) || err.expose === true) {
     let message = err.message;
     if (err.code?.startsWith('FST_ERR_')) {
       message = err.statusCode === 413 ? 'Die Anfrage ist zu gross.' : 'Die Anfrage konnte nicht verarbeitet werden.';
@@ -132,7 +133,9 @@ async function member(req, access = 'approved', connection = db) {
 
 function account(user) {
   const { id, name, approved, admin, photo, birthday, nicknames, category, email_updates, push_updates, calendar_prompt_seen, calendar_token } = user;
-  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames, category } : {}), email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
+  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? {
+    birthday, nicknames, category, homeAddress: user.home_address ?? '', homeVisible: user.home_visible
+  } : {}), email_updates, push_updates, calendar_prompt_seen, calendar_token: approved ? calendar_token : null };
 }
 
 const deliver = await setupPush(app, db, member, invalid);
@@ -209,12 +212,20 @@ app.get('/api/health', async (req, reply) => {
 
 app.get('/api/me', async req => account(await member(req, 'signed-in')));
 
+app.post('/api/me/home-addresses', async req => {
+  await member(req);
+  if (!crewEnabled) throw error(403, 'Crew ist nicht verfügbar.');
+  return { results: await searchSwissAddresses(req.body?.query) };
+});
+
 app.patch('/api/me', async req => {
   const user = await member(req);
   const { name, photo, birthday: submittedBirthday, nicknames: submittedNicknames, email_updates, push_updates } = req.body ?? {};
   const hasBirthday = Object.hasOwn(req.body ?? {}, 'birthday');
   const hasNicknames = Object.hasOwn(req.body ?? {}, 'nicknames');
-  if (!crewEnabled && (hasBirthday || hasNicknames)) throw error(403, 'Crew ist nicht verfügbar.');
+  const hasHomeAddress = Object.hasOwn(req.body ?? {}, 'homeAddressId');
+  const hasHomeVisible = Object.hasOwn(req.body ?? {}, 'homeVisible');
+  if (!crewEnabled && (hasBirthday || hasNicknames || hasHomeAddress || hasHomeVisible)) throw error(403, 'Crew ist nicht verfügbar.');
   const displayName = name === undefined ? null : clean(name);
   const birthday = clean(submittedBirthday);
   const nicknames = Array.isArray(submittedNicknames) ? submittedNicknames.map(clean).filter(Boolean) : null;
@@ -226,13 +237,40 @@ app.patch('/api/me', async req => {
   if (hasNicknames && (!nicknames || nicknames.length > 20 || nicknames.some(nickname => nickname.length > 35) || new Set(nicknames.map(nickname => nickname.toLocaleLowerCase('de-CH'))).size !== nicknames.length)) {
     throw invalid('Gib höchstens 20 verschiedene Spitznamen mit je maximal 35 Zeichen ein.');
   }
+  const addressId = req.body?.homeAddressId;
+  if (hasHomeAddress && addressId !== null && (!Number.isSafeInteger(addressId) || addressId < 1)) {
+    throw invalid('Wähle eine Adresse aus den Suchvorschlägen.');
+  }
+  if (hasHomeVisible && typeof req.body.homeVisible !== 'boolean') throw invalid('Wähle, ob dein Zuhause auf der Crewkarte sichtbar ist.');
+  if (hasHomeVisible && req.body.homeVisible && (!user.home_address_id || hasHomeAddress)) {
+    throw invalid('Wähle zuerst deine Adresse aus.');
+  }
   validatePhoto(photo);
   for (const preference of [email_updates, push_updates]) {
     if (preference !== undefined && typeof preference !== 'boolean') throw invalid('Wähle deine Benachrichtigungseinstellungen.');
   }
+  const home = hasHomeAddress && addressId !== null ? await resolveSwissAddress(addressId) : null;
+  const sharingHome = hasHomeVisible && req.body.homeVisible && user.home_address_id
+    ? { lat: Number(user.home_lat), lon: Number(user.home_lon), egid: Number(user.home_egid) } : null;
+  const footprint = sharingHome && !hasSurveyedHome(sharingHome.egid)
+    ? await lookupOpenStreetMapFootprint(sharingHome) : null;
   const { rows: [updated] } = await db.query(
-    'UPDATE members SET name=coalesce($1,name),photo=coalesce($2,photo),birthday=CASE WHEN $3 THEN $4::date ELSE birthday END,nicknames=CASE WHEN $5 THEN $6::text[] ELSE nicknames END,email_updates=coalesce($7,email_updates),push_updates=coalesce($8,push_updates) WHERE id=$9 RETURNING *',
-    [displayName, photo, hasBirthday, birthday || null, hasNicknames, nicknames, email_updates, push_updates, user.id]
+    `UPDATE members SET name=coalesce($1,name),photo=coalesce($2,photo),
+      birthday=CASE WHEN $3 THEN $4::date ELSE birthday END,
+      nicknames=CASE WHEN $5 THEN $6::text[] ELSE nicknames END,
+      email_updates=coalesce($7,email_updates),push_updates=coalesce($8,push_updates),
+      home_address=CASE WHEN $9 THEN $10 ELSE home_address END,
+      home_address_id=CASE WHEN $9 THEN $11 ELSE home_address_id END,
+      home_egid=CASE WHEN $9 THEN $12 ELSE home_egid END,
+      home_lat=CASE WHEN $9 THEN $13 ELSE home_lat END,
+      home_lon=CASE WHEN $9 THEN $14 ELSE home_lon END,
+      home_footprint=CASE WHEN $9 THEN NULL ELSE CASE WHEN $17 THEN $15::jsonb ELSE home_footprint END END,
+      home_visible=CASE WHEN $9 THEN false ELSE coalesce($16,home_visible) END
+      WHERE id=$18 RETURNING *`,
+    [displayName, photo, hasBirthday, birthday || null, hasNicknames, nicknames, email_updates, push_updates,
+      hasHomeAddress, home?.label ?? null, home?.addressId ?? null, home?.egid ?? null,
+      home?.lat ?? null, home?.lon ?? null, footprint ? JSON.stringify(footprint) : null,
+      hasHomeVisible ? req.body.homeVisible : null, Boolean(sharingHome && !hasSurveyedHome(sharingHome.egid)), user.id]
   );
   return account(updated);
 });
