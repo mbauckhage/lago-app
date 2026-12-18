@@ -8,7 +8,7 @@ import { survey,surveyAccents,surveyPlaces } from '../crew-race/rapperswil-data.
 const props = defineProps({ standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean });
 const emit = defineEmits(['unavailable']);
 const canvas = ref(null), surface = ref(null);
-const course = createRaceCourse(true), places = coursePlaces(course);
+const course = createRaceCourse(), places = coursePlaces(course);
 const surveyYears=[...new Set(survey.modelItems.map(id=>id.split('_').at(-2)))].sort().join('/');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const abort = new AbortController();

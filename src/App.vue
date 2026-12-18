@@ -296,7 +296,7 @@ async function updateCrew() {
   const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
   if (request !== crewRequest || account !== me.value?.id) return;
   crewRoster.value = { groups, members: rows };
-  selectedCrewId.value = requestedRace && groups.some(group => group.id === 'Lago Nostre') ? 'Lago Nostre' : activeCrewId.value;
+  selectedCrewId.value = requestedRace && groups.length === 1 ? groups[0].id : activeCrewId.value;
   requestedRace = false;
 }
 
