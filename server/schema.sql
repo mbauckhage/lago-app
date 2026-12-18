@@ -16,7 +16,6 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS owner boolean NOT NULL DEFAULT fals
 CREATE UNIQUE INDEX IF NOT EXISTS members_single_owner ON members(owner) WHERE owner;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS birthday date;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS nicknames text[] NOT NULL DEFAULT '{}';
-ALTER TABLE members ADD COLUMN IF NOT EXISTS category text CHECK (category IN ('core', 'ad_on', 'circle'));
 
 CREATE TABLE IF NOT EXISTS crew_race_points (
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,

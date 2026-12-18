@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 export function setupAdmin(app, db, member, error, crewEnabled, validatePhoto) {
   const season = "EXTRACT(YEAR FROM now() AT TIME ZONE 'Europe/Zurich')::integer";
-  const memberFieldsRace = crewEnabled ? `m.category, coalesce((SELECT points FROM crew_race_points
+  const memberFieldsRace = crewEnabled ? `coalesce((SELECT points FROM crew_race_points
     WHERE member_id=m.id AND season=${season}),0) AS race_points,` : '';
   const groupFields = crewEnabled ? "id,name,coalesce(photo, '') AS photo" : 'id,name';
   const memberFields = `m.id,m.name,m.email,m.approved,m.admin,m.owner,${memberFieldsRace}
@@ -43,14 +43,13 @@ export function setupAdmin(app, db, member, error, crewEnabled, validatePhoto) {
 
   app.patch('/api/admin/members/:id', async req => {
     const id = Number(req.params.id);
-    const { approved, admin, groups, group, category, racePoints } = req.body ?? {};
+    const { approved, admin, groups, group, racePoints } = req.body ?? {};
     if (!Number.isInteger(id) || id < 1 || id > 2147483647 ||
       (approved !== undefined && approved !== true) || (admin !== undefined && typeof admin !== 'boolean') ||
       (groups !== undefined && (!Array.isArray(groups) || !groups.every(validGroupId))) ||
       (group !== undefined && (!validGroupId(group?.id) || typeof group.selected !== 'boolean' || groups !== undefined)) ||
-      (category !== undefined && (!crewEnabled || ![null, 'core', 'ad_on', 'circle'].includes(category))) ||
       (racePoints !== undefined && (!crewEnabled || !Number.isInteger(racePoints) || racePoints < 0 || racePoints > 2147483647)) ||
-      [approved, admin, groups, group, category, racePoints].every(value => value === undefined)) {
+      [approved, admin, groups, group, racePoints].every(value => value === undefined)) {
       throw invalid('Wähle ein Konto und eine gültige Änderung.');
     }
     return change(req, async client => {
@@ -67,7 +66,6 @@ export function setupAdmin(app, db, member, error, crewEnabled, validatePhoto) {
       if (approved || admin !== undefined) {
         await client.query('UPDATE members SET approved=approved OR $2,admin=coalesce($3,admin) WHERE id=$1', [id, approved ?? false, admin]);
       }
-      if (category !== undefined) await client.query('UPDATE members SET category=$2 WHERE id=$1', [id, category]);
       if (racePoints !== undefined) {
         if (!person.approved && !approved) throw invalid('Gib das Mitglied zuerst frei.');
         await client.query(`INSERT INTO crew_race_points (member_id, season, points) VALUES ($1,${season},$2)
