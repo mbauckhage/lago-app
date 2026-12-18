@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { countryRings, createRaceCourse, project } from '../crew-race/illustration.js';
-import { coursePlaces, occupiedPositions } from '../crew-race/flight-path.js';
+import { coursePlaces, flightPlaybackRates, occupiedPositions } from '../crew-race/flight-path.js';
 import { surveyPlaces } from '../crew-race/rapperswil-data.js';
 
 const props = defineProps({ groupId: { type: String, required: true }, standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean });
@@ -23,6 +23,23 @@ const border = line(countryRings[0].filter((_,i)=>i%4===0).map(project))+'Z';
 const circuit = computed(()=>props.routeEnd>0?line(course.prefix(props.routeEnd,12)):'');
 const dots = computed(()=>occupiedPositions(props.standings).map(g=>({...course.pose(g.progress),color:g.riders[0].color})));
 const inTour = computed(()=>['orbit','arrival','course','rider','pullback'].includes(view.value.kind));
+const speedMenu = ref(null), speedTrigger = ref(null), speedMenuOpen = ref(false);
+const speedMenuId = useId();
+
+function closeSpeedMenu(restoreFocus = false) {
+  speedMenuOpen.value = false;
+  if (restoreFocus) speedTrigger.value?.focus();
+}
+
+function chooseSpeed(rate) {
+  scene.setPlaybackRate(rate);
+  closeSpeedMenu(true);
+}
+
+function dismissSpeedMenu(target) {
+  if (speedMenuOpen.value && !speedMenu.value?.contains(target)) closeSpeedMenu();
+}
+
 const showPosition = computed(()=>!['orbit','overview','pullback'].includes(view.value.kind));
 let buildingRequest = 0;
 let buildingPlaces = [];
@@ -85,6 +102,7 @@ function failed(error) {
   emit('unavailable');
 }
 onMounted(async()=>{
+  document.addEventListener('pointerdown', event => dismissSpeedMenu(event.target), { capture: true, signal: abort.signal });
   const loadingStarted = performance.now();
   try {
     const [{createRaceScene},{loadAtlas}] = await Promise.all([import('../crew-race/race-scene.js'),import('../crew-race/earth-atlas.js')]);
@@ -110,7 +128,11 @@ watch([()=>props.standings,()=>props.routeEnd],([rows,end])=>scene?.updateRows(r
 watch(() => props.standings, () => {
   if (scene) void loadBuildingPlaces();
 });
-watch(()=>props.active,value=>{ if (ready) scene.setActive(value); });
+watch(()=>props.active,value=>{
+  if (!value) closeSpeedMenu();
+  if (ready) scene.setActive(value);
+});
+watch(inTour, value => { if (!value) closeSpeedMenu(); });
 onBeforeUnmount(()=>{ abort.abort();motion.removeEventListener('change',reducedChanged);scene?.dispose(); });
 defineExpose({ focus });
 </script>
@@ -138,8 +160,8 @@ defineExpose({ focus });
       <span class="sr-only">Schweizer Relief wird geladen</span>
     </div>
     <template v-else>
-      <aside class="locator" aria-label="Positionskarte">
-        <svg viewBox="55 55 1460 940" role="img" aria-label="Schweizer Rennstrecke mit Fahrerpositionen, Norden oben"
+      <div class="locator">
+        <svg viewBox="55 55 1460 940" role="img" aria-label="Positionskarte"
           :aria-description="showPosition ? `Kameraposition: ${view.place.name}` : undefined">
           <path :d="border" fill="#334e53" stroke="#79918e" stroke-width="8" />
           <path v-if="circuit" :d="circuit" fill="none" stroke="#ef9a73" stroke-width="13" stroke-linejoin="round" />
@@ -149,7 +171,7 @@ defineExpose({ focus });
             <path d="M0 -43 21 24 0 14 -21 24Z" :transform="`rotate(${view.heading||0})`" fill="#fff4d1"/>
           </g>
         </svg>
-      </aside>
+      </div>
       <span v-for="label in view.labels" :key="label.key" v-map-anchor="label.key" class="atlas-label" :class="`atlas-label-${label.type}`" :data-kind="label.type" aria-hidden="true">{{ label.name }}</span>
       <div class="rider-status sr-only" role="status" aria-atomic="true">
         <span v-for="r in view.riders" :key="r.id">{{ r.name }} · {{ r.points }} Pkt. </span>
@@ -157,12 +179,24 @@ defineExpose({ focus });
       <div class="tools" role="group" aria-label="Kartensteuerung"
         @touchstart.passive="startControlTap" @touchmove.passive="!sameControlTouch($event.touches[0]) && (controlTap=null)"
         @touchend="endControlTap" @touchcancel="controlTap=null">
-        <template v-if="inTour">
-          <button type="button" class="tour playback-rate" title="Flugtempo ändern"
-            :aria-label="`Flugtempo ${view.playbackRate}x – ändern`" @click="scene.cyclePlaybackRate()">{{ view.playbackRate }}x</button>
-          <button type="button" class="tour" @click="scene.reset()">Flug überspringen <span aria-hidden="true">↗</span></button>
-        </template>
-        <button v-else type="button" class="tour" @click="scene.replay()">Rundflug starten <span aria-hidden="true">▷</span></button>
+        <div v-if="inTour" ref="speedMenu" class="speed-control"
+          @focusout="dismissSpeedMenu($event.relatedTarget)"
+          @keydown.esc="speedMenuOpen && closeSpeedMenu(true)">
+          <button ref="speedTrigger" type="button" class="tour playback-rate"
+            :aria-label="`Flugtempo: ${view.playbackRate}×`" :aria-expanded="speedMenuOpen" :aria-controls="speedMenuId"
+            @click="speedMenuOpen = !speedMenuOpen">
+            {{ view.playbackRate }}×
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 4.5 3.5 3 3.5-3"/></svg>
+          </button>
+          <div v-show="speedMenuOpen" :id="speedMenuId" class="speed-panel" role="group" aria-label="Flugtempo">
+            <button v-for="rate in flightPlaybackRates" :key="rate" type="button"
+              :aria-pressed="rate === view.playbackRate" @mousedown.prevent @click="chooseSpeed(rate)">
+              {{ rate }}×
+              <svg v-if="rate === view.playbackRate" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 6 2.5 2.5L10 3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button v-if="!inTour" type="button" class="tour" @click="scene.replay()">Rundflug starten <span aria-hidden="true">▷</span></button>
         <button type="button" class="extent" aria-label="Ganze Strecke zeigen" title="Streckenübersicht" @click="scene.reset()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M8 14l3-5 2 3 2-1 2 3z"/></svg>
         </button>
@@ -236,7 +270,15 @@ defineExpose({ focus });
 .atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .tools { position:absolute; z-index:2; right:var(--edge); bottom:calc(4.8rem + env(safe-area-inset-bottom,0px)); display:flex; gap:.38rem; }
 .tour { padding:.55rem .8rem; min-height:44px; font-size:.77rem; font-weight:650; }
-.tour.playback-rate { min-width:52px; min-height:44px; padding-inline:.45rem; font-variant-numeric:tabular-nums; }
+.speed-control { position:relative; font-variant-numeric:tabular-nums; }
+.tour.playback-rate { display:flex; align-items:center; justify-content:space-between; gap:.45rem; min-width:4.5rem; }
+.speed-control svg { width:.75rem; height:.75rem; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.playback-rate[aria-expanded="true"] svg { transform:rotate(180deg); }
+.speed-panel { position:absolute; bottom:calc(100% + .38rem); right:0; width:6.5rem; max-height:max(44px, calc(100cqh - 11rem)); overflow:auto;
+  padding:.25rem; border:1px solid #d2e0d363; border-radius:.5rem; background:#152d38; box-shadow:0 .4rem 1rem #081c27a0; }
+.speed-panel button { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:44px;
+  padding-inline:.65rem; border-radius:.3rem; font-size:.85rem; font-weight:650; }
+.speed-panel button[aria-pressed="true"] { color:#ffd0a2; background:#2b4854; }
 .tour span { margin-left:.3rem; color:#ffc58c; }
 .extent { display:grid; place-items:center; width:44px; min-height:44px; }
 .extent svg { width:1.15rem; }

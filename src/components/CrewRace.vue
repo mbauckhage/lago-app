@@ -49,9 +49,12 @@ const standings = computed(() => {
 
 const tickerDuration = computed(() => 12 + standings.value.length * 3);
 
-const development=import.meta.env.DEV,fullPreview=ref(false),trainPreviewAvailable=ref(false);
+const diagnostics = import.meta.env.DEV && import.meta.env.MODE === 'race-demo'
+  && new URLSearchParams(location.search).get('diagnostics') === '1';
+const developmentTrainPreview = import.meta.env.DEV;
+const fullPreview=ref(false),trainPreviewAvailable=ref(false);
 const RaceRoutePreview=import.meta.env.DEV?defineAsyncComponent(()=>import('./RaceRoutePreview.vue')):null;
-const routeEnd=computed(()=>development && fullPreview.value ? 1 : (standings.value[0]?.progress??0));
+const routeEnd=computed(()=>diagnostics && fullPreview.value ? 1 : (standings.value[0]?.progress??0));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const center = { x: 800, y: 500 };
 let zoom = 1, width = 0, height = 0;
@@ -297,8 +300,8 @@ function showRacer(id) {
         <span role="status">3D nicht verfügbar · Illustrierte Rennkarte</span>
         <button type="button" @click="fallback = false" class="inline-flex min-h-11 items-center font-semibold underline">3D erneut laden</button>
       </div>
-      <div v-if="development" class="race-preview" :class="{ 'race-preview-3d': useFlight }">
-        <RaceRoutePreview v-model="fullPreview" />
+      <div v-if="diagnostics || (developmentTrainPreview && !useFlight && trainPreviewAvailable)" class="race-preview" :class="{ 'race-preview-3d': useFlight }">
+        <RaceRoutePreview v-if="diagnostics" v-model="fullPreview" />
         <button v-if="!useFlight && trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
       </div>
       <button type="button" class="race-ticker"

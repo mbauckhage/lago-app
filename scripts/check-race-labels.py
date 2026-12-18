@@ -113,7 +113,7 @@ def main():
                 points=anchors(small,page.request.get(url+"api/race/buildings").json()["targets"])
                 rider=next(r for r in rows if r["id"]==105 and r["name"]=="Fina Wolke");rider["race_points"]=0
                 page.route(re.compile(r"^http://127\.0\.0\.1:5183/api/members(?:\?.*)?$"),lambda r:r.fulfill(json=rows))
-                page.add_init_script(PROBE);page.goto(url+"?view=race",wait_until="networkidle")
+                page.add_init_script(PROBE);page.goto(url+"?view=race&diagnostics=1",wait_until="networkidle")
                 page.wait_for_selector('[data-phase="overview"]');page.evaluate("s=>{window.survey=s}",points)
                 page.locator(".places > summary").click()
                 bend=page.get_by_role("button",name="Wendekurve abfliegen")

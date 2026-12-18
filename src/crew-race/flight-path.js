@@ -3,6 +3,8 @@ import { angleDelta, clamp, ease, mix, radius, worldXZ, wrap } from './geodesy.j
 import { roadLeg } from './race-road.js';
 export { clamp, ease, lonLat, worldXZ } from './geodesy.js';
 
+export const flightPlaybackRates = Object.freeze([1, 1.5, 2, 3, 5]);
+
 export function coursePosition(course, progress) {
   const { x, y } = course.pose(progress);
   return worldXZ(unproject([x, y]));

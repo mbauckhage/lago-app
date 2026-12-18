@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { countryRings, project } from './illustration.js';
-import { cameraRail, flightAt, flightFov, makeFlightPlan, nearestPlace, occupiedPositions, retimeFlight } from './flight-path.js';
+import { cameraRail, flightAt, flightFov, flightPlaybackRates, makeFlightPlan, nearestPlace, occupiedPositions, retimeFlight } from './flight-path.js';
 import { basis, clamp, ease, geographic, normal, radius, surfacePoint, worldXZ, wrap } from './geodesy.js';
 import { terrainField } from './earth-atlas.js';
 import { planetSurface } from './earth-surface.js';
@@ -104,14 +104,13 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function manual(next) {if(playing) dayClock.hold(Date.now());playing=false;mode=next;focusId=null;selectedRegion=null;lastUI=-Infinity;invalidate();}
   function nowLight() {dayClock.live();lastUI=-Infinity;invalidate();}
   function reset() {manual('overview');nowLight();pose=overview;}
-  const rates=[1,1.5,2,3,5];
-  let rateIndex=0;
+  let playbackRate=1;
   function replay() {
-    dayClock.begin();clock=0;previous=0;rateIndex=0;playing=true;focusId=null;lastUI=-Infinity;schedule();
+    dayClock.begin();clock=0;previous=0;playbackRate=1;playing=true;focusId=null;lastUI=-Infinity;schedule();
   }
-  function cyclePlaybackRate() {
-    if(!playing) return;
-    rateIndex=(rateIndex+1)%rates.length;
+  function setPlaybackRate(rate) {
+    if (!playing || !flightPlaybackRates.includes(rate)) return;
+    playbackRate = rate;
     lastUI=-Infinity;
     invalidate();
   }
@@ -240,7 +239,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     detail.tick(dt||1/60);
     let shot;
     if(playing) {
-      const seconds=elapsed/1000*rates[rateIndex];
+      const seconds=elapsed/1000*playbackRate;
       dayClock.advance(seconds,plan.duration-clock);
       clock+=seconds;shot=flightAt(plan,clock);
       if(shot.kind==='overview') reset();else pose=director(shot,overview);
@@ -312,7 +311,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       const heading=wrap(Math.atan2(ray.dot(pointer.set(...b.east)),ray.dot(pointer.set(...b.north)))*180/Math.PI,360);
       onView({kind,place,country,heading,landmark,agl:clearance(pose.eye,field),range,immersion:Math.max(immersion,wx.mist-streetMist*Math.exp(-range)),detailStatus:[detail.status,town.status].filter(Boolean).join(' · '),xy:project(ll),marks,labels,
         weather:feed.info(...ll,real),solarTime:solar.time,solarMode:solar.mode,solarPhase:solar.phase,sunAltitude:Math.asin(lightLevel.sine)*180/Math.PI,night:lightLevel.night,
-        playbackRate:rates[rateIndex],
+        playbackRate,
         roadPortal:reachedMouths.includes(bookmarks.road),railPortal:reachedMouths.includes(bookmarks.rail),
         courseProgress:shot?.progress,courseKm:kind==='course'||kind==='rider'?timing.distanceAt(shot.progress):undefined,dip:shot?.dip??0,
         riders:group?.riders??[]});
@@ -397,5 +396,5 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     dead=true;abort.abort();clearTimeout(wake);cancelAnimationFrame(frame);observer.disconnect();feed.dispose();names.dispose();weather.dispose();detail.dispose();town.dispose();symbols.dispose();relief.dispose();sky.dispose();
     anchorNodes.clear();anchors.clear();cutaways.dispose();light.shadow.dispose();release(scene);renderer.dispose();if(!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
-  return {updateRows,setBuildings,focus,locate,locateBuilding,locatePortal,flyStage,reset,replay,cyclePlaybackRate,zoom,nowLight,bindAnnotation,setActive,dispose};
+  return {updateRows,setBuildings,focus,locate,locateBuilding,locatePortal,flyStage,reset,replay,setPlaybackRate,zoom,nowLight,bindAnnotation,setActive,dispose};
 }
