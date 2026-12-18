@@ -27,6 +27,7 @@ import TimeField from './components/ui/TimeField.vue';
 import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
+import EventPlusOne from './components/events/EventPlusOne.vue';
 import EventDetails from './components/events/EventDetails.vue';
 import EventScoring from './components/events/EventScoring.vue';
 import EventHeaderActions from './components/events/EventHeaderActions.vue';
@@ -654,8 +655,8 @@ function editEvent(event) {
   const date = tab.value === 'Calendar' && !displayedProfile.value && day.value ? day.value : today().toISODate();
   expandedGroup.value = null;
   const rsvpDeadline = event?.rsvpDeadline || '';
-  draft.value = event ? { ...event, hosts: [...(event.host_ids ?? [event.host_id])], rsvpDeadline, rsvpDeadlineEnabled: Boolean(rsvpDeadline), rsvpDeadlineDate: rsvpDeadline.slice(0, 10), rsvpDeadlineTime: rsvpDeadline.slice(11, 16), people: [...event.people], groups: [...event.groups] } : {
-    title: '', date, time: '18:00', endDate: date, endTime: '19:00', rsvpDeadline: '', rsvpDeadlineEnabled: false, rsvpDeadlineDate: '', rsvpDeadlineTime: '', place: '', note: '', photo: '', hosts: [me.value.id], people: [], groups: []
+  draft.value = event ? { ...event, plusOneEnabled: Boolean(event.plus_one_enabled), hosts: [...(event.host_ids ?? [event.host_id])], rsvpDeadline, rsvpDeadlineEnabled: Boolean(rsvpDeadline), rsvpDeadlineDate: rsvpDeadline.slice(0, 10), rsvpDeadlineTime: rsvpDeadline.slice(11, 16), people: [...event.people], groups: [...event.groups] } : {
+    title: '', plusOneEnabled: false, date, time: '18:00', endDate: date, endTime: '19:00', rsvpDeadline: '', rsvpDeadlineEnabled: false, rsvpDeadlineDate: '', rsvpDeadlineTime: '', place: '', note: '', photo: '', hosts: [me.value.id], people: [], groups: []
   };
   const opened = openSheet('editor');
   void loadEditorChoices();
@@ -699,13 +700,13 @@ function toggleRsvpDeadline(enabled) {
 function saveEvent(form) {
   if (editorChoices.value !== 'ready') return;
   const fields = new FormData(form);
-  const { id, title, date, time, endDate, endTime, place, note, people, groups: selected, hosts } = draft.value;
+  const { id, title, date, time, endDate, endTime, place, note, people, groups: selected, hosts, plusOneEnabled } = draft.value;
   const rsvpDeadline = draft.value.rsvpDeadlineEnabled && draft.value.rsvpDeadlineDate && draft.value.rsvpDeadlineTime
     ? `${draft.value.rsvpDeadlineDate}T${draft.value.rsvpDeadlineTime}` : '';
   return run(async () => {
     const photo = await readPhoto(fields.get('photo')) ?? (fields.has('remove_photo') ? '' : undefined);
     await api(id ? '/events/' + id : '/events', id ? 'PATCH' : 'POST', {
-      title, date, time, endDate, endTime, rsvpDeadline, place, note, people, groups: selected, hosts, photo
+      title, date, time, endDate, endTime, rsvpDeadline, place, note, people, groups: selected, hosts, plusOneEnabled, photo
     });
     dialog.value.close();
     tab.value = 'Feed';
@@ -763,6 +764,12 @@ async function saveCarpool(id, selection) {
   } finally {
     if (session === eventSession) await updateFeed().catch(() => {});
   }
+}
+
+async function updatePlusOne(id, selection, requestId) {
+  const path = '/events/' + id + '/plus-one';
+  await api(requestId ? path + '/' + requestId : path, requestId ? 'PATCH' : 'POST', selection);
+  await updateFeed();
 }
 
 async function saveAttendance(event, selection) {
@@ -984,6 +991,11 @@ function resetCalendar() {
               :save-attendance="selection => saveAttendance(detailEvent, selection)"
               @profile="showMember" @edit="editEvent(detailEvent)" @cancel="confirmCancel(detailEvent)"
               @remove="confirmEventDeletion(detailEvent)" @respond="rsvp(detailEvent, $event)">
+              <template v-if="detailEvent.plusOneOpen" #plus-one>
+                <EventPlusOne :key="detailEvent.id" :event="detailEvent"
+                  :load-members="() => api('/events/' + detailEvent.id + '/plus-one/members')"
+                  :save="(selection, requestId) => updatePlusOne(detailEvent.id, selection, requestId)" />
+              </template>
               <template v-if="crewEnabled" #attendance>
                 <EventScoring v-if="detailEvent.mine && detailEvent.finished && !detailEvent.cancelled"
                   :key="detailEvent.id" :event-id="detailEvent.id" :api="api" />
@@ -1205,6 +1217,9 @@ function resetCalendar() {
         <fieldset v-if="editorChoices === 'ready' && individualInvitees.length">
           <legend>Personen einladen</legend>
           <FormField v-for="person in individualInvitees" :key="person.id" checkbox><input v-model="draft.people" type="checkbox" :value="person.id"> {{ person.name }}</FormField>
+        </fieldset>
+        <fieldset class="bg-panel">
+          <FormField checkbox><input v-model="draft.plusOneEnabled" type="checkbox"> Plus eins willkommen</FormField>
         </fieldset>
         <p v-if="editorChoices === 'loading'" role="status" class="text-sm text-muted">Gastgeber und Einladungsoptionen werden geladen…</p>
         <AppButton v-else-if="editorChoices === 'failed'" variant="soft" @click="loadEditorChoices">Einladungsoptionen erneut laden</AppButton>

@@ -72,6 +72,19 @@ CREATE TABLE IF NOT EXISTS events (
 ALTER TABLE events ADD COLUMN IF NOT EXISTS ends_at timestamptz CHECK (ends_at > starts_at);
 ALTER TABLE events ADD COLUMN IF NOT EXISTS photo text NOT NULL DEFAULT '';
 ALTER TABLE events ADD COLUMN IF NOT EXISTS rsvp_deadline timestamptz;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS plus_one_enabled boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS event_plus_one_requests (
+  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
+  requester_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  companion_id integer REFERENCES members ON DELETE CASCADE,
+  guest_name text,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined')),
+  UNIQUE (event_id, requester_id),
+  CHECK ((companion_id IS NOT NULL AND guest_name IS NULL) OR
+         (companion_id IS NULL AND guest_name IS NOT NULL AND length(guest_name) BETWEEN 1 AND 100))
+);
 
 CREATE TABLE IF NOT EXISTS event_hosts (
   event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,

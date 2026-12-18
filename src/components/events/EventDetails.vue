@@ -25,7 +25,10 @@ const hosts = computed(() => props.event.hosts?.length
 const participants = computed(() => {
   const byId = new Map(props.event.guests.map(guest => [guest.id, guest]));
   for (const host of hosts.value) byId.set(host.id, { ...host, status: 'Going', isHost: true });
-  return [...byId.values()];
+  const companions = (props.event.externalGuests ?? []).map(guest => ({
+    id: 'external-' + guest.id, name: guest.name, status: 'Going', external: true
+  }));
+  return [...byId.values(), ...companions];
 });
 const personCount = computed(() => participants.value.length);
 const deadline = computed(() => props.event.rsvpDeadline
@@ -102,7 +105,12 @@ function toggleGuestGroup(index) {
     <div :id="responseListId" aria-live="polite">
       <ul v-if="selectedGroup?.people.length" :aria-label="selectedGroup.label" class="mt-3 flex list-none flex-wrap gap-x-4 p-0">
         <li v-for="person in selectedGroup.people" :key="person.id">
-          <button type="button" class="flex min-h-11 items-center gap-2 text-left text-sm wrap-anywhere hover:underline"
+          <div v-if="person.external" class="flex min-h-11 items-center gap-2 text-sm wrap-anywhere">
+            <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
+              :style="{ backgroundColor: selectedGroup.color }">{{ person.name.trim().charAt(0).toUpperCase() }}</span>
+            <span>{{ person.name }} <span class="text-xs text-muted">· Plus eins</span></span>
+          </div>
+          <button v-else type="button" class="flex min-h-11 items-center gap-2 text-left text-sm wrap-anywhere hover:underline"
             @click="$emit('profile', person)">
             <span aria-hidden="true" class="grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold text-surface"
               :style="{ backgroundColor: selectedGroup.color }">{{ person.name.trim().charAt(0).toUpperCase() }}</span>
@@ -119,6 +127,7 @@ function toggleGuestGroup(index) {
       <p v-else-if="selectedGroup" class="mt-2 mb-0 text-[13px] text-muted">Keine Personen in dieser Gruppe.</p>
     </div>
   </section>
+  <slot name="plus-one" />
   <EventCarpools v-if="!event.cancelled" :key="event.id" :event="event" :member-id="memberId" :save="saveCarpool" />
   <div v-if="event.mine && !event.cancelled" class="panel-inset flex flex-wrap items-center gap-x-4 gap-y-2">
     <AppButton variant="link" class="px-0!" :disabled="busy" @click="$emit('edit')">Termin bearbeiten</AppButton>

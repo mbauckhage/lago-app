@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { setupPlusOnes } from './plus-ones.js';
 import { setupCarpools } from './carpools.js';
 import { setupCrewScoring } from './crew-scoring.js';
 import { setupChat } from './chat.js';
@@ -297,6 +298,19 @@ app.get('/api/events', async req => {
   const { rows } = await db.query(`
     SELECT e.*, coalesce(e.ends_at,e.starts_at)<=now() AS finished,
       e.starts_at>now() AS "carpoolsOpen",
+      e.plus_one_enabled AND e.starts_at>now() AND NOT e.cancelled AS "plusOneOpen",
+      (SELECT coalesce(json_agg(json_build_object('id', p.id, 'name', p.guest_name) ORDER BY p.id), '[]'::json)
+        FROM event_plus_one_requests p WHERE p.event_id=e.id AND p.status='accepted' AND p.companion_id IS NULL) AS "externalGuests",
+      CASE WHEN e.plus_one_enabled AND NOT e.cancelled THEN (
+        SELECT coalesce(json_agg(json_build_object('id', p.id, 'requester', m.name,
+          'companionType', CASE WHEN p.companion_id IS NULL THEN 'external' ELSE 'member' END,
+          'name', coalesce(c.name, p.guest_name), 'status', p.status) ORDER BY p.id), '[]'::json)
+        FROM event_plus_one_requests p JOIN members m ON m.id=p.requester_id LEFT JOIN members c ON c.id=p.companion_id
+        WHERE p.event_id=e.id AND (p.requester_id=$1 OR (
+          p.status='pending'
+          AND EXISTS(SELECT 1 FROM event_hosts h WHERE h.event_id=e.id AND h.member_id=$1)
+          AND EXISTS(SELECT 1 FROM event_guests g WHERE g.event_id=e.id AND g.member_id=p.requester_id)))
+      ) ELSE '[]'::json END AS "plusOneRequests",
       (SELECT meeting_point FROM event_carpool_departures WHERE event_id=e.id) AS "carpoolDeparture",
       CASE WHEN NOT e.cancelled THEN event_carpool_overview(e.id) ELSE '[]'::json END AS carpools,
       CASE WHEN NOT e.cancelled AND e.starts_at>now() THEN (
@@ -369,6 +383,8 @@ async function eventFields(body, host, editing = false, eventId = null) {
       submittedHosts = rows.map(row => row.member_id);
     } else submittedHosts = [host];
   }
+  const plusOneEnabled = body?.plusOneEnabled;
+  if (plusOneEnabled !== undefined && typeof plusOneEnabled !== 'boolean') throw invalid('Wähle eine gültige Plus-eins-Einstellung.');
   const hasRsvpDeadline = Object.hasOwn(body ?? {}, 'rsvpDeadline');
   let rsvpDeadline = null;
   const dateTime = eventDateTime(date, time);
@@ -396,7 +412,7 @@ async function eventFields(body, host, editing = false, eventId = null) {
   const hostResult = await db.query('SELECT id FROM members WHERE approved AND id=ANY($1::int[])', [submittedHosts]);
   if (hostResult.rowCount !== submittedHosts.length) throw invalid('Ein Gastgeber ist nicht verfügbar. Lade die Seite neu und versuch es erneut.');
   return { title: clean(title), startsAt: dateTime.toJSDate(), place: clean(place), note: clean(note), people: invitees,
-    groups: [...new Set(selected)], hostIds: [...new Set(submittedHosts)], photo: photo ?? null, endsAt: end?.toJSDate() ?? null, rsvpDeadline, hasRsvpDeadline };
+    groups: [...new Set(selected)], hostIds: [...new Set(submittedHosts)], photo: photo ?? null, endsAt: end?.toJSDate() ?? null, rsvpDeadline, hasRsvpDeadline, plusOneEnabled };
 }
 
 const hostGroups = 'ARRAY(SELECT group_name FROM group_members WHERE member_id=$7)';
@@ -408,9 +424,9 @@ app.post('/api/events', async (req, reply) => {
   let event;
   try {
     await client.query('BEGIN');
-    const result = await client.query(`INSERT INTO events (title,starts_at,place,note,people,groups,host_id,photo,ends_at,rsvp_deadline)
-      SELECT $1,$2,$3,$4,$5,$6,$8,coalesce($9,''),$10,$11 WHERE $6::text[] <@ ${hostGroups} RETURNING id`,
-      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, values.rsvpDeadline]);
+    const result = await client.query(`INSERT INTO events (title,starts_at,place,note,people,groups,host_id,photo,ends_at,rsvp_deadline,plus_one_enabled)
+      SELECT $1,$2,$3,$4,$5,$6,$8,coalesce($9,''),$10,$11,$12 WHERE $6::text[] <@ ${hostGroups} RETURNING id`,
+      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, values.rsvpDeadline, values.plusOneEnabled ?? false]);
     event = result.rows[0];
     if (!event) throw invalid('Wähle nur Gruppen, denen du angehörst.');
     await client.query('INSERT INTO event_hosts (event_id,member_id) SELECT $1,unnest($2::int[]) ON CONFLICT DO NOTHING', [event.id, values.hostIds]);
@@ -432,10 +448,10 @@ app.patch('/api/events/:id', async req => {
     await client.query('BEGIN');
     const { rowCount } = await client.query(`UPDATE events SET title=$1,starts_at=$2,place=$3,note=$4,people=$5,
       groups=ARRAY(SELECT unnest($6::text[]) UNION SELECT g FROM unnest(events.groups) g WHERE NOT g=ANY(${hostGroups})),host_id=$8,photo=coalesce($9,photo),
-      ends_at=coalesce($10,ends_at), rsvp_deadline=CASE WHEN $13 THEN $12::timestamptz ELSE rsvp_deadline END, updated_at=clock_timestamp() WHERE id=$11 AND NOT cancelled
+      ends_at=coalesce($10,ends_at), rsvp_deadline=CASE WHEN $13 THEN $12::timestamptz ELSE rsvp_deadline END, plus_one_enabled=coalesce($14,plus_one_enabled), updated_at=clock_timestamp() WHERE id=$11 AND NOT cancelled
       AND EXISTS(SELECT 1 FROM event_hosts eh WHERE eh.event_id=events.id AND eh.member_id=$7) AND $6::text[] <@ ${hostGroups}
       AND (cardinality($5::int[]) + cardinality($6::text[]) > 0 OR NOT events.groups <@ ${hostGroups})`,
-      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, id, values.rsvpDeadline, values.hasRsvpDeadline]);
+      [values.title, values.startsAt, values.place, values.note, values.people, values.groups, user.id, values.hostIds[0], values.photo, values.endsAt, id, values.rsvpDeadline, values.hasRsvpDeadline, values.plusOneEnabled ?? null]);
     if (!rowCount) {
       if (!values.people.length && !values.groups.length) {
         const { rowCount: wouldRemoveLastInvite } = await client.query(`
@@ -462,6 +478,8 @@ app.patch('/api/events/:id', async req => {
   finally { client.release(); }
   return { saved: true };
 });
+
+setupPlusOnes(app, { db, member, validId, missing, invalid, error });
 
 app.post('/api/events/:id/cancel', async req => {
   const user = await member(req);
