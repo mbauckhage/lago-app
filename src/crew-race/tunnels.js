@@ -1,6 +1,7 @@
 import inventory from './assets/race-tunnels.json' with {type:'json'};
 import { unproject } from './illustration.js';
 import { clamp,ease,mix,worldXZ } from './geodesy.js';
+import { coursePosition } from './flight-path.js';
 
 export const portalScale=range=>clamp(range/5.5,.32,1);
 
@@ -27,5 +28,10 @@ export function courseTunnels(course,field) {
     const cover=.13*ease(clamp(Math.min(f,1-f)*bore.km/.25,0,1));
     return Math.min(ground-cover,mix(bore.y0,bore.y1,f));
   }
-  return {points,covered,spans,mouths,floor,at:p=>spans.find(b=>p>b.start && p<b.end)};
+  const at=p=>spans.find(b=>p>b.start && p<b.end);
+  function position(progress) {
+    const [x,z]=coursePosition(course,progress),ground=field.at(x,z),bore=at(progress);
+    return {x,z,ground,bore,y:bore?floor(bore,progress,ground):ground};
+  }
+  return {points,covered,spans,mouths,floor,at,position};
 }

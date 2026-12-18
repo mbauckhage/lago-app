@@ -208,6 +208,7 @@ export function cameraRail(course,ground,landmarks=[]) {
 }
 
 const uniformPace={timeAt:p=>p*48,progressAt:s=>s/48};
+const tunnelApproach=3.2,tunnelHold=2.8;
 const rampArea=(t,r)=>(t-r*Math.sin(Math.PI*t/r)/Math.PI)/2;
 function travelTime(s,t) {
   if(t<s.enter) return s.cruiseFrom+s.peak*rampArea(t,s.enter);
@@ -216,7 +217,7 @@ function travelTime(s,t) {
 }
 export function makeFlightPlan(groups, timing=uniformPace, end=groups.at(-1)?.progress??0) {
   const shots = [];
-  let clock = 0, progress = 0;
+  let clock = 0, progress = 0, departure;
   function add(kind, duration, to, extra={}) {
     shots.push({ kind, start: clock, duration, from: progress, to,...extra });
     clock += duration;
@@ -235,10 +236,12 @@ export function makeFlightPlan(groups, timing=uniformPace, end=groups.at(-1)?.pr
   for (const stop of groups) {
     if(stop.progress>end) break;
     if (stop.progress > progress) travel(stop.progress,true);
-    add('rider', 2.8, stop.progress, {stop});
+    const tunnel=Boolean(stop.position?.bore);
+    if(tunnel && stop.progress===end) departure=stop;
+    add('rider',tunnel?tunnelHold+tunnelApproach*(departure?1:2):2.8,stop.progress,{stop});
   }
   if (progress < end) travel(end,end<1);
-  add('pullback', 5, end);
+  add('pullback',departure?8:5,end,{departure});
   return { shots, duration: clock, timing,end };
 }
 
@@ -255,7 +258,8 @@ export function flightAt(plan, seconds) {
   } else if(plan.end===1 && shot.kind==='pullback' && plan.shots.at(-2).kind==='course') {
     rolling=plan.timing.progressAt(t*(1-t)**3*shot.duration*plan.shots.at(-2).peak);
   }
-  return { kind:shot.kind,progress,t,stop:shot.stop,rolling };
+  const inspection=shot.stop?.position?.bore?clamp(Math.min(t,shot.to===plan.end?1:1-t)*shot.duration/tunnelApproach,0,1):undefined;
+  return { kind:shot.kind,progress,t,stop:shot.stop,rolling,inspection,departure:shot.departure };
 }
 
 // A live score update must not send an in-progress flight back to orbit.

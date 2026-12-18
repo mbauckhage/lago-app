@@ -16,14 +16,27 @@ function lift(eye,field,min) {
   const gap=clearance(eye,field);
   if(gap<min) eye.addScaledVector(eye.clone().sub(centre).normalize(),min-gap);
 }
-function between(a,b,t,field) {
+function between(a,b,t,field,minClearance=.09) {
   const look=a.look.clone().lerp(b.look,t);
   const u=a.eye.clone().sub(a.look),w=b.eye.clone().sub(b.look);
   const d=Math.exp(mix(Math.log(u.length()),Math.log(w.length()),t));
   const dir=az(u)+angleDelta(az(u),az(w))*t;
   const eye=look.clone().add(polar(d,dir,mix(pitch(u),pitch(w),t)));
-  lift(eye,field,.09);
+  lift(eye,field,minClearance);
   return {eye,look,anchor:a.anchor.clone().lerp(b.anchor,t)};
+}
+
+export function riderCamera(rail,field,group,sideView=false) {
+  const look=group.anchor,r=rail.pose(group.progress),eye=v(r.eye);
+  if(group.position.bore) {
+    // Keep the guided flight's bearing. A higher sightline reaches the bore
+    // through its own hillside, not through another ridge in front of it.
+    eye.sub(v(r.look));eye.y=0;
+    if(sideView) eye.applyAxisAngle(new Vector3(0,1,0),1.04);
+    eye.setLength(1.48);eye.y=1.10+group.position.ground-group.position.y;
+  } else eye.sub(look).setLength(2.8);
+  eye.add(look);lift(eye,field,group.position.bore && !sideView?3.25:.25);
+  return {eye,look,anchor:look};
 }
 
 export function flightCamera(rail,field,home) {
@@ -42,7 +55,12 @@ export function flightCamera(rail,field,home) {
   return (shot,overview)=>{
     if(shot.kind==='orbit') return entry(shot.t);
     if(shot.kind==='arrival') return between(entry(1),shot.rolling===undefined?start:road(shot.rolling),ease(shot.t),field);
-    if(shot.kind==='pullback') return between(road(shot.rolling??shot.progress),overview,ease(shot.t),field);
+    if(shot.kind==='rider' && shot.inspection!==undefined)
+      return between(road(shot.progress),riderCamera(rail,field,shot.stop),ease(shot.inspection),field,3.25);
+    if(shot.kind==='pullback') {
+      const start=shot.departure?riderCamera(rail,field,shot.departure):road(shot.rolling??shot.progress);
+      return between(start,overview,ease(shot.t),field,shot.departure?3.25:.09);
+    }
     if(shot.kind==='overview') return overview;
     return road(shot.progress);
   };

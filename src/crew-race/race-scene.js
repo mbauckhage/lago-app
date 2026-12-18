@@ -5,10 +5,11 @@ import { basis, clamp, ease, geographic, normal, radius, surfacePoint, worldXZ, 
 import { terrainField } from './earth-atlas.js';
 import { planetSurface } from './earth-surface.js';
 import { worldDetail } from './world-detail.js';
-import { clearance, explorer, flightCamera, gestures } from './atlas-camera.js';
+import { clearance, explorer, flightCamera, gestures, riderCamera } from './atlas-camera.js';
 import { atmosphere } from './sky.js';
 import { buildCourse } from './track.js';
 import { courseTunnels,portalScale } from './tunnels.js';
+import { tunnelCutaways } from './tunnel-cutaways.js';
 import { landmarks, scenery, vehicles, worldSymbols } from './models.js';
 import { liveWeather } from './live-weather.js';
 import { weatherEffects } from './weather-effects.js';
@@ -76,6 +77,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   Object.assign(light.shadow.camera,{left:-10,right:10,top:10,bottom:-10,near:1,far:170});
   light.shadow.camera.updateProjectionMatrix();light.shadow.bias=-.00028;light.shadow.normalBias=.014;light.shadow.intensity=.44;
   const tunnels=courseTunnels(course,field);
+  const cutaways=tunnelCutaways(scene,small);
   const symbols=worldSymbols(scene,field,course,schedule,small,night,tunnels.covered);
   const nearTicino=m=>Math.hypot((m.ll[0]-8.90)*76,(m.ll[1]-46.425)*111.2);
   const bookmarks={rail:tunnels.mouths.find(m=>m.bore.kind==='rail'),
@@ -100,10 +102,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function focus(id) {
     const group=groups.find(g=>g.riders.some(r=>r.id===id));if(!group) return;
     manual('focus');focusId=id;
-    const look=group.anchor,eye=new T.Vector3(...rail.pose(group.progress).eye).sub(look).setLength(2.8).add(look);
-    const gap=clearance(eye,field);
-    if(gap<.25) eye.addScaledVector(pointer.copy(eye).sub(centre).normalize(),.25-gap);
-    pose={eye,look,anchor:look};
+    pose=riderCamera(rail,field,group,true);
   }
   function locate(lon,lat,distance=14,regionName=null) {
     manual('explore');nav.set([lon,lat],distance,Math.PI+.20,1.02);
@@ -140,7 +139,8 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
 
   function updateRows(rows,end) {
     const old=flightAt(plan,clock);
-    if(end!==routeEnd || !courseLayer) {
+    const routeChanged=end!==routeEnd || !courseLayer,rowsChanged=lastRows!==rows;
+    if(routeChanged) {
       routeEnd=end;reachedPlaces=places.filter(p=>p.progress<=end);
       reachedMouths=tunnels.mouths.filter(m=>course.progressAtIndex(m.index)<=end);
       if(selectedRegion?.progress>end) selectedRegion=null;
@@ -148,13 +148,15 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       courseLayer=new T.Group();race.add(courseLayer);
       trace=buildCourse(courseLayer,course,field,night,tunnels,end);symbols.setEnd(end);
     }
-    if(lastRows!==rows) {
+    if(rowsChanged) {
       lastRows=rows;groups=occupiedPositions(rows).map(g=>{
-        const [x,z]=coursePosition(course,g.progress);return {...g,bore:tunnels.at(g.progress),anchor:new T.Vector3(x,field.at(x,z)+.16,z)};
+        const position=tunnels.position(g.progress),{x,y,z,bore}=position;
+        return {...g,position,anchor:new T.Vector3(x,y+(bore?.kind==='rail' ? .24 : .16),z)};
       });
       if(fleet) {race.remove(fleet);release(fleet);}
-      fleet=vehicles(course,field,groups);race.add(fleet);
+      fleet=vehicles(course,field,groups.filter(g=>!g.position.bore));race.add(fleet);
     }
+    if(rowsChanged||routeChanged) cutaways.set(course,field,tunnels,groups,routeEnd);
     plan=makeFlightPlan(groups,timing,routeEnd);
     if(playing && old.kind==='pullback' && old.progress!==routeEnd) reset();
     else if(playing) clock=retimeFlight(old,plan);
@@ -254,6 +256,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     const swissDistance=pose.eye.distanceTo(home);
     race.visible=swissDistance<2400;
     if(race.visible) trace(range);
+    cutaways.render(renderer,camera,range);
     renderer.render(scene,camera);
     screenMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);screenRange=range;
     names.updateTerrain(detail.heightVersion);
@@ -321,12 +324,13 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       if(!visibleAnchor(g.anchor,Math.max(10,range*3))) continue;
       const x=(pointer.x+1)*width/2,y=(1-pointer.y)*height/2;
       const racer=g.riders.find(r=>r.id===focusId)??g.riders[0], extra=g.riders.length-1;
-      const w=Math.min(width<=600?94:144,measure.measureText(racer.name).width)+34+(extra?20:0);
+      const tunnel=g.position.bore?.name;
+      const w=Math.min(width<=600?94:144,measure.measureText(racer.name).width)+34+(extra?20:0)+(tunnel?18:0);
       const id=g.riders[0].id,old=pinSlots.get(id),gap=old && !old.compact?2:6;
       const fits=lift=>x>=w/2+gap && x+w/2+gap<=width && y-lift>=23+gap && !collides(x,y-lift-11,w,23,gap);
       const stem=old?.stem??[9,36,63].find(fits)??9,compact=!fits(stem);
       nextSlots.set(id,{stem,compact});boxes.push([x,y-stem-11,compact?20:w,23]);
-      marks.push({key:'rider/'+racer.id,racer,extra,anchor:g.anchor,stem,compact});
+      marks.push({key:'rider/'+racer.id,racer,extra,tunnel,anchor:g.anchor,stem,compact});
     }
     pinSlots=nextSlots;
     if(range<10) {
@@ -373,7 +377,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();reset();
   function dispose() {
     dead=true;abort.abort();clearTimeout(wake);cancelAnimationFrame(frame);observer.disconnect();feed.dispose();names.dispose();weather.dispose();detail.dispose();town.dispose();symbols.dispose();relief.dispose();sky.dispose();
-    anchorNodes.clear();anchors.clear();light.shadow.dispose();release(scene);renderer.dispose();if(!renderer.getContext().isContextLost()) renderer.forceContextLoss();
+    anchorNodes.clear();anchors.clear();cutaways.dispose();light.shadow.dispose();release(scene);renderer.dispose();if(!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
   return {updateRows,setBuildings,focus,locate,locateBuilding,locatePortal,flyStage,reset,replay,zoom,nowLight,bindAnnotation,setActive,dispose};
 }

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRaceCourse, project, unproject } from '../src/crew-race/illustration.js';
-import { Group,Vector3 } from 'three';
+import { Box3,Group,Vector3 } from 'three';
 import { cameraRail, coursePosition, flightAt, makeFlightPlan, occupiedPositions, retimeFlight, worldXZ } from '../src/crew-race/flight-path.js';
 import { angleDelta, geographic, radius, surfacePoint } from '../src/crew-race/geodesy.js';
-import { explorer, flightCamera } from '../src/crew-race/atlas-camera.js';
+import { clearance, explorer, flightCamera } from '../src/crew-race/atlas-camera.js';
 import { courseTunnels } from '../src/crew-race/tunnels.js';
+import { tunnelSection } from '../src/crew-race/tunnel-cutaways.js';
 import { vehicles } from '../src/crew-race/models.js';
 import { buildCourse } from '../src/crew-race/track.js';
 
@@ -46,7 +47,55 @@ test('ridge crossings have paired portals, a buried floor and no surface kart; m
     assert.ok(net.floor(b,(b.start+b.end)/2,2.75)<2.62);
     assert.equal(net.covered[b.first],0);assert.equal(net.covered[b.first+1],1);
   }
-  assert.equal(vehicles(c,field,[{progress:(road.start+road.end)/2,bore:road,riders:[{id:1,color:'#fff'}]}]).children.length,0);
+  for(const bore of [road,train]) {
+    let height=1;
+    const terrain={at:()=>height},tunnels=courseTunnels(c,terrain);
+    height=2.75;
+    const p=(bore.start+bore.end)/2,position=tunnels.position(p);
+    const g={progress:p,riders:[{id:1,color:'#fff'},{id:2,color:'#ed7'}],position};
+    assert.equal(position.y,1);
+    const model=new Box3().setFromObject(vehicles(c,terrain,[g]));
+    assert.ok(model.min.y>=position.y && model.max.y<position.ground-.5,'all wheels and the loaded shuttle are underground');
+    for(const entry of [bore.start,bore.end]) {
+      const portal=tunnels.position(entry);assert.equal(portal.bore,undefined);assert.equal(portal.y,portal.ground);
+    }
+  }
+});
+
+test('a tunnel cutaway follows the bore floor and ends at a leader inside the bore',()=>{
+  const c=createRaceCourse(true),field={at:()=>1},net=courseTunnels(c,field);
+  for(const bore of [net.spans[0],net.spans.find(b=>b.kind==='rail')]) {
+    for(const f of [.001,.53,.999]) {
+      const p=bore.start+(bore.end-bore.start)*f,position=net.position(p),g={position,progress:p,riders:[{id:1}]};
+      const surface=tunnelSection(c,net,g,p).children[1].geometry.getAttribute('position');
+      const tip=new Vector3().fromBufferAttribute(surface,surface.count-4)
+        .lerp(new Vector3().fromBufferAttribute(surface,surface.count-3),.5);
+      assert.ok(tip.distanceTo(new Vector3(position.x,position.y+.012,position.z))<.00002);
+      const box=new Box3().setFromBufferAttribute(surface);
+      assert.ok(box.getSize(new Vector3()).length()<1,'neither an entire tunnel nor the future course is unmasked');
+      assert.ok(net.position(p).y<position.ground);
+    }
+  }
+});
+
+test('underground stops ease in from the road; the leader pulls back directly from the cutaway',()=>{
+  const c=createRaceCourse(true),field={at:()=>1,height:()=>1},net=courseTunnels(c,field),rail=cameraRail(c,field.at);
+  const groups=[net.spans[0],net.spans.find(b=>b.kind==='rail')].map(b=>{
+    const progress=(b.start+b.end)/2,position=net.position(progress),{x,y,z}=position;
+    return {progress,position,anchor:new Vector3(x,y+.16,z),riders:[{id:1}]};
+  });
+  const plan=makeFlightPlan(groups),nav=flightCamera(rail,field,new Vector3()),overview={eye:new Vector3(15,340,90),look:new Vector3(),anchor:new Vector3()};
+  const pose=t=>nav(flightAt(plan,t),overview);
+  for(const s of plan.shots.filter(s=>s.kind==='rider')) {
+    const mid=pose(s.start+s.duration*.55);
+    assert.ok(mid.look.distanceTo(s.stop.anchor)<1e-8 && mid.eye.distanceTo(mid.look)<5 && clearance(mid.eye,field)>3.24);
+    for(const t of [s.start,s.start+s.duration]) {
+      const a=pose(t-.0001),b=pose(t+.0001);
+      assert.ok(a.eye.distanceTo(b.eye)<.001 && a.look.distanceTo(b.look)<.001);
+    }
+  }
+  const last=plan.shots.at(-1),start=pose(last.start);
+  assert.ok(start.look.distanceTo(groups.at(-1).anchor)<1e-8 && start.eye.distanceTo(start.look)<5);
 });
 
 test('the flight, kart map and inset meet at the start, dock and Vereina stations', () => {

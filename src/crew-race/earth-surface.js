@@ -219,7 +219,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
         #include <opaque_fragment>`);
   };
   const capacity=490, grid=small?18:24, {geo,cells}=patchMesh(grid,capacity);
-  const mesh=new T.Mesh(geo,material);mesh.frustumCulled=false;mesh.receiveShadow=true;scene.add(mesh);
+  const mesh=new T.Mesh(geo,material);mesh.frustumCulled=false;mesh.receiveShadow=true;mesh.renderOrder=-2;scene.add(mesh);
   const frustum=new T.Frustum(), vp=new T.Matrix4(), sphere=new T.Sphere(), point=new T.Vector3();
   const root=[], cache=new Map();
   const [townW,townS,townE,townN]=survey.terrain.bounds;

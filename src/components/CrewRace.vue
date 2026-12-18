@@ -15,7 +15,8 @@ const props = defineProps({
 const emit = defineEmits(['season-change']);
 const today = () => DateTime.now().setZone('Europe/Zurich');
 const date = ref(today());
-const dayProgress = computed(() => date.value.ordinal / date.value.daysInYear);
+const tunnelDemo = import.meta.env.DEV && import.meta.env.MODE === 'race-demo' && new URLSearchParams(location.search).get('demo') === 'tunnels';
+const dayProgress = computed(() => tunnelDemo ? 301 / 365 : date.value.ordinal / date.value.daysInYear);
 const canvas = ref(null);
 const leaderboard = ref(null);
 const flight = ref(null);

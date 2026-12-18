@@ -244,22 +244,31 @@ export function worldSymbols(scene,field,course,invalidate,small,night,covered) 
 
 export function vehicles(course, field, groups) {
   const {base,part,finish} = workshop();
-  for (const {progress,riders,bore} of groups) {
-    if(bore) continue; // Only the selectable surface pin is visible above a buried kart.
-    const [x,z]=coursePosition(course,progress);
+  for (const {progress,riders,position} of groups) {
+    const {x,z,bore,y:floor}=position;
     const [ax,az]=coursePosition(course,Math.max(0,progress-.00012));
     const [bx,bz]=coursePosition(course,Math.min(1,progress+.00012));
     const a=-Math.atan2(bz-az,bx-ax), rail=progress>=course.railStart && progress<=course.railEnd;
-    const water=progress>0 && progress<course.waterEnd, y=field.at(x,z)+.085;
+    const water=progress>0 && progress<course.waterEnd, y=floor+(bore ? .016 : .085);
     base(x,y,z,a,.5);
+    const count=Math.min(riders.length,4);
     if (rail) {
-      part('box',.32,0,0,.96,.22,.34,'#bd493b'); part('box',.59,.22,0,.35,.18,.32,'#d95d49');
-      part('box',.6,.29,.16,.22,.08,.02,'#314958');
+      const length=count*.39+.06,cab=length*.5+.19;
+      part('box',0,.055,0,length,.074,.26,'#983c31');
+      part('box',0,.129,0,length,.018,.24,'#baa888');
+      part('box',cab,.06,0,.35,.19,.28,'#b74738');
+      part('box',cab+.014,.25,0,.27,.11,.26,'#344e5b');
+      part('box',cab+.014,.36,0,.30,.027,.29,'#e1c4a4');
+      for(const side of [-1,1]) {
+        part('box',0,.143,side*.124,length,.016,.018,'#e7bb72');
+        part('box',cab+.178,.17,side*.095,.014,.036,.042,'#ffdea0');
+        for(const axle of [-length*.37,length*.37,cab]) part('box',axle,.012,side*.095,.085,.065,.044,'#263238');
+      }
     }
     riders.slice(0,4).forEach(({color},i) => {
-      const lane=(i-(Math.min(riders.length,4)-1)/2)*.092;
-      const px=x+Math.sin(a)*lane,pz=z+Math.cos(a)*lane;
-      base(px,rail ? y+.12 : field.at(px,pz)+.046,pz,a,.41);
+      const slot=i-(count-1)/2,lane=rail?0:slot*.092,along=rail?slot*.195:0;
+      const px=x+Math.sin(a)*lane+Math.cos(a)*along,pz=z+Math.cos(a)*lane-Math.sin(a)*along;
+      base(px,rail ? y+.08 : (bore?floor:field.at(px,pz))+.046,pz,a,.41);
       part('box',0,0,0,.42,.105,.2,water?'#eee5cf':color);
       part('box',-.03,.105,0,.2,.08,.16,water?color:'#314655');
       if (!water) for (const px of [-.15,.15]) for (const pz of [-.1,.1]) part('box',px,-.015,pz,.085,.085,.048,'#1b262d');

@@ -137,9 +137,11 @@ defineExpose({ focus });
       @pointerup.capture="finishTap" @pointercancel="tap=null">
       <canvas ref="canvas" class="viewport" tabindex="0" aria-label="3D-Rennkarte. Ziehen zum Drehen, Umschalt und Ziehen oder Pfeiltasten zum Verschieben. Mausrad, Pinch oder Plus und Minus zum Zoomen. Pos1 für die Übersicht." />
       <button v-for="mark in view.marks" :key="mark.key" v-map-anchor="mark.key" class="pin" type="button" :data-racer="mark.racer.id"
-        :aria-label="`${mark.racer.name} auf der Karte zeigen`" :style="{'--rider':mark.racer.color,'--stem':`${mark.stem}px`}"
+        :aria-label="`${mark.racer.name} auf der Karte zeigen${mark.tunnel?' · im '+mark.tunnel:''}`" :style="{'--rider':mark.racer.color,'--stem':`${mark.stem}px`}"
         @click="!$event.detail && focus(mark.racer.id)">
-        <b>{{ mark.racer.rank }}</b><span v-if="!mark.compact">{{ mark.racer.name }}</span><small v-if="mark.extra && !mark.compact">+{{ mark.extra }}</small>
+        <b>{{ mark.racer.rank }}</b><svg v-if="mark.tunnel && !mark.compact" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M1 13V9a7 7 0 0 1 14 0v4h-3V9a4 4 0 0 0-8 0v4Zm5 0 1-4m3 4L9 9" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        </svg><span v-if="!mark.compact">{{ mark.racer.name }}</span><small v-if="mark.extra && !mark.compact">+{{ mark.extra }}</small>
       </button>
     </div>
     <div class="mist" :style="{opacity:view.immersion||0}" aria-hidden="true"></div>
