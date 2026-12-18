@@ -6,7 +6,15 @@ import math
 import statistics
 import time
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
+
+
+def check_playback_cycle(page):
+    button = page.locator(".playback-rate")
+    expect(button).to_have_text("1x")
+    for speed in ("1.5x", "2x", "3x", "5x", "1x"):
+        button.click()
+        expect(button).to_have_text(speed)
 
 
 def main():
@@ -198,6 +206,7 @@ def main():
         desktop.wait_for_selector('[data-phase="overview"]')
         desktop.get_by_role("button",name="Rundflug starten").click()
         desktop.wait_for_selector('[data-phase="orbit"]')
+        check_playback_cycle(desktop)
         desktop.get_by_role("button",name="Flug überspringen").click()
         desktop.wait_for_selector('[data-phase="overview"]')
         def place(label):

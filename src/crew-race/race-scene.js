@@ -104,7 +104,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function manual(next) {if(playing) dayClock.hold(Date.now());playing=false;mode=next;focusId=null;selectedRegion=null;lastUI=-Infinity;invalidate();}
   function nowLight() {dayClock.live();lastUI=-Infinity;invalidate();}
   function reset() {manual('overview');nowLight();pose=overview;}
-  const rates=[1,1.5,2,3,5,10];
+  const rates=[1,1.5,2,3,5];
   let rateIndex=0;
   function replay() {dayClock.begin();clock=0;previous=0;rateIndex=0;playing=true;focusId=null;lastUI=-Infinity;schedule();}
   function cyclePlaybackRate() {
