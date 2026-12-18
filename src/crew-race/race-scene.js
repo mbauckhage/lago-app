@@ -105,9 +105,9 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
   function nowLight() {dayClock.live();lastUI=-Infinity;invalidate();}
   function reset() {manual('overview');nowLight();pose=overview;}
   const rates=[1,1.5,2,3,5];
-  let rateIndex=0,openingHoldMs=0;
-  function replay(holdMs=0) {
-    dayClock.begin();clock=0;previous=0;rateIndex=0;openingHoldMs=holdMs;playing=true;focusId=null;lastUI=-Infinity;schedule();
+  let rateIndex=0;
+  function replay() {
+    dayClock.begin();clock=0;previous=0;rateIndex=0;playing=true;focusId=null;lastUI=-Infinity;schedule();
   }
   function cyclePlaybackRate() {
     if(!playing) return;
@@ -240,9 +240,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     detail.tick(dt||1/60);
     let shot;
     if(playing) {
-      const held=Math.min(elapsed,openingHoldMs);
-      openingHoldMs-=held;
-      const seconds=(elapsed-held)/1000*rates[rateIndex];
+      const seconds=elapsed/1000*rates[rateIndex];
       dayClock.advance(seconds,plan.duration-clock);
       clock+=seconds;shot=flightAt(plan,clock);
       if(shot.kind==='overview') reset();else pose=director(shot,overview);
@@ -320,8 +318,8 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
         riders:group?.riders??[]});
     }
     anchorNodes.forEach((node,key)=>positionNode(key,node));
-    // The automatic hold starts after the first globe frame is ready to display.
-    if(firstFrame&&playing&&openingHoldMs>0) previous=performance.now();
+    // First-frame shader compilation must not consume any of the opening shot.
+    if(firstFrame&&playing) previous=performance.now();
     if(moving) {uiDirty=true;schedule();}
     else if(due && throttle && now-lastUI<interval && uiDirty) wake=setTimeout(schedule,interval-(now-lastUI)+1);
     else wake=setTimeout(schedule,wx.animate?(small?66:42):60000-real%60000+20);
