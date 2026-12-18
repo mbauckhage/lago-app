@@ -3,7 +3,7 @@ import { coursePosition, worldXZ } from './flight-path.js';
 import { basis, radians, surfacePoint, wrap } from './geodesy.js';
 import { facadeMaterial } from './night-lights.js';
 import { surveyedTown,touchesSurvey } from './rapperswil-data.js';
-import { kartScale,laneSpacing,roadKartFactor } from './race-road.js';
+import { carHeight,carLength,carWidth,roadLeg } from './race-road.js';
 
 const sites = {
   castle: ['Schloss Rapperswil',[8.8146,47.2272]], palace: ['Bundeshaus',[7.4443,46.9466]],
@@ -19,12 +19,27 @@ function randomSource(seed) {
   return () => (seed = seed * 16807 % 2147483647) / 2147483647;
 }
 
+function hull() {
+  const outline=[[.5,0],[.22,.5],[-.5,.4],[-.5,-.4],[.22,-.5]],n=outline.length;
+  const vertices=[...outline.flatMap(([x,z])=>[x*.86,0,z*.64]),...outline.flatMap(([x,z])=>[x,1,z])],faces=[];
+  for(let i=0;i<n;i++) {
+    const j=(i+1)%n;
+    faces.push(i,i+n,j,j,i+n,j+n);
+    if(i>0&&i<n-1) faces.push(0,i,i+1,n,n+i+1,n+i);
+  }
+  const mesh=new T.BufferGeometry();
+  mesh.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  mesh.setIndex(faces);mesh.computeVertexNormals();
+  return mesh;
+}
+
 // Batch repeated parts by their geometry, not by building or tree.
 function workshop(cellSize = Infinity,kit=null) {
   const roof = new T.Shape();
   roof.moveTo(-.5, 0); roof.lineTo(.5, 0); roof.lineTo(0, 1); roof.closePath();
   const parts = {
     box: () => new T.BoxGeometry(1,1,1).translate(0,.5,0),
+    hull,
     roof: () => new T.ExtrudeGeometry(roof, { depth: 1, bevelEnabled: false }).translate(0,0,-.5),
     spire: () => new T.ConeGeometry(.5,1,4).rotateY(Math.PI/4).translate(0,.5,0),
     fir: () => new T.LatheGeometry([[.04,0],[.04,.17],[.48,.13],[.23,.47],[.34,.40],[.13,.77],[.22,.69],[0,1]]
@@ -80,10 +95,16 @@ export function scenery(field,network,night) {
     part('spire',x,h,z,w*1.64,top,w*1.64,color);
   }
   const start=network.position(0),run=network.position(.0004);
-  base(start.x,start.y+.009,start.z,-Math.atan2(run.z-start.z,run.x-start.x),.12);
-  for (const z of [-.22,.22]) part('box',0,0,z,.026,.29,.026,slate);
+  const heading=-Math.atan2(run.z-start.z,run.x-start.x),span=.009,rise=.011,check=span/8;
+  const ground=z=>field.at(start.x+Math.sin(heading)*z,start.z+Math.cos(heading)*z);
+  const grade=Math.max(ground(-span/2),ground(span/2));
+  base(start.x,grade,start.z,heading);
+  for (const z of [-span/2,span/2]) {
+    const foot=ground(z)-grade;
+    part('box',0,foot,z,.00042,rise-check*.5-foot,.00042,slate);
+  }
   for (let i=0;i<8;i++) for (let j=0;j<2;j++) {
-    part('box',0,.23+j*.055,-.1925+i*.055,.035,.055,.055,(i+j)%2?slate:white);
+    part('box',0,rise-(2-j)*check,-span/2+(i+.5)*check,.00056,check,check,(i+j)%2?slate:white);
   }
   // Federal Palace: domed central block, lantern, colonnade and two parliamentary wings.
   set(sites.palace[1],.15);
@@ -253,47 +274,68 @@ export function worldSymbols(scene,field,course,invalidate,small,night,network) 
   return {update,setCourse,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();kit.facade.dispose();}};
 }
 
+export function boatPosition(course,field,progress) {
+  const berth=.036/course.lengthKm,step=.012/course.lengthKm;
+  const p=Math.max(berth,Math.min(progress,course.waterEnd-berth));
+  const [x,z]=coursePosition(course,p),[ax,az]=coursePosition(course,p-step),[bx,bz]=coursePosition(course,p+step);
+  return {x,z,y:field.at(x,z),heading:-Math.atan2(bz-az,bx-ax),water:true};
+}
+
 export function vehicles(course, field, groups,road) {
   const {base,part,finish} = workshop();
   for (const {progress,riders,position} of groups) {
     const {x,z,bore,y:floor}=position;
+    const count=Math.min(riders.length,4);
+    if(progress<course.waterEnd) {
+      const {x,z,heading}=position.water?position:boatPosition(course,field,progress);
+      riders.slice(0,count).forEach(({color},i)=>{
+        const lane=(i-(count-1)/2)*.004,px=x+Math.sin(heading)*lane,pz=z+Math.cos(heading)*lane;
+        base(px,field.at(px,pz),pz,heading,1.5);
+        part('hull',0,-.00017,0,.005,.00066,.00172,'#eae2ca');
+        part('box',-.00033,.00049,0,.00096,.00025,.00124,color);
+        part('box',-.00060,.00074,0,.00018,.00033,.00124,color);
+        part('box',.00063,.00049,0,.00026,.00018,.00068,'#304958');
+      });
+      continue;
+    }
+    if(roadLeg(course,progress)) {
+      riders.slice(0,count).forEach(({color},i)=>{
+        const p=road.stagger(progress,i,count),row=road.sample(p),w=Math.hypot(row.sx,row.sz),lane=w*.46;
+        const bank=bore?0:(row.right-row.left)/(2*w);
+        const forward=new T.Vector3(row.dx,row.grade,row.dz).normalize();
+        const up=new T.Vector3(-row.dz,bank,row.dx).cross(forward).normalize();
+        const lateral=new T.Vector3().crossVectors(forward,up);
+        const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(forward,up,lateral));
+        const bed=bore?row.boreFloor+.012:(row.left+row.right)/2+lane*bank;
+        base(row.x+lane*lateral.x,bed,row.z+lane*lateral.z,0,1,rotation);
+        part('box',0,.00027,0,carLength,.00061,.00174,color);
+        part('box',-.00022,.00088,0,.00212,carHeight-.00088,.00154,'#314655');
+        for(const axle of [-.00132,.00132]) for(const side of [-1,1])
+          part('box',axle,0,side*(carWidth-.00022)/2,.00062,.00062,.00022,'#1b262d');
+      });
+      continue;
+    }
     const [ax,az]=coursePosition(course,Math.max(0,progress-.00012));
     const [bx,bz]=coursePosition(course,Math.min(1,progress+.00012));
-    const rail=progress>=course.railStart && progress<=course.railEnd;
-    const water=progress>0 && progress<course.waterEnd, y=floor+(bore ? .016 : .085);
-    const count=Math.min(riders.length,4);
-    const onRoad=progress>=course.waterEnd&&!rail,k=onRoad?roadKartFactor(course,progress,count):1;
-    const row=onRoad&&!bore?road.sample(progress):null;
-    const a=row?-Math.atan2(row.dz,row.dx):-Math.atan2(bz-az,bx-ax);
-    let rotation,bank=0;
-    if(row) {
-      bank=(row.right-row.left)/(2*Math.hypot(row.sx,row.sz));
-      const forward=new T.Vector3(row.dx,row.grade,row.dz).normalize();
-      const up=new T.Vector3(-row.dz,bank,row.dx).cross(forward).normalize();
-      rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(forward,up,new T.Vector3().crossVectors(forward,up)));
-    }
+    const y=floor+(bore ? .016 : .085),a=-Math.atan2(bz-az,bx-ax);
     base(x,y,z,a,.5);
-    if (rail) {
-      const length=count*.39+.06,cab=length*.5+.19;
-      part('box',0,.055,0,length,.074,.26,'#983c31');
-      part('box',0,.129,0,length,.018,.24,'#baa888');
-      part('box',cab,.06,0,.35,.19,.28,'#b74738');
-      part('box',cab+.014,.25,0,.27,.11,.26,'#344e5b');
-      part('box',cab+.014,.36,0,.30,.027,.29,'#e1c4a4');
-      for(const side of [-1,1]) {
-        part('box',0,.143,side*.124,length,.016,.018,'#e7bb72');
-        part('box',cab+.178,.17,side*.095,.014,.036,.042,'#ffdea0');
-        for(const axle of [-length*.37,length*.37,cab]) part('box',axle,.012,side*.095,.085,.065,.044,'#263238');
-      }
+    const length=count*.39+.06,cab=length*.5+.19;
+    part('box',0,.055,0,length,.074,.26,'#983c31');
+    part('box',0,.129,0,length,.018,.24,'#baa888');
+    part('box',cab,.06,0,.35,.19,.28,'#b74738');
+    part('box',cab+.014,.25,0,.27,.11,.26,'#344e5b');
+    part('box',cab+.014,.36,0,.30,.027,.29,'#e1c4a4');
+    for(const side of [-1,1]) {
+      part('box',0,.143,side*.124,length,.016,.018,'#e7bb72');
+      part('box',cab+.178,.17,side*.095,.014,.036,.042,'#ffdea0');
+      for(const axle of [-length*.37,length*.37,cab]) part('box',axle,.012,side*.095,.085,.065,.044,'#263238');
     }
-    riders.slice(0,4).forEach(({color},i) => {
-      const slot=i-(count-1)/2,lane=rail?0:slot*(onRoad?laneSpacing*k:.092),along=rail?slot*.195:0;
-      const px=x+Math.sin(a)*lane+Math.cos(a)*along,pz=z+Math.cos(a)*lane-Math.sin(a)*along;
-      const scale=kartScale*k,bed=row?(row.left+row.right)/2+lane*bank:floor+.012;
-      base(px,onRoad?bed+.015*scale:rail?y+.08:field.at(px,pz)+.046,pz,rotation?0:a,scale,rotation);
-      part('box',0,0,0,.42,.105,.2,water?'#eee5cf':color);
-      part('box',-.03,.105,0,.2,.08,.16,water?color:'#314655');
-      if (!water) for (const px of [-.15,.15]) for (const pz of [-.1,.1]) part('box',px,-.015,pz,.085,.085,.048,'#1b262d');
+    riders.slice(0,count).forEach(({color},i) => {
+      const along=(i-(count-1)/2)*.195;
+      base(x+Math.cos(a)*along,y+.08,z-Math.sin(a)*along,a,.41);
+      part('box',0,0,0,.42,.105,.2,color);
+      part('box',-.03,.105,0,.2,.08,.16,'#314655');
+      for (const px of [-.15,.15]) for (const pz of [-.1,.1]) part('box',px,-.015,pz,.085,.085,.048,'#1b262d');
     });
   }
   return finish();

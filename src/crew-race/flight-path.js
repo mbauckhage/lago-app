@@ -1,5 +1,6 @@
 import { project, unproject } from './illustration.js';
 import { angleDelta, clamp, ease, mix, radius, worldXZ, wrap } from './geodesy.js';
+import { roadLeg } from './race-road.js';
 export { clamp, ease, lonLat, worldXZ } from './geodesy.js';
 
 export function coursePosition(course, progress) {
@@ -53,8 +54,7 @@ export function occupiedPositions(rows) {
 }
 
 const cruise = 5; // map kilometres per playback second
-const samples = 4096;
-const sightline=13.5, closeSight=1.15;
+const samples = 32768;
 export const flightFov = 51;
 const tanHalfFov = Math.tan(flightFov*Math.PI/360);
 
@@ -127,59 +127,50 @@ function landmarkSight(pose,site,ground) {
   return {name:site.name,screenX,weight};
 }
 
-export function cameraRail(course,ground,landmarks=[]) {
-  const raw=Array.from({length:samples},(_,i)=>coursePosition(course,i/samples));
-  const roadKm=raw.reduce((sum,[x,z],i)=>{const prev=raw[wrap(i-1,samples)];return sum+Math.hypot(x-prev[0],z-prev[1]);},0);
-  // Sample the *eye* on the incoming road. The positive B-spline weights
-  // keep it inside four neighbouring controls even on a switchback.
-  const n=Math.max(8,Math.ceil(roadKm/.48));
-  const keys=Array.from({length:n},(_,i)=>coursePosition(course,wrap(i/n-closeSight/roadKm,1)));
-  const xs=keys.map(v=>v[0]),zs=keys.map(v=>v[1]);
-  const headings=keys.map((_,i)=>{
-    const [ax,az]=keys[i], [bx,bz]=keys[(i+3)%n];
-    return Math.atan2(bx-ax,az-bz);
-  });
-  const yaw=[headings[0]];
-  for(let i=1;i<=n;i++) yaw[i]=yaw[i-1]+angleDelta(headings[i-1],headings[i%n]);
-  const winding=yaw[n]-yaw[0], angle=i=>yaw[wrap(i,n)]+Math.floor(i/n)*winding;
-  const bearings=keys.map((_,i)=>(angle(i-2)+4*angle(i-1)+6*angle(i)+4*angle(i+1)+angle(i+2))/16);
-  // From cruising height anticipate the broad bend, not every local turn.
-  // Average unwrapped angles so entering the close view never flips at north.
-  const broad=keys.map((_,i)=>{
-    let sum=0;
-    for(let j=-20;j<=20;j++) sum+=(21-Math.abs(j))*angle(i+j+4);
-    return sum/441;
-  });
-  const headingAt=(p,dip)=>mix(spline(broad,p,winding),spline(bearings,p,winding),dip);
-  function horizontal(p,dip=0) {
-    return {x:spline(xs,p),z:spline(zs,p),heading:headingAt(p,dip)};
-  }
-  const required=[],lower=[],distance=[0],floor=[],lowerFloor=[];
-  let prev=horizontal(0);
-  for(let i=0;i<=samples;i++) {
-    const p=i/samples,v=horizontal(p),[x,z]=raw[i%samples];
-    if(i) {
-      const km=Math.hypot(v.x-prev.x,v.z-prev.z);
-      distance.push(distance[i-1]+km);
-    }
-    prev=v;
-    const groundY=ground(v.x,v.z),dx=Math.sin(v.heading),dz=-Math.cos(v.heading);
-    required[i]=groundY+3.45;lower[i]=groundY+.53;
-    floor[i]=ground(v.x+sightline*dx,v.z+sightline*dz);
-    lowerFloor[i]=ground(x,z);
+export function cameraRail(course,ground,landmarks=[],network=null) {
+  const centre=p=>{
+    if(!network) {const [x,z]=coursePosition(course,p);return {x,z,y:ground(x,z)};}
+    const r=network.position(p);return {x:r.x,z:r.z,y:r.bore?r.ground:r.y};
+  };
+  const raw=Array.from({length:samples},(_,i)=>centre(i/samples)),distance=[0];
+  for(let i=1;i<=samples;i++) {
+    const a=raw[i-1],b=raw[i%samples];
+    distance.push(distance[i-1]+Math.hypot(a.x-b.x,a.z-b.z));
   }
   const length=distance[samples];
-  function profile(required,viewFloor,viewKm,minPitch,spacing,grade) {
+  const distanceAt=p=>lookup(distance,p),progressAtDistance=km=>invert(distance,wrap(km,length));
+  function curve(spacing) {
+    const n=Math.ceil(length/spacing);
+    const keys=Array.from({length:n},(_,i)=>centre(progressAtDistance(i/n*length)));
+    const x=keys.map(k=>k.x),z=keys.map(k=>k.z);
+    return km=>[spline(x,km/length),spline(z,km/length)];
+  }
+  const broad=curve(1.05),corridor=curve(.18),fine=curve(.042),cruiseAim=curve(5.8),arrivalAim=curve(.65);
+  function eyeAt(km,close) {
+    const [u,v]=corridor(km),[a,b]=broad(km),[c,d]=fine(km);
+    const x=a-u,z=b-v,limit=.21;
+    const weight=limit/Math.hypot(limit,x,z);
+    return [mix(u+x*weight,c,close),mix(v+z*weight,d,close)];
+  }
+  const required=[],lower=[],streetFloor=[];
+  for(let i=0;i<=samples;i++) {
+    const km=distance[i],q=raw[i%samples],a=eyeAt(km,0),b=eyeAt(km,1);
+    required.push(Math.max(ground(...a),q.y)+3.45);
+    lower.push(Math.max(ground(...a),q.y)+.56);
+    streetFloor.push(Math.max(ground(...b),q.y)+.035);
+  }
+  function profile(required,spacing,grade) {
     const levels=Math.max(8,Math.round(length/spacing));
     const heights=new Array(levels).fill(-Infinity);
-    required.forEach((y,i)=>{
+    for(let i=0;i<=samples;i++) {
       const k=wrap(Math.round(distance[i]/length*levels),levels);
-      heights[k]=Math.max(heights[k],y);
-    });
+      heights[k]=Math.max(heights[k],required[i]);
+    }
+    for(let k=0;k<levels;k++) if(!Number.isFinite(heights[k])) heights[k]=lookup(required,invert(distance,k/levels*length));
     // Keep the smooth altitude envelope above the sampled terrain peaks.
     const lift=new Array(levels).fill(0);
     required.forEach((y,i)=>{
-      const s=distance[i]/length,gap=y+.06-spline(heights,s),j=Math.floor(s*levels);
+      const s=distance[i]/length,gap=y-spline(heights,s),j=Math.floor(s*levels);
       if(gap>0) for(let k=j-1;k<=j+2;k++) lift[wrap(k,levels)]=Math.max(lift[wrap(k,levels)],gap);
     });
     for(let k=0;k<levels;k++) heights[k]+=lift[k];
@@ -188,61 +179,66 @@ export function cameraRail(course,ground,landmarks=[]) {
       const k=wrap(j*step,levels);
       heights[k]=Math.max(heights[k],heights[wrap(k-step,levels)]-rise);
     }
-    const pitches=heights.map((_,k)=>{
-      const s=k/levels,p=invert(distance,s*length);
-      return Math.max(minPitch,Math.atan2(spline(heights,s)-lookup(viewFloor,p)-.10,viewKm));
-    });
-    const tilt=pitches.map((a,k)=>(pitches[wrap(k-1,levels)]+2*a+pitches[(k+1)%levels])/4);
-    return {heights,tilt};
+    return heights;
   }
-  const high=profile(required,floor,sightline,.08,12,.17),low=profile(lower,lowerFloor,closeSight,.19,.85,.38);
-  const distanceAt=p=>lookup(distance,p);
-  const progressAtDistance=km=>invert(distance,wrap(km,length));
-  function pose(p,dip=0,cover=0) {
-    const s=distanceAt(p)/length,v=horizontal(p,dip),[x,z]=coursePosition(course,p);
-    const y=mix(spline(high.heights,s),spline(low.heights,s),dip),tilt=mix(spline(high.tilt,s),spline(low.tilt,s),dip);
-    const ahead=mix(sightline,closeSight,dip);
-    return {eye:[v.x,y,v.z],look:[v.x+ahead*Math.sin(v.heading),y-ahead*Math.tan(tilt)-dip*cover,v.z-ahead*Math.cos(v.heading)],
-      anchor:[x,ground(x,z)+.13,z],heading:v.heading};
+  const high=profile(required,9,.21),low=profile(lower,1.3,.46),street=profile(streetFloor,.07,.50);
+  function pose(p,dip=0,cover=0,close=0) {
+    const km=distanceAt(p),eyeKm=km-mix(.37,.054,close),s=eyeKm/length;
+    const [x,z]=eyeAt(eyeKm,close);
+    const y=Math.max(ground(x,z)+mix(.33,.034,close),
+      mix(mix(spline(high,s),spline(low,s),dip),spline(street,s),close));
+    // Sample the road ahead, not an extrapolated tangent. Shorten the
+    // cruise sightline when the nearby chord folds into a tight bend.
+    const far=cruiseAim(km+11),near=arrivalAim(km+.44),streetAhead=fine(km+.028);
+    const ahead=mix(mix(11,.44,dip),.028,close),b=centre(progressAtDistance(km+ahead));
+    const lx=mix(mix(far[0],near[0],dip),streetAhead[0],close);
+    const lz=mix(mix(far[1],near[1],dip),streetAhead[1],close);
+    const look=[lx,mix(ground(lx,lz),b.y,close)+mix(.13,.001,close)-dip*cover,lz];
+    return {eye:[x,y,z],look,anchor:[b.x,b.y,b.z],heading:Math.atan2(look[0]-x,z-look[2])};
   }
   const sites=landmarks.map(s=>({...s,y:ground(...s.xz)+s.height}));
-  const sightings=Array.from({length:samples},(_,i)=>{
-    const q=pose(i/samples);
+  const sightStep=8,sightings=Array.from({length:samples/sightStep},(_,i)=>{
+    const q=pose(i*sightStep/samples);
     return sites.map(site=>landmarkSight(q,site,ground)).filter(Boolean);
   });
   function timing(aspect,groups=[]) {
     const times=[0], weights=[], names=[];
     const occupied=groups.map(group=>{
-      const km=lookup(distance,group.progress),[x,z]=coursePosition(course,group.progress);
-      const vehicle=group.position;
-      const point=vehicle?[vehicle.x,vehicle.y+(vehicle.bore?.kind==='rail'?.16:.08),vehicle.z]:[x,ground(x,z)+.08,z];
+      const km=distanceAt(group.progress),vehicle=group.position??centre(group.progress);
+      const close=roadLeg(course,group.progress)&&!vehicle.bore?1:0;
+      const point=[vehicle.x,vehicle.y+(close?.002:vehicle.bore?.kind==='rail'?.16:.08),vehicle.z];
       let best=km,cost=Infinity;
       const cover=group.position?.bore?group.position.ground-group.position.y:0;
       for(let i=0;i<=24;i++) {
-        const candidate=Math.max(0,km-1.6*i/24),view=projectSight(pose(invert(distance,candidate),1,cover),point);
+        const candidate=clamp(km+(i/24-.5)*(close?.13:1.6),0,length);
+        const view=projectSight(pose(invert(distance,candidate),1,cover,close),point);
         if(!view) continue;
         const score=view.d+20*(view.screenX/aspect)**2+8*view.screenY**2;
         if(score<cost) {cost=score;best=candidate;}
       }
-      return {group,km:best,cover};
+      return {group,km:best,cover,close};
     });
     function passAt(p) {
       const km=lookup(distance,p);
-      let gap=Infinity,stop,cover=0;
+      let gap=Infinity,stop,cover=0,close=0,streetSlow=0;
       for(const entry of occupied) {
         const d=Math.abs(entry.km-km);
         if(d<gap) {gap=d;stop=entry.group;}
         cover=Math.max(cover,entry.cover*(1-ease(clamp((d-.7)/3,0,1))));
+        if(entry.close) {
+          close=Math.max(close,1-ease(clamp((d-.045)/3.2,0,1)));
+          streetSlow=Math.max(streetSlow,1-ease(clamp((d-.058)/.27,0,1)));
+        }
       }
       let blend=0;
       for(const entry of occupied) blend+=Math.exp((gap-Math.abs(entry.km-km))/2);
       const smooth=occupied.length?Math.max(0,gap-2*Math.log(blend)):Infinity;
       const dip=1-ease(clamp((smooth-1)/22,0,1)),slow=1-ease(clamp((smooth-.35)/3.2,0,1));
-      return {dip,slow,cover,gap:smooth,stop:gap<3?stop:undefined};
+      return {dip,slow,cover,close,streetSlow,gap:smooth,stop:gap<3?stop:undefined};
     }
     for(let i=0;i<samples;i++) {
       let strength=0,name=null;
-      for(const sight of sightings[i]) {
+      for(const sight of sightings[Math.floor(i/sightStep)]) {
         const x=sight.screenX/aspect, w=sight.weight*(1-ease(clamp((x-.60)/.31,0,1)));
         if(w>strength) {strength=w;name=sight.name;}
       }
@@ -256,16 +252,17 @@ export function cameraRail(course,ground,landmarks=[]) {
     }
     weights.push(weights[0]);
     const speeds=[];
-    let prevYaw=headingAt(0,passAt(0).dip);
+    const yawAt=p=>{const {dip,cover,close}=passAt(p);return pose(p,dip,cover,close).heading;};
+    let prevYaw=yawAt(0);
     for(let i=1;i<=samples;i++) {
       const p=(i-.5)/samples,km=(distance[i-1]+distance[i])/2;
-      const {gap:memberGap,slow}=passAt(p);
+      const {gap:memberGap,slow,streetSlow}=passAt(p);
       const gap=Math.min(km,length-km,memberGap);
       const express=mix(cruise,11,ease(clamp((gap-10)/30,0,1)));
       const scenic=mix(express,cruise*.77,(weights[i-1]+weights[i])/2);
-      const yaw=headingAt(i/samples,passAt(i/samples).dip);
+      const yaw=yawAt(i/samples);
       const kmStep=distance[i]-distance[i-1];
-      speeds.push(Math.min(.39*kmStep/Math.max(.000001,Math.abs(yaw-prevYaw)),mix(scenic,.32,slow)));
+      speeds.push(Math.min(.39*kmStep/Math.max(.000001,Math.abs(angleDelta(prevYaw,yaw))),mix(mix(scenic,.32,slow),.055,streetSlow)));
       prevYaw=yaw;
     }
     // Brake before a bend and ease back up to cruise after it. This also
@@ -280,7 +277,7 @@ export function cameraRail(course,ground,landmarks=[]) {
     return {...clockTable(times),passAt,distanceAt,
       landmarkAt(p){const i=wrap(Math.round(p*samples),samples);return weights[i]>.025?names[i]:null;}};
   }
-  return {pose,timing,distanceAt,progressAtDistance,length};
+  return {pose,timing,distanceAt,progressAtDistance,length,isStreet:p=>roadLeg(course,p)};
 }
 
 export function makeFlightPlan(groups, timing, end=groups.at(-1)?.progress??0) {

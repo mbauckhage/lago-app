@@ -37,7 +37,7 @@ const weatherText=computed(()=>{
 });
 const atlasPlaces=computed(()=>[
   ['Rapperswil · Start / Ziel',...unproject(initialPlace.xy),4],
-  ...(props.routeEnd>=seedamm.progress?[['Seedamm · Strassenbrücke',...unproject(seedamm.xy),.55,null,.36]]:[]),
+  ...(props.routeEnd>=seedamm.progress?[['Seedamm · Strassenbrücke',...unproject(seedamm.xy),.22,null,.44]]:[]),
   ...(sentReached.value?[['Sent · Wendepunkt',10.336,46.817,5]]:[]),
   ['Rheintal · Vaduz',9.52,47.14,16],['Genfersee · Évian',6.59,46.40,19],
   ['Comersee · Italien',9.24,46.00,16],['Schwarzwald · Deutschland',8.13,47.88,20],
@@ -188,7 +188,11 @@ defineExpose({ focus });
         <span v-for="r in view.riders" :key="r.id">{{ r.name }} · {{ r.points }} Pkt. </span>
       </div>
       <div class="tools" role="group" aria-label="Kartensteuerung">
-        <button v-if="inTour" type="button" class="tour" @click="scene.reset()">Flug überspringen <span aria-hidden="true">↗</span></button>
+        <div v-if="inTour" class="tour-actions">
+          <button type="button" class="tour playback-rate" title="Flugtempo ändern"
+            :aria-label="`Flugtempo ${view.playbackRate}x – ändern`" @click="scene.cyclePlaybackRate()">{{ view.playbackRate }}x</button>
+          <button type="button" class="tour" @click="scene.reset()">Flug überspringen <span aria-hidden="true">↗</span></button>
+        </div>
         <button v-else type="button" class="tour" @click="scene.replay()">Rundflug starten <span aria-hidden="true">▷</span></button>
         <div class="nav" @touchstart.passive="startControlTap" @touchmove.passive="!sameControlTouch($event.touches[0]) && (controlTap=null)"
           @touchend="endControlTap" @touchcancel="controlTap=null">
@@ -293,6 +297,8 @@ details:not([open]) > .map-panel { display:none; }
 .atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .tools { position:absolute; z-index:2; right:var(--edge); bottom:calc(4.8rem + env(safe-area-inset-bottom,0px)); display:grid; justify-items:end; gap:.38rem; }
 .tour { padding:.55rem .8rem; min-height:40px; font-size:.77rem; font-weight:650; }
+.tour-actions { display:flex; gap:.38rem; }
+.tour.playback-rate { min-width:52px; min-height:44px; padding-inline:.45rem; font-variant-numeric:tabular-nums; }
 .tour span { margin-left:.3rem; color:#ffc58c; }
 .nav { display:flex; }.nav > button,.tool-pop > summary { display:grid; place-items:center; width:44px; height:44px; font-size:1.25rem; }
 .nav > * + * { border-left:1px solid #c7d9d13b; }.nav svg { width:1.15rem; }

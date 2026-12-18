@@ -181,6 +181,10 @@ const regionalRoadWeight=p=>{
 };
 const seedamm=showCityStages?{spans:streets.bridges.map(pair=>pair.map(i=>starts[dockCorner+i])),last:starts[dockCorner+streets.causewayEnd]}:null;
 return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,waterEnd,railStart,railEnd,stationApproach,vereina,dockIndex,railStartIndex,railEndIndex,localRoad,regionalRoadWeight,seedamm,
+  lengthKm:path.slice(1).reduce((sum,pt,i)=>{
+    const [lon,lat]=unproject(pt),[west,south]=unproject(path[i]);
+    return sum+6371*Math.PI/180*Math.hypot((lon-west)*Math.cos((lat+south)*Math.PI/360),lat-south);
+  },0),
   places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, klosters, sagliains, stGallen, bendel } };
 }
 

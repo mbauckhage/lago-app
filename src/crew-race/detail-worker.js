@@ -3,6 +3,7 @@
 import { classifyRings,VectorTile } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import { touchesSurvey } from './rapperswil-data.js';
+import { mappedStreetMetres } from './race-road.js';
 
 const cache=new Map(), vectorCache=new Map();
 const townStreets=import.meta.glob('./assets/rapperswil/streets/*.pbf',{query:'?url&no-inline',import:'default',eager:true});
@@ -30,6 +31,7 @@ async function vectors(z,x,y,town) {
 function inkTile(tile,z,x,y) {
   const size=640,c=new OffscreenCanvas(size,size),ctx=c.getContext('2d');
   const factor=2**Math.max(0,z-14),ox=x%factor,oy=y%factor,buildings=[],n=2**z;
+  const pixelsPerMetre=size*n/(40075000*Math.cos(latitude((y+.5)/n)*Math.PI/180));
   ctx.lineJoin='round';ctx.lineCap='round';
   for(const name of ['landcover','landuse','water','waterway','building','transportation']) {
     const l=tile.layers[name];if(!l) continue;
@@ -46,7 +48,7 @@ function inkTile(tile,z,x,y) {
       else if(name==='transportation') {
         if(['ferry','path','track','service','rail'].includes(cls)) continue;
         stroke=cls==='motorway'||cls==='trunk'?'#d9c9a7':'#eadfc1';
-        width=(['motorway','primary','trunk'].includes(cls)?2.7:1.35)*Math.max(1,factor*.8);
+        width=Math.max(.65,mappedStreetMetres(f.properties)*pixelsPerMetre);
         tunnel=f.properties.brunnel==='tunnel';
         if(tunnel) {stroke='#8b9594';width*=.74;}
       } else {

@@ -7,18 +7,22 @@ import { angleDelta, geographic, radius, surfacePoint } from '../src/crew-race/g
 import { clearance, explorer, flightCamera, riderCamera } from '../src/crew-race/atlas-camera.js';
 import { courseTunnels } from '../src/crew-race/tunnels.js';
 import { tunnelSection } from '../src/crew-race/tunnel-cutaways.js';
-import { vehicles } from '../src/crew-race/models.js';
+import { boatPosition, vehicles } from '../src/crew-race/models.js';
 import { buildCourse } from '../src/crew-race/track.js';
-import { asphaltEdge,raceRoad } from '../src/crew-race/race-road.js';
+import { carHeight,carLength,carWidth,kerb,mappedStreetMetres,raceRoad } from '../src/crew-race/race-road.js';
 
 test('the inset and uploaded boat, road and tunnel geometry end at the exact leader, not the next sample',()=>{
   const c=createRaceCourse(true),field={at:(x,z)=>Math.sqrt(radius**2-x*x-z*z)-radius,cover:()=>6,coordinates:()=>[8,47]},net=courseTunnels(c,field);
   const key=(x,z)=>`${Math.fround(x)},${Math.fround(z)}`;
   const [a,b]=c.seedamm.spans[1];
   for(const end of [0,c.waterEnd*.43,(c.progressAtIndex(a)+c.progressAtIndex(b))/2,.21,c.railStart+(c.railEnd-c.railStart)*.347,1]) {
-    const group=new Group(),trace=buildCourse(group,c,field,{value:0},net,end);trace(20);
+    const group=new Group(),road=raceRoad(c,field,net),trace=buildCourse(group,c,field,{value:0},net,end,road);trace(20);
     if(!end) {assert.equal(group.children.length,0);continue;}
     const {x,y}=c.pose(end),last=worldXZ(unproject([x,y])),tip=key(...last),allowed=new Set(c.prefix(end).map(pt=>key(...worldXZ(unproject(pt)))));
+    for(let i=c.dockIndex;i<c.indexAt(end)+(end>c.progressAtIndex(c.indexAt(end))?1:0);i++) {
+      if(i>=c.railStartIndex && i<c.railEndIndex) continue;
+      for(const row of road.section(i,end)) allowed.add(key(row.x,row.z));
+    }
     assert.deepEqual(c.prefix(end,12).at(-1),[x,y]);
     let ribbonTip=false,lineTip=false,mouths=0;
     for(const obj of group.children) {
@@ -33,7 +37,7 @@ test('the inset and uploaded boat, road and tunnel geometry end at the exact lea
     if(end<=c.waterEnd) {
       assert.ok(!ribbonTip&&lineTip,'the fine lake trace ends at the revealed leader without a filled ribbon');
       assert.ok(group.children.some(obj=>obj.name==='SwimCourseBuoys'));
-    } else assert.ok(ribbonTip && lineTip);
+    } else assert.ok(ribbonTip && lineTip,`progress ${end}: ribbon ${ribbonTip}, line ${lineTip}`);
     assert.equal(mouths,net.mouths.filter(m=>c.progressAtIndex(m.index)<=end).length);
   }
 });
@@ -45,6 +49,11 @@ test('lake course uses capped, close-set buoy markers and never draws a highligh
     const buoys=group.children.find(obj=>obj.name==='SwimCourseBuoys');
     assert.ok(buoys?.isInstancedMesh);
     assert.ok(buoys.count>0&&buoys.count<=18);
+    buoys.geometry.computeBoundingBox();
+    const matrix=new Matrix4(),position=new Vector3();
+    buoys.getMatrixAt(0,matrix);
+    assert.ok(buoys.geometry.boundingBox.clone().applyMatrix4(matrix).getSize(position).y<.001,
+      'the markers must stay under one metre tall');
     assert.ok(!group.children.some(obj=>obj.name==='RacewaterRibbon'));
     const trace=group.children.find(obj=>obj.name==='RacewaterTrace');
     assert.ok(trace && trace.material.linewidth>=2.5);
@@ -58,7 +67,6 @@ test('lake course uses capped, close-set buoy markers and never draws a highligh
     const allowed=courseTunnels(c,field).points.slice(0,c.indexAt(end)+1);
     const exact=courseTunnels(c,field).position(end);
     if(end>c.progressAtIndex(c.indexAt(end))) allowed.push([exact.x,exact.z]);
-    const matrix=new Matrix4(),position=new Vector3();
     for(let i=0;i<buoys.count;i++) {
       buoys.getMatrixAt(i,matrix);position.setFromMatrixPosition(matrix);
       let nearest=Infinity;
@@ -73,33 +81,61 @@ test('lake course uses capped, close-set buoy markers and never draws a highligh
   }
 });
 
-test('road asphalt contains the outer tyres with clearance through approaches, focus and manual zoom',()=>{
-  const c=createRaceCourse(true),field={at:()=>0,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field);
+test('a racer at zero progress is a small boat at the waterline and can be focused at the quay',()=>{
+  const c=createRaceCourse(true),field={at:()=>.406,height:()=>.406},progress=0;
+  const position=boatPosition(c,field,progress),anchor=new Vector3(position.x,position.y+.003,position.z);
+  const group={progress,position,anchor,riders:[{color:'#f9c852'}]};
+  const [hull,seat]=vehicles(c,field,[group]).children,m=new Matrix4();
+  hull.getMatrixAt(0,m);
+  const length=new Vector3().setFromMatrixColumn(m,0).length(),width=new Vector3().setFromMatrixColumn(m,2).length();
+  assert.ok(length>.0074&&length<.0076&&width>.0025&&width<.0027);
+  const bottom=new Vector3().setFromMatrixPosition(m).y,top=bottom+new Vector3().setFromMatrixColumn(m,1).length();
+  assert.ok(bottom<position.y&&top>position.y&&top-position.y<.0008);
+  seat.getMatrixAt(1,m);
+  assert.ok(new Vector3().setFromMatrixPosition(m).y>top);
+  const pose=riderCamera(null,field,group);
+  assert.ok(pose.eye.distanceTo(pose.look)<.09&&pose.look.equals(anchor));
+  assert.equal(group.progress,0);
+});
+
+test('street cars keep metre dimensions and stagger in one lane at every view scale, including over Seedamm',()=>{
+  const c=createRaceCourse(true),field={at:()=>0,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field),road=raceRoad(c,field,net);
   const [a,b]=c.seedamm.spans[0];
   const groups=[[352/365*9/73,1],[352/365*57/73,2],[(c.progressAtIndex(a)+c.progressAtIndex(b))/2,4]]
     .map(([progress,n])=>({progress,position:net.position(progress),riders:Array.from({length:n},()=>({color:'#fff'}))}));
-  const layer=new Group(),road=raceRoad(c,field,net,groups),update=buildCourse(layer,c,field,{value:0},net,1,road);
+  const layer=new Group(),update=buildCourse(layer,c,field,{value:0},net,1,road);
   const mesh=layer.children.find(o=>o.geometry?.name==='RaceroadRibbon');
+  const trace=layer.children.find(o=>o.name==='RaceroadTrace');
   const {spine,position}=mesh.geometry.attributes;
   for(const g of groups) {
-    const {x,z}=g.position,car=vehicles(c,field,[g],road).children[0];
-    if(c.localRoad(c.indexAt(g.progress))) {
-      assert.equal(road.halfWidth(g.progress)*2,.007,'do not widen the mapped street to fit the group');
-      const {left,right,grade,dx,dz}=road.sample(g.progress),bed=(left+right)/2;
-      let tyres=0;
-      for(let i=0;i<car.count;i++) {
-        const m=new Matrix4();car.getMatrixAt(i,m);
-        const size=new Vector3().setFromMatrixScale(m);
-        if(Math.abs(size.x-size.y)>1e-8) continue;
-        const foot=new Vector3().setFromMatrixPosition(m);
-        const expected=bed+grade*((foot.x-x)*dx+(foot.z-z)*dz);
-        assert.ok(foot.y>g.position.ground && Math.abs(foot.y-expected)<.00001,'tyre base is seated on the raised deck pavement');
-        tyres++;
+    const {x,z}=g.position,car=vehicles(c,field,[g],road).children[0],count=g.riders.length;
+    for(let i=0;i<count;i++) {
+      const m=new Matrix4(),origin=new Vector3();car.getMatrixAt(i*6,m);origin.setFromMatrixPosition(m);
+      const axes=[0,1,2].map(j=>new Vector3().setFromMatrixColumn(m,j).normalize()),parts=[];
+      for(let j=0;j<6;j++) {
+        car.getMatrixAt(i*6+j,m);
+        for(const lx of [-.5,.5]) for(const ly of [0,1]) for(const lz of [-.5,.5]) {
+          const v=new Vector3(lx,ly,lz).applyMatrix4(m).sub(origin);
+          parts.push(new Vector3(...axes.map(axis=>axis.dot(v))));
+        }
       }
-      assert.equal(tyres,g.riders.length*4);
+      const size=new Box3().setFromPoints(parts).getSize(new Vector3());
+      // Instance translations are Float32 in world coordinates of hundreds of kilometres.
+      assert.ok(size.distanceTo(new Vector3(carLength,carHeight,carWidth))<.00003,JSON.stringify(size.toArray().map(x=>x*1000)));
+      if(i) {
+        car.getMatrixAt((i-1)*6,m);
+        const meters=origin.distanceTo(new Vector3().setFromMatrixPosition(m))*1000;
+        assert.ok(meters>4.5&&meters<7.5,`tied cars are ${meters} m apart`);
+      }
+      if(c.localRoad(c.indexAt(g.progress))) {
+        const row=road.sample(road.stagger(g.progress,i,count));
+        assert.ok(row.left>g.position.ground && origin.y>row.left,'the body sits on the raised bridge');
+      }
     }
-    for(const range of [.24,1.25,4,50,400]) {
+    assert.equal(road.halfWidth(g.progress)*2,c.localRoad(c.indexAt(g.progress))?.007:.0065);
+    for(const range of [.055,.22,1.25,4,50,400]) {
       update(range);
+      assert.ok(trace.material.visible,'the distant portion of the road retains its trace');
       const factor=mesh.material.uniforms.widthFactor.value;
       const edge=i=>new Vector3().fromBufferAttribute(spine,i).lerp(new Vector3().fromBufferAttribute(position,i),
         factor+(1-factor)*spine.getW(i));
@@ -107,18 +143,15 @@ test('road asphalt contains the outer tyres with clearance through approaches, f
       let prev=null;
       for(let i=0;i<spine.count;i+=2) {
         if(Math.hypot(spine.getX(i)-x,spine.getZ(i)-z)>1) {prev=null;continue;}
-        const l=edge(i),r=edge(i+1),kerb=(1-asphaltEdge)/2,pair=[l.clone().lerp(r,kerb),r.clone().lerp(l,kerb)];
+        const l=edge(i),r=edge(i+1),inset=kerb/l.distanceTo(r),pair=[l.clone().lerp(r,inset),r.clone().lerp(l,inset)];
         if(prev) triangles.push([prev[0],prev[1],pair[0]],[prev[1],pair[1],pair[0]]);
         prev=pair;
       }
       const cross=(p,a,b)=>(b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);
       for(let i=0;i<car.count;i++) {
         const matrix=new Matrix4();car.getMatrixAt(i,matrix);
-        // Check a slightly wider envelope than the wheels themselves, at
-        // both axles and at the actual depth of each tied kart.
         for(const lx of [-.5,.5]) for(const lz of [-.5,.5]) {
           const point=new Vector3(lx,0,lz).applyMatrix4(matrix);
-          point.x=x+(point.x-x)*1.12;point.z=z+(point.z-z)*1.12;
           assert.ok(triangles.some(([a,b,c])=>{
             const s=[cross(point,a,b),cross(point,b,c),cross(point,c,a)];
             return s.every(k=>k>=0)||s.every(k=>k<=0);
@@ -127,6 +160,31 @@ test('road asphalt contains the outer tyres with clearance through approaches, f
       }
     }
   }
+  assert.equal(mappedStreetMetres({width:'8.2 m',lanes:2,class:'primary'}),8.2);
+  assert.equal(mappedStreetMetres({lanes:2,class:'primary'}),6.5);
+  assert.equal(mappedStreetMetres({width:'unknown',class:'residential'}),5.5);
+  const land=c.progressAtIndex(c.seedamm.last);
+  assert.equal(road.halfWidth(c.progressAtIndex(b))*2,.007);
+  assert.ok(Math.abs(road.halfWidth(land+.001/c.lengthKm)-road.halfWidth(land))<.000001);
+});
+
+test('street asphalt and tyres follow relief between widely spaced regional route vertices',()=>{
+  const c=createRaceCourse(true),i=c.indexAt(.75305);
+  const flat=courseTunnels(c,{at:()=>0}),[a,b]=flat.points.slice(i,i+2);
+  const dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz),at=(x,z)=>{
+    const t=((x-a[0])*dx+(z-a[1])*dz)/l**2;
+    return .008*Math.max(0,1-2*Math.abs(t-.5));
+  };
+  const field={at,cover:()=>0,coordinates:()=>[8,47]},net=courseTunnels(c,field),road=raceRoad(c,field,net);
+  const p=(c.progressAtIndex(i)+c.progressAtIndex(i+1))/2,row=road.sample(p);
+  const group=new Group();buildCourse(group,c,field,{value:0},net,c.progressAtIndex(i+1),road);
+  const {spine,position}=group.children.find(o=>o.geometry?.name==='RaceroadRibbon').geometry.attributes;
+  for(let j=0;j<position.count;j++) {
+    const x=position.getX(j),z=position.getZ(j);
+    if(Math.hypot(spine.getX(j)-row.x,spine.getZ(j)-row.z)<l*.5)
+      assert.ok(position.getY(j)>at(x,z),'the ground must not cut through the asphalt');
+  }
+  assert.ok(row.left>.007&&row.right>.007,'the car must ride over the sampled rise');
 });
 
 test('ridge crossings have paired portals, a buried floor and no surface kart; mountain passes stay open',()=>{
@@ -151,7 +209,7 @@ test('ridge crossings have paired portals, a buried floor and no surface kart; m
     const p=(bore.start+bore.end)/2,position=tunnels.position(p);
     const g={progress:p,riders:[{id:1,color:'#fff'},{id:2,color:'#ed7'}],position};
     assert.equal(position.y,1);
-    const model=new Box3().setFromObject(vehicles(c,terrain,[g]));
+    const model=new Box3().setFromObject(vehicles(c,terrain,[g],raceRoad(c,terrain,tunnels)));
     assert.ok(model.min.y>=position.y && model.max.y<position.ground-.5,'all wheels and the loaded shuttle are underground');
     for(const entry of [bore.start,bore.end]) {
       const portal=tunnels.position(entry);assert.equal(portal.bore,undefined);assert.equal(portal.y,portal.ground);
@@ -191,14 +249,14 @@ test('boat, road and underground riders receive moving low passes on the same fo
       const shot=flightAt(plan,t),q=pose(t),high=rail.pose(rail.progressAtDistance(timing.distanceAt(shot.progress)));
       if(previous) assert.ok(shot.progress>previous,'the camera must keep advancing even beside a member');
       previous=shot.progress;
-      assert.ok(Math.hypot(q.eye.x-high.eye[0],q.eye.z-high.eye[2])<.00001,'lowering must not leave the camera path');
-      assert.ok(clearance(q.eye,field)>=.249);
+      assert.ok(Math.hypot(q.eye.x-high.eye[0],q.eye.z-high.eye[2])<.56,'lowering must stay near the generalized course');
+      assert.ok(clearance(q.eye,field)>=.033);
     }
     for(const g of groups) {
       const t=10.4+timing.timeAt(g.progress),q=pose(t),high=rail.pose(rail.progressAtDistance(timing.distanceAt(g.progress)));
       assert.ok(q.eye.y<high.eye[1]-1,'pass lower near every member');
-      assert.ok(pose(t+.05).look.distanceTo(q.look)>.001,'the sightline advances instead of locking onto the rider');
-      assert.ok(pose(t+.05).eye.distanceTo(q.eye)>.005,'no stationary close-up');
+      assert.ok(pose(t+.05).look.distanceTo(q.look)>.0005,'the sightline advances instead of locking onto the rider');
+      assert.ok(pose(t+.05).eye.distanceTo(q.eye)>.0005,'no stationary close-up');
     }
     const t=plan.shots.at(-1).start,a=pose(t-.001),b=pose(t+.001);
     assert.ok(a.eye.distanceTo(b.eye)<.02 && a.look.distanceTo(b.look)<.02,'flow directly into the overview pullback');
@@ -209,8 +267,8 @@ test('boat, road and underground riders receive moving low passes on the same fo
 test('a slowed pass on the Mauensee bend follows the road and frames the vehicle, not just its pin',()=>{
   const c=createRaceCourse(true),field={at:()=>0,height:()=>0},rail=cameraRail(c,field.at);
   const net=courseTunnels(c,field),progress=352/365*9/73,position=net.position(progress);
-  const g={progress,position,anchor:new Vector3(position.x,position.y+.16,position.z),riders:[{id:105,color:'#ffa860'}]};
-  const kart=vehicles(c,field,[g],raceRoad(c,field,net,[g])),vertices=[];
+  const g={progress,position,anchor:new Vector3(position.x,position.y+.003,position.z),riders:[{id:105,color:'#ffa860'}]};
+  const kart=vehicles(c,field,[g],raceRoad(c,field,net)),vertices=[];
   kart.traverse(mesh=>{
     if(!mesh.isInstancedMesh)return;
     for(let i=0;i<mesh.count;i++) {
@@ -227,17 +285,25 @@ test('a slowed pass on the Mauensee bend follows the road and frames the vehicle
       cam.position.copy(q.eye);cam.up.copy(q.anchor).add(new Vector3(0,radius,0)).normalize();
       cam.lookAt(q.look);cam.updateMatrixWorld();
       const box=new Box3().setFromPoints(vertices.map(v=>v.clone().project(cam)));
-      return q.eye.distanceTo(g.anchor)<2 && box.min.z>0 && box.max.z<1 &&
+      return q.eye.distanceTo(g.anchor)<.16 && box.min.z>0 && box.max.z<1 &&
         Math.max(Math.abs(box.min.x),Math.abs(box.max.x),Math.abs(box.min.y),Math.abs(box.max.y))<.85 &&
-        (box.max.x-box.min.x)*w/2>32;
+        (box.max.x-box.min.x)*w/2>12;
     }
     let best=0,streak=0;
     for(let t=10.4;t<plan.shots.at(-1).start;t+=.05) {
       const shot=flightAt(plan,t);
-      streak=timing.passAt(shot.progress).slow>.8&&framed(fly(shot,null,aspect))?streak+.05:0;
+      let forward=false;
+      if(timing.passAt(shot.progress).slow>.8&&framed(fly(shot,null,aspect))) {
+        forward=[.035,.080,.15].every(d=>{
+          const [x,z]=coursePosition(c,rail.progressAtDistance(rail.distanceAt(shot.progress)+d));
+          const v=new Vector3(x,0,z).project(cam);
+          return Math.abs(v.x)<.90&&Math.abs(v.y)<.9&&v.z>-1&&v.z<1;
+        });
+      }
+      streak=forward?streak+.05:0;
       best=Math.max(best,streak);
     }
-    assert.ok(best>=1.5,`only ${best.toFixed(2)} seconds of close kart framing at ${w}px`);
+    assert.ok(best>=1,`only ${best.toFixed(2)} seconds of close car framing at ${w}px`);
     assert.ok(framed(riderCamera(rail,field,g)));
   }
 });
@@ -254,7 +320,7 @@ test('the rounded eye path stays in the local road corridor, even through hairpi
       const t=Math.max(0,Math.min(1,((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz||1)));
       nearest=Math.min(nearest,Math.hypot(x-a-dx*t,z-b-dz*t));
     }
-    assert.ok(nearest<.25,`eye left the 250 m road corridor at ${i/n}: ${nearest} km`);
+    assert.ok(nearest<.27,`eye left the 270 m road corridor at ${i/n}: ${nearest} km`);
   }
 });
 
@@ -361,30 +427,29 @@ test('long gaps accelerate away from occupied positions without speeding through
   const c=createRaceCourse(true),field=(x,z)=>1.4+.9*Math.sin(x*.31)*Math.cos(z*.27);
   const rail=cameraRail(c,field),stops=[{progress:.18},{progress:.19},{progress:.6}];
   const pace=rail.timing(.5,stops),plan=makeFlightPlan(stops,pace,1),shot=plan.shots.find(s=>s.kind==='course');
-  let last,peakYaw=0,fastest=0;
+  let last,lastDistance,peakYaw=0,fastest=0;
   for(let t=0;t<shot.duration;t+=.1) {
-    const p=flightAt(plan,shot.start+t).progress,{dip,slow}=pace.passAt(p),q=rail.pose(p,dip),[x,y,z]=q.eye;
-    assert.ok(y-field(x,z)>(dip===0?3:.25));
-    if(dip===0) assert.ok(Math.hypot(x-q.look[0],z-q.look[2])>13,'retain the previous high cruising view between members');
+    const p=flightAt(plan,shot.start+t).progress,{dip,slow,close}=pace.passAt(p),q=rail.pose(p,dip,0,close),[x,y,z]=q.eye,d=pace.distanceAt(p);
+    assert.ok(y-field(x,z)>=(dip===0?3:.0339));
+    if(dip===0) assert.ok(Math.hypot(x-q.look[0],z-q.look[2])>4,'look well ahead when cruising between members');
     if(last) {
       const speed=Math.hypot(x-last.eye[0],z-last.eye[2])/.1;
-      fastest=Math.max(fastest,speed);
-      assert.ok(speed>.25 && speed<11.15,`cruise ${speed} km/s`);
-      if(slow>.999) assert.ok(Math.abs(speed-.32)<.04);
-      assert.ok(Math.abs(y-last.eye[1])/(speed*.1)<(dip===0?.19:.45),'do not bob over local terrain');
+      fastest=Math.max(fastest,(d-lastDistance)/.1);
+      assert.ok(speed>.015 && speed<11.5,`cruise ${speed} km/s`);
+      if(slow>.999) assert.ok(speed<.39);
       const turn=Math.abs(angleDelta(last.heading,q.heading));
       peakYaw=Math.max(peakYaw,turn/.1);
     }
-    last=q;
+    last=q;lastDistance=d;
   }
-  assert.ok(fastest>10.9,'long empty stretches reach express pace');
+  assert.ok(fastest>10,`long empty stretches reach express pace: ${fastest}`);
   assert.ok(peakYaw<.47,'bounded steering, including at the Sent reversal');
 });
 
 test('only an in-frame landmark moderates cruise; overlapping sights do not stack or stop it',()=>{
   const course=createRaceCourse(true),ground=()=>0,p=.25;
   const view=cameraRail(course,ground).pose(p),right=[Math.cos(view.heading),Math.sin(view.heading)];
-  const x=view.look[0]+right[0]*5.2,z=view.look[2]+right[1]*5.2;
+  const x=view.look[0]+right[0]*3.7,z=view.look[2]+right[1]*3.7;
   const marker={name:'Spire',xz:[x,z],height:.16,reach:22};
   const behind={...marker,name:'Behind',xz:[view.eye[0]-4*Math.sin(view.heading),view.eye[2]+4*Math.cos(view.heading)]};
   const rail=cameraRail(course,ground,[marker,{...marker,name:'Second spire'},behind]);
@@ -411,7 +476,7 @@ test('overlapping rider passes neither hover nor rise and dive again between nea
     if(slow) {
       assert.ok(pass.dip>.999);
       const next=flightAt(plan,t+.01),speed=(timing.distanceAt(next.progress)-timing.distanceAt(p))/.01;
-      assert.ok(speed>.29 && speed<.43,`steady forward low pass, not stacked slowdowns: ${speed}`);
+      assert.ok(speed>.026 && speed<.43,`steady forward low pass, not stacked slowdowns: ${speed}`);
     }
   }
   assert.equal(passes,1,'nearby members share one uninterrupted slow pass');

@@ -5,7 +5,8 @@ import { surveyedTown } from './rapperswil-data.js';
 
 export function worldDetail(invalidate) {
   const none=()=>new T.Vector4(500,500,1,1);
-  const uniforms={globalInk:{value:null},inkBounds:{value:none()},townInkBounds:{value:new T.Vector4(0,0,0,0)},extraDEM:{value:null},extraBounds:{value:none()},detailMix:{value:0}};
+  const uniforms={globalInk:{value:null},inkBounds:{value:none()},townInkBounds:{value:new T.Vector4(0,0,0,0)},streetInkMix:{value:0},
+    extraDEM:{value:null},extraBounds:{value:none()},detailMix:{value:0}};
   const current={},wanted={},failed=new Map();
   const saveData=Boolean(navigator.connection?.saveData);
   let noWorker=typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined';
@@ -66,9 +67,10 @@ export function worldDetail(invalidate) {
     const z=clamp(Math.round(Math.log2(40075*Math.cos(lat*Math.PI/180)/Math.max(1.15*range,.16))),8,17);
     // The local street plates also cover the crossing outside the municipal polygon.
     const seedamm=lon>=8.791 && lon<=8.815 && lat>=47.205 && lat<=47.224;
-    const town=exploring && range<1.6 && (seedamm||surveyedTown(lon,lat));
+    const town=range<(exploring?2.4:1.75) && (seedamm||surveyedTown(lon,lat));
     const nextInk=town?job('ink',Math.max(14,z),lon,lat,true):
-      !saveData&&exploring&&mercator&&(range<1.6||(!local&&range<38))?job('ink',z,lon,lat):null;
+      !saveData&&exploring&&mercator&&(range<2.4||(!local&&range<38))?job('ink',z,lon,lat):null;
+    uniforms.streetInkMix.value=local?1-ease(clamp((range-.8)/.95,0,1)):1-ease(clamp((range-30)/8,0,1));
     if(nextHeight?.key!==wanted.height?.key || nextInk?.key!==wanted.ink?.key) {
       wanted.height=nextHeight;wanted.ink=nextInk;clearTimeout(timer);timer=setTimeout(pump,180);
     }

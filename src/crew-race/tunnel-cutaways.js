@@ -1,7 +1,6 @@
 import * as T from 'three';
 import { clamp } from './geodesy.js';
 import { vehicles } from './models.js';
-import { regionalHalfWidth } from './race-road.js';
 
 const radius=.56;
 
@@ -24,7 +23,7 @@ export function tunnelSection(course,network,{position,progress,riders},end) {
       gl_FragColor=vec4(rock*(1.-.24*seam),1.-smoothstep(.48,1.,r));}`});
   const bowl=new T.Mesh(bed,rock);bowl.position.set(x,Math.min(y,...path.map(p=>p.y))-.022,z);root.add(bowl);
   const count=Math.min(4,riders.length);
-  const vertices=[],uv=[],indices=[],width=bore.kind==='road'?regionalHalfWidth(count):Math.max(.096,(count-1)*.046+.06);
+  const vertices=[],uv=[],indices=[],width=bore.kind==='road'?.00325:Math.max(.096,(count-1)*.046+.06);
   const profile=[[-.90,.105,-2],[-1,.078,-1.7],[-1,0,-1],[1,0,1],[1,.078,1.7],[.90,.105,2]];
   let km=0;
   path.forEach((p,i)=>{
@@ -83,11 +82,11 @@ export function tunnelCutaways(scene,small) {
     }
     entries=[];overlay.visible=false;
   }
-  function set(course,field,network,groups,end) {
+  function set(course,field,network,groups,end,road) {
     clear();
     for(const g of groups) if(g.position.bore && g.progress<=end) {
       const root=tunnelSection(course,network,g,end);
-      root.add(vehicles(course,field,[g]));layer.add(root);
+      root.add(vehicles(course,field,[g],road));layer.add(root);
       entries.push({root,box:new T.Box3().setFromObject(root),anchor:g.anchor,cover:g.position.ground-g.position.y});
     }
   }

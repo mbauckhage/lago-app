@@ -136,7 +136,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
       if(all(greaterThanEqual(a${i},vec2(0.))) && all(lessThan(a${i},vec2(1.)))) col=texture2D(ink${i},a${i}).rgb;`).join('\n');
     shader.fragmentShader=`varying vec2 vLL,vStreetUV;varying float vHeight;varying float vZone;varying float vSun;uniform vec4 townInkBounds;
       uniform vec4 wxRect,cloudRect;uniform float wxOpacity;uniform sampler2D localWet,localCloud,earthDEM,alpsDEM;
-      uniform vec4 region,homeRect,inkBounds,townRect;uniform sampler2D alpineMap,startMap,globalInk,printShade,localShade,townDEM;uniform float viewRange;
+      uniform vec4 region,homeRect,inkBounds,townRect;uniform sampler2D alpineMap,startMap,globalInk,printShade,localShade,townDEM;uniform float viewRange,streetInkMix;
       ${detailUniforms}
       float inkLine(float value,float weight) {
         float width=max(fwidth(value),.0001);
@@ -163,7 +163,7 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
           if(all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.)))) {
             vec4 ink=texture2D(globalInk,uv);vec2 edgeInk=min(uv,1.-uv);
             vec3 paper=townInkBounds.z>0. && col.b>col.r*1.35 && col.g>col.r*1.35?vec3(.63,.53,.39):col;
-            col=mix(col,mix(paper,ink.rgb,ink.a),smoothstep(0.,.16,min(edgeInk.x,edgeInk.y)));
+            col=mix(col,mix(paper,ink.rgb,ink.a),streetInkMix*smoothstep(0.,.16,min(edgeInk.x,edgeInk.y)));
           }
         }
         float townMask=0.,surveyRoof=0.;
@@ -259,8 +259,9 @@ export function planetSurface(scene,images,invalidate,small,detail,field,solar,w
       const spacing=n.span*111.2/grid;
       const detailed=alpine || (detail.hasHeight() && near<240);
       const townPatch=range<22 && n.lon<townE && n.lon+n.span>townW && n.lat<townN && n.lat+n.span>townS;
-      if(spacing>(townPatch?.008:detailed?.09:1.6) && spacing>near*(townPatch?.024:small?.073:.059)
-          && count+pending.length+4<capacity && n.level<(townPatch?16:13)) {
+      const streetScale=alpine&&range<.65&&near<.5;
+      if(spacing>(townPatch?.008:streetScale?.018:detailed?.09:1.6) && spacing>near*(townPatch||streetScale?.032:small?.073:.059)
+          && count+pending.length+4<capacity && n.level<(townPatch?16:streetScale?15:13)) {
         const kids=children(n);
         for(const child of kids) child.order=eye.x*child.axis[0]+(eye.y+radius)*child.axis[1]+eye.z*child.axis[2];
         pending.push(...kids.sort((a,b)=>a.order-b.order));

@@ -27,17 +27,24 @@ function between(a,b,t,field,minClearance=.09) {
 }
 
 export function riderCamera(rail,field,group) {
-  const bore=group.position.bore;
+  const {bore,water,heading}=group.position,look=group.anchor;
+  if(water) {
+    const c=Math.cos(heading),s=Math.sin(heading);
+    const eye=look.clone().add(new Vector3(.040*c+.032*s,.033,-.040*s+.032*c));
+    lift(eye,field,.033);
+    return {eye,look,anchor:look};
+  }
   const p=bore?rail.progressAtDistance(Math.max(0,rail.distanceAt(group.progress)-.7)):group.progress;
-  const look=group.anchor,eye=v(rail.pose(p,1).eye);
-  lift(eye,field,bore?1:.25);
+  const street=!bore&&rail.isStreet(p);
+  const eye=v(rail.pose(p,1,0,Number(street)).eye);
+  lift(eye,field,bore?1:street?.034:.25);
   return {eye,look,anchor:look};
 }
 
 export function flightCamera(rail,field,home) {
   function road(p,timing) {
     const pass=timing?.passAt(p);
-    const r=rail.pose(p,pass?.dip??0,pass?.cover);
+    const r=rail.pose(p,pass?.dip??0,pass?.cover,pass?.close);
     return {eye:v(r.eye),look:v(r.look),anchor:v(r.anchor)};
   }
   const start=road(0), inset=start.eye.clone().sub(start.look), startAz=az(inset);
@@ -46,7 +53,7 @@ export function flightCamera(rail,field,home) {
     const a=Math.max(0,s-.02),b=Math.min(timing.timeAt(1),s+.02);
     const from=road(timing.progressAt(a),timing),to=road(timing.progressAt(b),timing);
     for(const key of ['eye','look','anchor']) pose[key].addScaledVector(to[key].sub(from[key]),seconds/(b-a));
-    lift(pose.eye,field,.25);
+    lift(pose.eye,field,.034);
     return pose;
   }
   function entry(t) {
@@ -63,7 +70,7 @@ export function flightCamera(rail,field,home) {
       return drift(pose,shot,(shot.t-1)*shot.t**3*shot.duration);
     }
     if(shot.kind==='pullback') {
-      const pose=between(road(shot.progress,shot.timing),overview,ease(shot.t),field,.25);
+      const pose=between(road(shot.progress,shot.timing),overview,ease(shot.t),field,.034);
       return drift(pose,shot,shot.t*(1-shot.t)**3*shot.duration);
     }
     if(shot.kind==='overview') return overview;
@@ -76,10 +83,10 @@ function hitGround(eye,look,field) {
   const gap=t=>clearance(probe.copy(eye).addScaledVector(dir,t),field);
   let prev=0;
   const limit=Math.min(48000,Math.max(14,eye.distanceTo(look)*2));
-  for(let t=.035;t<limit;t=t*1.16+.04) {
-    if(gap(t)<=.025) {
+  for(let t=.008;t<limit;t=t*1.16+.016) {
+    if(gap(t)<=.004) {
       let a=prev,b=t;
-      for(let i=0;i<20;i++) {const m=(a+b)/2;if(gap(m)>.025) a=m;else b=m;}
+      for(let i=0;i<20;i++) {const m=(a+b)/2;if(gap(m)>.004) a=m;else b=m;}
       return eye.clone().addScaledVector(dir,(a+b)/2);
     }
     prev=t;
@@ -91,13 +98,13 @@ function hitGround(eye,look,field) {
 // change its direction, distance or camera floor on the first input event.
 export function explorer(field,localDetail=()=>0) {
   let ll=[8.22,46.82], range=300, goal=range, yaw=0, tilt=1.15,pivotHeight=.025;
-  const minimum=()=>mix(.24,.09,localDetail(...ll)),maximum=24500;
+  const minimum=()=>mix(.04,.028,localDetail(...ll)),maximum=24500;
   function adopt(eye,look) {
     const target=hitGround(eye,look,field);
     ll=geographic(target.x,target.y,target.z);
     pivotHeight=target.distanceTo(centre)-radius-field.height(...ll);
     const b=basis(...ll),delta=eye.clone().sub(target);
-    range=goal=Math.max(.04,delta.length());
+    range=goal=Math.max(.004,delta.length());
     yaw=Math.atan2(delta.dot(v(b.east)),delta.dot(v(b.north)));
     tilt=Math.asin(clamp(delta.dot(v(b.up))/range,-1,1));
   }
@@ -127,7 +134,7 @@ export function explorer(field,localDetail=()=>0) {
     const b=basis(...ll),look=v(surfacePoint(...ll,field.height(...ll)+pivotHeight)), horizontal=range*Math.cos(tilt);
     const eye=look.clone().addScaledVector(v(b.up),range*Math.sin(tilt))
       .addScaledVector(v(b.north),horizontal*Math.cos(yaw)).addScaledVector(v(b.east),horizontal*Math.sin(yaw));
-    lift(eye,field,.055);
+    lift(eye,field,.033);
     return {eye,look,anchor:look,moving:goal!==range};
   }
   return {adopt,set,pan,rotate,zoom,pose};
