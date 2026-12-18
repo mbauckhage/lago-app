@@ -114,7 +114,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     const top=a.roof.distanceTo(centre)-radius-field.height(...ll);
     const distance=Math.max(.14,Math.hypot(a.size[0],a.size[1])*.0025/Math.min(1,camera.aspect));
     manual('explore');nav.set(ll,distance,Math.PI+.52,.82,Math.max(.002,top-a.size[2]*.0003));
-    selectedRegion={name:a.name,lon:ll[0],lat:ll[1],building:a};
+    selectedRegion={name:a.label,lon:ll[0],lat:ll[1],building:a};
   }
   function locatePortal(kind) {
     const m=bookmarks[kind];if(!reachedMouths.includes(m)) return;
@@ -333,18 +333,6 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
       marks.push({key:'rider/'+racer.id,racer,extra,tunnel,anchor:g.anchor,stem,compact});
     }
     pinSlots=nextSlots;
-    if(range<10) {
-      measure.font='600 12px system-ui';
-      const selected=selectedRegion?.building;
-      const ordered=selected?[selected,...addresses.filter(a=>a!==selected)]:addresses;
-      for(const a of ordered) {
-        if(!town.visible(a)||!visibleAnchor(a.roof,Math.max(2,range*1.6))) continue;
-        const x=(1+pointer.x)*width/2,y=(1-pointer.y)*height/2-20,w=measure.measureText(a.name).width+16;
-        if(x<w/2+3||x>width-w/2-3||y<5||y>height-24||collides(x,y+9,w,18) ||
-          reserved.some(b=>Math.abs(x-b[0])<(w+b[2])/2+3 && Math.abs(y+9-b[1])<(18+b[3])/2+3)) continue;
-        boxes.push([x,y+9,w,18]);labels.push({key:'address/'+a.egid,name:a.name,type:'address',anchor:a.roof,offsetY:-20});
-      }
-    }
     measure.font='italic 13px Georgia';
     for(const {name,xz:[x,z],height:heightAboveGround} of landmarks) {
       if(name!==landmark && (kind==='course'||kind==='orbit'||range>35||distance>1200)) continue;

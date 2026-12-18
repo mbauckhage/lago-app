@@ -1,6 +1,7 @@
 """Exercise the built municipal survey with dummy riders, daylight test weather, and no external map service."""
 import argparse
 import base64
+import colorsys
 import functools
 import gzip
 import io
@@ -13,7 +14,7 @@ from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PIL import Image
+from PIL import Image,ImageColor
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -26,9 +27,12 @@ PROBE="""const gl=WebGL2RenderingContext.prototype,bind=gl.bindFramebuffer,link=
  const loc=gl.getUniformLocation,mat=gl.uniformMatrix4fv,uniforms=new WeakMap(),cam={};
  gl.getUniformLocation=function(p,n){const u=loc.call(this,p,n);if(u&&(n==='projectionMatrix'||n==='viewMatrix'))uniforms.set(u,n);return u};
  gl.uniformMatrix4fv=function(u,t,d){const n=uniforms.get(u);if(n&&!targets.get(this)&&this.canvas.matches?.('.viewport'))cam[n]=Array.from(d);return mat.apply(this,arguments)};
- window.inFrame=points=>{const mul=(m,p)=>[0,1,2,3].map(i=>m[i]*p[0]+m[i+4]*p[1]+m[i+8]*p[2]+m[i+12]*p[3]);
-   return points.every(p=>{const [x,y,z,w]=mul(cam.projectionMatrix,mul(cam.viewMatrix,[...p,1]));
-     return w>0&&Math.abs(z)<w&&Math.max(Math.abs(x),Math.abs(y))<.96*w})};
+ const mul=(m,p)=>[0,1,2,3].map(i=>m[i]*p[0]+m[i+4]*p[1]+m[i+8]*p[2]+m[i+12]*p[3]);
+ const project=p=>mul(cam.projectionMatrix,mul(cam.viewMatrix,[...p,1]));
+ window.inFrame=points=>points.every(p=>{const [x,y,z,w]=project(p);
+   return w>0&&Math.abs(z)<w&&Math.max(Math.abs(x),Math.abs(y))<.96*w});
+ window.roofPixel=p=>{const [x,y,,w]=project(p),c=document.querySelector('.viewport');
+   return [(1+x/w)*c.clientWidth/2,(1-y/w)*c.clientHeight/2]};
  gl.bindFramebuffer=function(t,fb){if(t===this.FRAMEBUFFER||t===this.DRAW_FRAMEBUFFER)targets.set(this,fb);return bind.apply(this,arguments)};
  gl.linkProgram=function(p){link.call(this,p);const src=this.getAttachedShaders(p).map(s=>this.getShaderSource(s)).join(' ');
    tags.set(p,src.match(/#define SHADER_NAME (RapperswilSurvey|RapperswilCreases)/)?.[1])};
@@ -52,7 +56,20 @@ def visit(page,name,touch=False):
     def activate(el):el.tap() if touch else el.click()
     activate(page.locator(".places > summary"))
     if not page.locator(".building-places").evaluate("e=>e.open"):activate(page.locator(".building-places > summary"))
-    activate(page.get_by_role("button",name=name,exact=True))
+    button=page.get_by_role("button",name=name,exact=True)
+    swatch=button.evaluate("el=>getComputedStyle(el,'::before').backgroundColor")
+    activate(button)
+    return ImageColor.getrgb(swatch)
+
+def check_roof(page,place,swatch):
+    x,y=map(round,page.evaluate("p=>roofPixel(p)",place["anchor"]))
+    image=Image.open(io.BytesIO(page.locator(".viewport").screenshot(scale="css",style=".atlas-label,.pin{visibility:hidden!important}"))).convert("RGB")
+    hue=colorsys.rgb_to_hsv(*swatch)[0]
+    matches=0
+    for r,g,b in struct.iter_unpack("BBB",image.crop((x-22,y-22,x+23,y+23)).tobytes()):
+        h,s,v=colorsys.rgb_to_hsv(r,g,b)
+        if abs((h-hue+.5)%1-.5)<.055 and s>.32 and v>=200:matches+=1
+    assert matches>18,"No brightly lit pixels matching the shortcut swatch at the surveyed roof"
 
 
 def main():
@@ -93,19 +110,21 @@ def main():
                     ctx.route("https://**/*",block_external)
                     p.goto(f"http://127.0.0.1:{server.server_port}/?view=race",wait_until="networkidle")
                     p.wait_for_selector('[data-phase="overview"]');assert not files and p.evaluate("surveyDraw.triangles===0")
+                    swatches=[]
                     for i,a in enumerate(places):
-                        visit(p,a["name"],mobile)
-                        label=p.locator(".atlas-label-address",has_text=a["name"]);label.wait_for()
+                        name=f"Gebäude {i+1}"
+                        swatches.append(visit(p,name,mobile))
                         p.wait_for_function("surveyDraw.triangles>0 && surveyDraw.edges>0")
                         p.wait_for_timeout(260);p.wait_for_load_state("networkidle")
                         assert p.evaluate("points=>inFrame(points)",shell_points(a,survey)),f"Shell clipped in the arrival view for entry {i+1}"
-                        rect=label.bounding_box();x=round(rect["x"]+rect["width"]/2);y=round(rect["y"]+20)
-                        image=Image.open(io.BytesIO(p.screenshot(scale="css",style=".atlas-label,.pin{visibility:hidden!important}"))).convert("RGB")
-                        rgb=image.crop((x-22,y-22,x+23,y+23)).tobytes()
-                        assert sum(r<.66*g and g>142 and b>g*.92 for r,g,b in zip(rgb[::3],rgb[1::3],rgb[2::3]))>18,f"No accented roof pixels at {a['name']}"
+                        check_roof(p,a,swatches[-1])
                         state=p.evaluate("surveyDraw");assert 0<state["triangles"]<=(110000 if mobile else 220000)
-                        assert p.locator(".locator svg").get_attribute("aria-description")==f"Kameraposition: {a['name']}"
+                        assert p.locator(".locator svg").get_attribute("aria-description")==f"Kameraposition: {name}"
+                        assert not p.locator(".atlas-label-address").count()
+                        markup=p.locator(".flight").inner_html()
+                        assert all(place["name"] not in markup for place in places),"Street address exposed by the map or shortcuts"
                         if args.evidence:p.screenshot(path=args.evidence/f"{'phone' if mobile else 'desktop'}-building-{i+1}.jpg",quality=90,scale="css")
+                    assert len(set(swatches[:5]))==min(5,len(places))
                     if mobile:
                         cdp=ctx.new_cdp_session(p);start=p.evaluate("frames.length")
                         for k in range(90):
@@ -117,8 +136,9 @@ def main():
                         print(f"Phone survey pinch: {1000*(len(times)-1)/(times[-1]-times[0]):.1f} actual renders/s")
                     else:
                         p.clock.set_fixed_time(now.replace(hour=22))
-                        visit(p,places[-1]["name"])
+                        visit(p,f"Gebäude {len(places)}")
                         p.wait_for_function("Number(document.querySelector('.flight').dataset.night)>.95 && surveyDraw.triangles>0")
+                        check_roof(p,places[-1],swatches[-1])
                         scene=p.locator(".viewport").screenshot(scale="css",style=".atlas-label,.pin,.tools,.race-ticker,.locator,.weather-pop{visibility:hidden!important}")
                         rgb=Image.open(io.BytesIO(scene)).convert("RGB").tobytes()
                         assert sum(r>185 and r>1.13*g and g>1.24*b for r,g,b in zip(rgb[::3],rgb[1::3],rgb[2::3]))>75,"No cartographic night lights on the surveyed blocks"

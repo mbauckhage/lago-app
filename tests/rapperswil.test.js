@@ -31,7 +31,7 @@ test('all municipal shells are neutral; the chosen register entries accent only 
     for(let i=3;i<vertices.length;i+=4) assert.ok(vertices[i]>=0&&vertices[i]<=2);
     const owners=new Uint32Array(n);
     for(const [j,{a}] of stats.entries()) {
-      const ranges=a.ranges[t.key]??[];accentSurveyVertices(vertices,ranges,true);
+      const ranges=a.ranges[t.key]??[];accentSurveyVertices(vertices,ranges,a.slot);
       for(const [start,count] of ranges) owners.fill(j+1,start,start+count);
     }
     const vertex=(out,i)=>out.fromArray(vertices,4*i).multiplyScalar(scale).add(new Vector3(...t.origin));
@@ -42,6 +42,7 @@ test('all municipal shells are neutral; the chosen register entries accent only 
       if(tag<3) continue;
       assert.equal(owners[a],owners[b]);assert.equal(owners[a],owners[c]);
       const row=stats[owners[a]-1];row.total++;row.tiles.add(t.key);
+      assert.equal(Math.floor(tag/3),row.a.slot);
       vertex(tri.a,a);vertex(tri.b,b);vertex(tri.c,c);
       for(const p of [tri.a,tri.b,tri.c]) {
         const height=(p.distanceTo(centre)-radius)*1000;
@@ -57,14 +58,14 @@ test('all municipal shells are neutral; the chosen register entries accent only 
   }
   assert.equal(digest.digest('hex').slice(0,24),overlay.revision);
   assert.equal(total,survey.triangles);assert.equal(objects,survey.objects);assert.ok(objects>=survey.registeredBuildings);
-  assert.deepEqual(places.map(a=>a.name),selection);
-  for(const {a,record,walls,roofs,total,distance,low,high,tiles} of stats) {
-    assert.equal(a.egid,catalogue.addresses[a.name]);assert.ok(walls>0&&roofs>0);assert.equal(total,record.triangles);
+  assert.equal(new Set(places.slice(0,5).map(a=>a.slot)).size,Math.min(5,places.length));
+  for(const [i,{a,record,walls,roofs,total,distance,low,high,tiles}] of stats.entries()) {
+    assert.equal(a.egid,catalogue.addresses[selection[i]]);assert.ok(walls>0&&roofs>0);assert.equal(total,record.triangles);
     assert.deepEqual([...tiles].sort(),a.tiles.toSorted());
     assert.ok(surveyedTown(...record.ll));
-    assert.ok(distance<.05,`${a.name}: label is ${distance} m from the actual roof`);
-    if(Object.values(a.ranges).flat().length===1) assert.ok(Math.abs((high-low)-a.size[2])<.09,`${a.name}: vertical scale changed`);
-    assert.ok(Math.abs(high-survey.terrain.datum-record.top)<.05,`${a.name}: wrong height datum`);
+    assert.ok(distance<.05,`${a.label}: focus is ${distance} m from the actual roof`);
+    if(Object.values(a.ranges).flat().length===1) assert.ok(Math.abs((high-low)-a.size[2])<.09,`${a.label}: vertical scale changed`);
+    assert.ok(Math.abs(high-survey.terrain.datum-record.top)<.05,`${a.label}: wrong height datum`);
   }
   assert.ok(survey.maxEdgeErrorMetres<Math.sqrt(3)/survey.quant);
 });
@@ -90,7 +91,7 @@ test('only an approved member of the standings crew receives the selected overla
   for(const [session,status] of [['',401],['pending',403],['other',403],['crew',200]]) {
     const res=await app.inject({url:'/api/race/buildings',headers:{session}});
     assert.equal(res.statusCode,status);assert.equal(res.headers['cache-control'],'private, no-store');
-    if(status===200) assert.deepEqual(surveyPlaces(res.json()).map(a=>a.name),[sample[0]]);
+    if(status===200) assert.deepEqual(surveyPlaces(res.json()).map(a=>a.egid),[catalogue.addresses[sample[0]]]);
     else assert.equal(res.json().targets,undefined);
   }
 });

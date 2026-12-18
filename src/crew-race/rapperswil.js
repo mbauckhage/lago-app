@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { accentSurveyVertices,readSurveyTile,survey } from './rapperswil-data.js';
+import { accentSurveyVertices,readSurveyTile,survey,surveyAccents } from './rapperswil-data.js';
 import { surfacePoint } from './geodesy.js';
 import { facadeLightGLSL } from './night-lights.js';
 
@@ -24,15 +24,21 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
   mat.polygonOffset=true;mat.polygonOffsetFactor=1;mat.polygonOffsetUnits=1;
   mat.onBeforeCompile=s=>{
     s.uniforms.surveyNight=night;
+    s.uniforms.surveyAccents={value:surveyAccents.map(hex=>new T.Color(hex))};
     s.vertexShader='attribute float surveyClass;varying float vSurveyClass;varying vec3 surveyKm;\n'+s.vertexShader.replace('#include <begin_vertex>',
       `#include <begin_vertex>\nvSurveyClass=surveyClass;surveyKm=position*${1/(survey.quant*1000)};`);
-    s.fragmentShader=facadeLightGLSL+'\nvarying float vSurveyClass;varying vec3 surveyKm;uniform float surveyNight;\n'+s.fragmentShader
+    s.fragmentShader=facadeLightGLSL+`\nvarying float vSurveyClass;varying vec3 surveyKm;uniform float surveyNight;uniform vec3 surveyAccents[${surveyAccents.length}];\n`+s.fragmentShader
       .replace('#include <color_fragment>',`#include <color_fragment>
-        float kind=mod(vSurveyClass,3.),roof=1.-step(.25,abs(kind-1.)),accent=step(2.5,vSurveyClass);
+        float kind=mod(vSurveyClass,3.),roof=1.-step(.25,abs(kind-1.));
+        int slot=int(floor(vSurveyClass/3.+.01));vec3 tint=vec3(0.);
         vec3 paper=mix(vec3(.74,.65,.51),vec3(.40,.19,.135),roof);
-        diffuseColor.rgb*=mix(paper,mix(vec3(.30,.81,.81),vec3(.035,.65,.75),roof),accent);`)
-      .replace('#include <opaque_fragment>',`outgoingLight+=surveyNight*vec3(.052,.031,.015)*(1.-roof)
-        +accent*vec3(.025,.43,.53)*(.27+.66*surveyNight);
+        if(slot>0) {tint=surveyAccents[slot-1];paper=mix(.56*tint+vec3(.04),.82*tint,roof);}
+        diffuseColor.rgb*=paper;`)
+      .replace('#include <opaque_fragment>',`outgoingLight+=surveyNight*vec3(.052,.031,.015)*(1.-roof);
+        if(slot>0) {
+          float rim=1.-clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.);
+          outgoingLight+=tint*(.62+.54*surveyNight+.62*rim*rim);
+        }
         if(surveyNight>.001) {
           vec3 dx=dFdx(surveyKm),dy=dFdy(surveyKm),face=cross(dx,dy),pixel=abs(dx)+abs(dy);
           bool sideZ=abs(face.x)>abs(face.z);
@@ -41,15 +47,17 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
         #include <opaque_fragment>`);
   };
   const tiles=survey.tiles.map(info=>({...info,sphere:new T.Sphere(new T.Vector3(...info.centre),info.radius),
-    url:assets[`./assets/rapperswil/${info.key}.rjb.gz`],ranges:[],wanted:false,used:0,retry:0}));
+    url:assets[`./assets/rapperswil/${info.key}.rjb.gz`],accents:[],wanted:false,used:0,retry:0}));
   function setHighlights(places) {
     for(const t of tiles) {
-      const ranges=places.flatMap(a=>a.ranges[t.key]??[]);
-      if(t.mesh && (ranges.length||t.ranges.length)) {
+      const accents=places.filter(a=>a.ranges[t.key]).map(a=>({ranges:a.ranges[t.key],slot:a.slot}));
+      if(t.mesh && (accents.length||t.accents.length)) {
         const v=t.mesh.geometry.getAttribute('surveyClass').data;
-        accentSurveyVertices(v.array,t.ranges,false);accentSurveyVertices(v.array,ranges,true);v.needsUpdate=true;
+        for(const a of t.accents) accentSurveyVertices(v.array,a.ranges,0);
+        for(const a of accents) accentSurveyVertices(v.array,a.ranges,a.slot);
+        v.needsUpdate=true;
       }
-      t.ranges=ranges;
+      t.accents=accents;
     }
     invalidate();
   }
@@ -63,7 +71,7 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
       const buffer=await tileBytes(t.url,abort.signal);
       if(dead) return;
       const {vertices,normals,indices,edges}=readSurveyTile(buffer,t);
-      accentSurveyVertices(vertices,t.ranges,true);
+      for(const a of t.accents) accentSurveyVertices(vertices,a.ranges,a.slot);
       const geometry=new T.BufferGeometry(),v=new T.InterleavedBuffer(vertices,4),n=new T.InterleavedBuffer(normals,4);
       geometry.setAttribute('position',new T.InterleavedBufferAttribute(v,3,0));
       geometry.setAttribute('surveyClass',new T.InterleavedBufferAttribute(v,1,3));
@@ -92,7 +100,7 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
       t.wanted=false;if(t.mesh) t.mesh.visible=false;
       const d=t.sphere.center.distanceTo(focus);
       if(d>area+t.radius || camera.position.distanceTo(t.sphere.center)>reach+t.radius || !frustum.intersectsSphere(t.sphere)) continue;
-      t.order=d-(selected?.tiles.includes(t.key)?30:t.ranges.length?12:0);candidates.push(t);
+      t.order=d-(selected?.tiles.includes(t.key)?30:t.accents.length?12:0);candidates.push(t);
     }
     let triangles=0;const queue=[];
     ink.opacity=.48*(1-Math.min(1,range/2))*(1-.5*night.value);
@@ -112,7 +120,6 @@ export function rapperswilBuildings(scene,night,invalidate,small) {
     status=queue.some(t=>t.retry>now)?'Gebäudedaten teilweise nicht verfügbar':queue.length?'Gebäudedaten laden …':'';
     const dirty=changed;changed=false;return dirty;
   }
-  const byKey=new Map(tiles.map(t=>[t.key,t]));
-  return {update,setHighlights,visible:target=>root.visible && target.tiles.some(key=>byKey.get(key).mesh?.visible),
+  return {update,setHighlights,
     get status(){return status;},dispose(){dead=true;abort.abort();scene.remove(root);for(const t of tiles) if(t.mesh) drop(t);mat.dispose();ink.dispose();}};
 }

@@ -2,6 +2,7 @@ import survey from './assets/rapperswil/index.json' with {type:'json'};
 import { clamp,ease } from './geodesy.js';
 
 export { survey };
+export const surveyAccents=['#24dbed','#9775ff','#38e6a3','#498fff','#ce70f6'];
 const [west,south,east,north]=survey.terrain.bounds,[fadeX,fadeY]=survey.terrain.fade;
 function insideRing(lon,lat,ring) {
   let inside=false;
@@ -42,21 +43,22 @@ export function surveyPlaces(overlay) {
   if(!Array.isArray(overlay?.targets) || (overlay.targets.length && overlay.revision!==survey.revision))
     throw new Error('Gebäudeauswahl und Vermessungsstand stimmen nicht überein.');
   const keys=new Set(survey.tiles.map(t=>t.key));
-  return overlay.targets.map(a=>{
+  return overlay.targets.map((a,i)=>{
     const tiles=Object.keys(a.ranges);
     if(!Number.isSafeInteger(a.egid)||typeof a.name!=='string'||!a.name.length||
       ![a.anchor,a.size].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite))||
       !tiles.length||!tiles.every(key=>keys.has(key)&&Array.isArray(a.ranges[key])))
       throw new Error('Ungültige Gebäudeauswahl.');
-    return {...a,tiles};
+    return {egid:a.egid,ranges:a.ranges,anchor:a.anchor,size:a.size,tiles,
+      label:`Gebäude ${i+1}`,slot:1+i%surveyAccents.length};
   });
 }
 
-export function accentSurveyVertices(vertices,ranges,accent) {
+export function accentSurveyVertices(vertices,ranges,slot) {
   for(const [start,count] of ranges) {
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||count<1||start+count>vertices.length/4)
       throw new Error('Gebäudeauswahl ausserhalb der Vermessungskachel.');
-    for(let i=4*start+3;i<4*(start+count);i+=4) vertices[i]=vertices[i]%3+(accent?3:0);
+    for(let i=4*start+3;i<4*(start+count);i+=4) vertices[i]=vertices[i]%3+slot*3;
   }
 }
 

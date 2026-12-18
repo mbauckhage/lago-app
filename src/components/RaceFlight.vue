@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import Icon from '../Icon.vue';
 import { countryRings, createRaceCourse, project } from '../crew-race/illustration.js';
 import { coursePlaces, occupiedPositions } from '../crew-race/flight-path.js';
-import { survey,surveyPlaces } from '../crew-race/rapperswil-data.js';
+import { survey,surveyAccents,surveyPlaces } from '../crew-race/rapperswil-data.js';
 
 const props = defineProps({ standings: { type: Array, required: true },routeEnd:{type:Number,required:true}, active: Boolean });
 const emit = defineEmits(['unavailable']);
@@ -197,7 +197,7 @@ defineExpose({ focus });
               <slot name="route-preview" />
               <details v-if="buildingPlaces.length" class="building-places">
                 <summary>Gebäude in Rapperswil-Jona <Icon name="next"/></summary>
-                <div><button v-for="a in buildingPlaces" :key="a.egid" type="button" @click="goBuilding($event,a.egid)">{{ a.name }}</button></div>
+                <div><button v-for="a in buildingPlaces" :key="a.egid" type="button" :style="{'--accent':surveyAccents[a.slot-1]}" @click="goBuilding($event,a.egid)">{{ a.label }}</button></div>
               </details>
               <button v-else-if="buildingError" type="button" @click="loadBuildingPlaces">Gebäudeauswahl erneut laden</button>
               <button v-for="entry in atlasPlaces" :key="entry[0]" type="button" @click="goPlace($event,entry)">{{ entry[0] }}</button>
@@ -276,7 +276,6 @@ details:not([open]) > .map-panel { display:none; }
 .atlas-label-water,.atlas-label-river { color:#c6f5f6; font:italic .77rem/1.1 Georgia,serif; }
 .atlas-label-peak,.atlas-label-pass { color:#f1e7c7; }.atlas-label-peak::before { content:'▴ '; }
 .atlas-label-site,.atlas-label-land { color:#ffe8bc; font:italic .77rem/1.1 Georgia,serif; }
-.atlas-label-address { color:#ddffff; background:#0b444fee; border-bottom:2px solid #62dfeb; }
 .atlas-label-country { background:#152b3666; letter-spacing:.10em; text-transform:uppercase; font-size:.61rem; }
 .tools { position:absolute; z-index:2; right:var(--edge); bottom:calc(4.8rem + env(safe-area-inset-bottom,0px)); display:grid; justify-items:end; gap:.38rem; }
 .tour { padding:.55rem .8rem; min-height:40px; font-size:.77rem; font-weight:650; }
@@ -288,6 +287,7 @@ details:not([open]) > .map-panel { display:none; }
 .building-places > summary { min-height:44px; padding:.3rem .5rem; display:flex; align-items:center; justify-content:space-between; color:#a0f1f3; }
 .building-places > summary svg { width:.85rem; }.building-places[open] > summary svg { transform:rotate(90deg); }
 .building-places[open] > div { display:grid; margin-left:.55rem; border-left:2px solid #54c2cb; }
+.building-places button::before { content:''; display:inline-block; width:.65rem; height:.65rem; margin-right:.55rem; border-radius:2px; background:var(--accent); }
 .tools button:hover,.tool-pop > summary:hover,.tool-pop[open] > summary,.weather-line:hover,.weather-card button:hover,.pin:hover { background:#34515b; }
 .flight :is(button,summary,a):focus-visible { outline:2px solid #ffc38c; outline-offset:-2px; }
 @media(max-width:600px), (pointer:coarse) and (max-height:520px) {
