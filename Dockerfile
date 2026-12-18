@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY index.html vite.config.js ./
+COPY shared ./shared
 COPY src ./src
 COPY public ./public
 ARG RAILWAY_ENVIRONMENT_NAME
@@ -15,5 +16,6 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
 COPY --chown=node:node server ./server
+COPY --chown=node:node shared ./shared
 USER node
 CMD ["node", "server/index.js"]

@@ -14,5 +14,6 @@ const testAppIcons = {
 
 export default defineConfig({
   plugins: [vue(), tailwindcss(), process.env.RAILWAY_ENVIRONMENT_NAME === 'test' && testAppIcons],
+  optimizeDeps: { include: ['@mapbox/vector-tile', 'pbf'] },
   server: { proxy: { '/api': 'http://127.0.0.1:3000', '/calendar': 'http://127.0.0.1:3000' } }
 });

@@ -35,18 +35,6 @@ CREATE TABLE IF NOT EXISTS group_members (
   PRIMARY KEY (group_name, member_id)
 );
 
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='group_members'::regclass AND conname='group_members_group_fk') THEN
-    INSERT INTO lago_groups (id,name) VALUES ('Lago Nostre','Lago Nostre'),('Lago Plus','Lago Plus')
-      ON CONFLICT DO NOTHING;
-    ALTER TABLE group_members DROP CONSTRAINT IF EXISTS group_members_group_name_check;
-    ALTER TABLE group_members ADD CONSTRAINT group_members_group_fk
-      FOREIGN KEY (group_name) REFERENCES lago_groups(id) ON DELETE CASCADE;
-  END IF;
-END;
-$$;
-
 CREATE TABLE IF NOT EXISTS events (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   host_id integer NOT NULL REFERENCES members,
@@ -58,6 +46,49 @@ CREATE TABLE IF NOT EXISTS events (
   groups text[] NOT NULL,
   cancelled boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Only adopt legacy references before groups become administrator-managed.
+-- Deleted managed groups can still be mentioned in old events; never recreate them on restart.
+DO $$
+DECLARE
+  legacy_id text;
+  display_name text;
+  suffix integer;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='group_members'::regclass AND conname='group_members_group_fk') THEN
+    FOR legacy_id IN
+      SELECT id FROM (SELECT group_name AS id FROM group_members UNION SELECT unnest(groups) FROM events) refs
+      WHERE id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lago_groups g WHERE g.id=refs.id)
+      ORDER BY id
+    LOOP
+      display_name := legacy_id;
+      suffix := 1;
+      WHILE EXISTS (SELECT 1 FROM lago_groups WHERE name=display_name) LOOP
+        suffix := suffix + 1;
+        display_name := legacy_id || ' (' || suffix || ')';
+      END LOOP;
+      INSERT INTO lago_groups (id,name) VALUES (legacy_id,display_name);
+    END LOOP;
+    ALTER TABLE group_members DROP CONSTRAINT IF EXISTS group_members_group_name_check;
+    ALTER TABLE group_members ADD CONSTRAINT group_members_group_fk
+      FOREIGN KEY (group_name) REFERENCES lago_groups(id) ON DELETE CASCADE;
+  END IF;
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS crew_member_homes (
+  group_id text NOT NULL,
+  member_id integer NOT NULL,
+  address_id bigint NOT NULL CHECK (address_id > 0),
+  address text NOT NULL,
+  egid bigint NOT NULL CHECK (egid > 0),
+  lon double precision NOT NULL CHECK (lon BETWEEN 5.5 AND 11),
+  lat double precision NOT NULL CHECK (lat BETWEEN 45.5 AND 48.5),
+  footprint jsonb,
+  shared boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (group_id,member_id),
+  FOREIGN KEY (group_id,member_id) REFERENCES group_members(group_name,member_id) ON DELETE CASCADE
 );
 
 ALTER TABLE events ADD COLUMN IF NOT EXISTS ends_at timestamptz CHECK (ends_at > starts_at);
@@ -139,6 +170,7 @@ DECLARE
 BEGIN
   IF TG_TABLE_NAME = 'group_members' THEN
     FOR recipient IN SELECT coalesce(NEW.member_id, OLD.member_id)
+      UNION SELECT peer.member_id FROM group_members peer WHERE peer.group_name=coalesce(NEW.group_name, OLD.group_name)
       UNION SELECT e.host_id FROM events e WHERE coalesce(NEW.group_name, OLD.group_name)=ANY(e.groups)
       UNION SELECT eh.member_id FROM event_hosts eh JOIN events e ON e.id=eh.event_id WHERE coalesce(NEW.group_name, OLD.group_name)=ANY(e.groups)
       UNION SELECT g.member_id FROM event_guests g JOIN events e ON e.id=g.event_id

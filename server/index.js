@@ -3,6 +3,8 @@ import { setupChat } from './chat.js';
 import { setupLive } from './live.js';
 import { setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
+import { setupCrews } from './crews.js';
+import { setupRaceWeather } from './race-weather.js';
 import { seedDevelopment } from './development-data.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
@@ -43,6 +45,7 @@ app.addHook('onRequest', async (req, reply) => {
   }
 });
 app.setErrorHandler((err, req, reply) => {
+  if (err.statusCode === 503 && err.expose) return reply.code(503).send({ message: err.message });
   if (err.statusCode && err.statusCode < 500) {
     let message = err.message;
     if (err.code?.startsWith('FST_ERR_')) {
@@ -91,7 +94,7 @@ async function localOwner(connection) {
 }
 
 const databaseUrl = new URL(process.env.DATABASE_URL);
-if (localDevelopment && !process.env.RAILWAY_ENVIRONMENT_NAME && process.env.LAGO_DEV_SEED !== 'false' &&
+if (localDevelopment && !process.env.RAILWAY_ENVIRONMENT_NAME && process.env.LAGO_DEV_SEED === 'true' &&
     loopbackHosts.includes(databaseUrl.hostname) && !databaseUrl.searchParams.has('host') &&
     !databaseUrl.searchParams.has('hostaddr')) {
   await seedDevelopment(db, localOwner, () => passwordRecord(token()), token);
@@ -135,6 +138,10 @@ const deliver = await setupPush(app, db, member, invalid);
 await setupLive(app, db, member, deliver);
 setupChat(app, db, member, missing, invalid);
 setupAdmin(app, db, member, error, crewEnabled);
+if (crewEnabled) {
+  setupCrews(app, db, member, error);
+  setupRaceWeather(app, member);
+}
 
 app.get('/api/me/groups', async req => {
   const user = await member(req);

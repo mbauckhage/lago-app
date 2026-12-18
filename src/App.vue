@@ -49,6 +49,7 @@ const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostna
 const notificationParams = new URLSearchParams(location.search);
 const requestedEvent = Number(notificationParams.get('event'));
 let requestedMembers = notificationParams.get('view') === 'members';
+let requestedRace = notificationParams.get('view') === 'race';
 let firstOpening = true;
 try {
   firstOpening = !sessionStorage.getItem('lago.opened');
@@ -56,7 +57,7 @@ try {
 } catch { /* Storage can be unavailable in private browsing. */ }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !reducedMotion.matches);
+const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !requestedRace && !reducedMotion.matches);
 const slowStartup = ref(false);
 const showOpening = computed(() => playingIntro.value || (!ready.value && slowStartup.value));
 let playbackTimer;
@@ -165,6 +166,130 @@ const sheetError = ref('');
 const notice = ref('');
 const dialog = ref(null);
 const content = ref(null);
+const crew = ref(null);
+const crewBack = ref(null);
+const crewGroups = ref(null);
+const selectedCrewId = ref(null);
+const crewMembers = ref(null);
+const crewMessage = ref('');
+const crewShowingMembers = ref(false);
+const crewAccount = computed(() => tab.value === 'Crew' && crewEnabled.value && me.value.approved ? me.value.id : null);
+const selectedCrew = computed(() => crewGroups.value?.find(group => group.id === selectedCrewId.value));
+const crewDetailPage = computed(() => crewAccount.value !== null && selectedCrew.value && !memberProfile.value);
+const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
+let crewListRequest = 0;
+let crewRaceRequest = 0;
+let acceptedRace = 0;
+
+function setCrew(id) {
+  acceptedRace = ++crewRaceRequest;
+  if (selectedCrewId.value !== null && tab.value === 'Crew') {
+    memberProfile.value = null;
+    profileOrigins.length = 0;
+  }
+  selectedCrewId.value = id;
+  crewShowingMembers.value = false;
+  crewMembers.value = null;
+  if (content.value) content.value.scrollTop = 0;
+}
+
+function crewUnavailable(id) {
+  if (id !== selectedCrewId.value || crewAccount.value === null) return;
+  setCrew(null);
+  crewGroups.value = crewGroups.value?.filter(group => group.id !== id);
+  crewMessage.value = 'Diese Crew ist nicht verfügbar.';
+  // An older list response must not make a denied group selectable again.
+  ++crewListRequest;
+}
+
+async function loadRace() {
+  const account = crewAccount.value;
+  const id = selectedCrewId.value;
+  if (account === null || id === null) return;
+  const request = ++crewRaceRequest;
+  const sameCrew = () => account === crewAccount.value && id === selectedCrewId.value;
+  try {
+    const rows = await api('/crews/' + encodeURIComponent(id) + '/race');
+    if (!sameCrew() || request !== crewRaceRequest) return;
+    acceptedRace = request;
+    crewMembers.value = rows;
+    if (memberProfile.value) {
+      memberProfile.value = rows.find(person => person.id === memberProfile.value.id) ?? null;
+      if (!memberProfile.value) profileOrigins.length = 0;
+    }
+  } catch (problem) {
+    if (!sameCrew() || request < acceptedRace) return;
+    // Act on a denial even if a newer refresh is still waiting for its list.
+    if ([401, 403, 404].includes(problem.status)) return crewUnavailable(id);
+    if (request !== crewRaceRequest) return;
+    crewMembers.value = null;
+    memberProfile.value = null;
+    profileOrigins.length = 0;
+    crewMessage.value = problem.message;
+  }
+}
+
+async function refreshCrews() {
+  const account = crewAccount.value;
+  if (account === null) return;
+  const request = ++crewListRequest;
+  ++crewRaceRequest;
+  try {
+    const groups = await api('/me/groups?details=1');
+    if (account !== crewAccount.value || request !== crewListRequest) return;
+    crewGroups.value = groups;
+    crewMessage.value = '';
+    if (requestedRace) {
+      requestedRace = false;
+      const target = notificationParams.get('group');
+      const id = target === null ? (groups.length === 1 ? groups[0].id : null) : target;
+      if (id !== null && groups.some(group => group.id === id)) setCrew(id);
+      else if (target !== null) crewMessage.value = 'Diese Crew ist nicht verfügbar.';
+    } else if (selectedCrewId.value !== null && !selectedCrew.value) {
+      crewUnavailable(selectedCrewId.value);
+    }
+    await loadRace();
+  } catch (problem) {
+    if (account !== crewAccount.value || request !== crewListRequest) return;
+    setCrew(null);
+    crewGroups.value = null;
+    crewMessage.value = problem.message;
+  }
+}
+
+async function selectCrew(id) {
+  if (crewAccount.value === null || (id !== null && !crewGroups.value?.some(group => group.id === id))) return;
+  const previous = selectedCrewId.value;
+  crewMessage.value = '';
+  setCrew(id);
+  const url = new URL(location.href);
+  url.searchParams.set('view', 'race');
+  url.searchParams.delete('event');
+  if (id === null) url.searchParams.delete('group');
+  else url.searchParams.set('group', id);
+  history.replaceState(history.state, '', url);
+  void loadRace();
+  await nextTick();
+  if (id !== null) crewBack.value?.$el.focus();
+  else crew.value?.focusGroup(previous);
+}
+
+watch(crewAccount, (account, previous) => {
+  ++crewListRequest;
+  setCrew(null);
+  crewGroups.value = null;
+  crewMessage.value = '';
+  if (account !== null) void refreshCrews();
+  else if (previous !== null) {
+    requestedRace = false;
+    const url = new URL(location.href);
+    if (url.searchParams.get('view') === 'race') {
+      url.searchParams.delete('view');
+      url.searchParams.delete('group');
+      history.replaceState(history.state, '', url);
+    }
+  }
+});
 const sheet = ref('');
 const eventId = ref(null);
 const draft = ref(null);
@@ -272,6 +397,7 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
   let retry;
   async function refresh() {
     clearTimeout(retry);
+    if (crewAccount.value === account) void refreshCrews();
     try {
       await updateFeed();
       if (sheet.value === 'editor' && dialog.value?.open) await updateInviteGroups();
@@ -332,6 +458,7 @@ async function loadAccount() {
   }
   if (!me.value?.approved) void updateAppBadge(0);
   if (me.value?.approved && !(requestedMembers && me.value.admin)) await updateFeed();
+  if (ready.value && requestedRace) await openNotificationTarget();
 }
 
 onMounted(async () => {
@@ -345,6 +472,10 @@ onMounted(async () => {
 });
 
 async function openNotificationTarget() {
+  if (requestedRace && me.value?.approved && crewEnabled.value) {
+    tab.value = 'Crew';
+    return;
+  }
   if (requestedMembers && me.value?.approved && me.value.admin) {
     tab.value = 'Profile';
     await nextTick();
@@ -410,7 +541,7 @@ async function promptCalendarSubscription() {
 
 watch(tab, () => {
   if (tab.value === 'Calendar') void promptCalendarSubscription();
-  if (crewEnabled.value && ['Calendar', 'Crew'].includes(tab.value) && me.value?.approved) {
+  if (crewEnabled.value && tab.value === 'Calendar' && me.value?.approved) {
     const account = me.value?.id;
     void api('/members').then(rows => {
       if (me.value?.id === account) members.value = rows;
@@ -599,6 +730,14 @@ function resetCalendar() {
           @click="showSettings(settingsPage === 'overview' ? null : 'overview')"><Icon name="prev" /></AppButton>
         <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
       </div>
+      <div v-else-if="crewDetailPage" class="app-header-content mx-auto flex w-full max-w-[960px] items-center gap-2 px-5 pb-2 max-[360px]:px-3.5">
+        <AppButton ref="crewBack" variant="icon" aria-label="Zurück zur Crew-Auswahl" @click="selectCrew(null)"><Icon name="prev" /></AppButton>
+        <h1 data-install-focus tabindex="-1" class="m-0 min-w-0 flex-1 wrap-anywhere text-[clamp(18px,5vw,25px)]">{{ selectedCrew.name }}</h1>
+        <AppButton variant="soft" :disabled="crewMembers === null" :aria-pressed="crewShowingMembers"
+          @click="crewShowingMembers = !crewShowingMembers; if (content) content.scrollTop = 0">
+          {{ crewShowingMembers ? 'Zum Rennen' : crewMembers === null ? 'Mitglieder' : crewMembers.length + (crewMembers.length === 1 ? ' Mitglied' : ' Mitglieder') }}
+        </AppButton>
+      </div>
       <div v-else class="app-header-content mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]">
         <span data-install-focus tabindex="-1" class="flex items-center gap-2 text-[25px] font-[780] tracking-[-.04em]">{{ headerTitle }}</span>
         <template v-if="me?.approved && tab === 'Profile'">
@@ -617,8 +756,8 @@ function resetCalendar() {
       </div>
     </header>
 
-    <main ref="content" class="overflow-auto overscroll-y-contain pt-[19px] pb-7">
-      <div class="mx-auto w-full px-5 max-[360px]:px-3.5" :class="[(displayedProfile || (tab === 'Chat' && chatEvent)) && 'h-full', (displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
+    <main ref="content" class="overflow-auto overscroll-y-contain" :class="{ 'pt-[19px] pb-7': !crewMapPage }">
+      <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : ['px-5 max-[360px]:px-3.5', (displayedProfile || (tab === 'Chat' && chatEvent)) && 'h-full', (crewDetailPage || displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 
@@ -702,7 +841,9 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew :members="members" :scroll-root="content" @open="showMember" />
+          <Crew ref="crew" :groups="crewGroups" :selected="selectedCrew" :members="crewMembers"
+            :viewer-id="me.id" :show-members="crewShowingMembers" :message="crewMessage" :api="api" :scroll-root="content"
+            @select="selectCrew" @open="showMember" @refresh="refreshCrews" @unavailable="crewUnavailable" />
         </template>
 
         <template v-else>
@@ -787,7 +928,7 @@ function resetCalendar() {
       </div>
     </main>
 
-    <nav v-if="me?.approved" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
+    <nav v-if="me?.approved && !crewDetailPage" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
       <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
