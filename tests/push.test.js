@@ -53,10 +53,10 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
     assert.equal((await db.query('SELECT * FROM push_subscriptions')).rowCount, 1);
     await app.inject({ method: 'DELETE', url: '/api/push', headers, payload: { endpoint: subscription.endpoint } });
     assert.equal((await db.query('SELECT * FROM push_subscriptions')).rowCount, 0);
-    await db.query("INSERT INTO lago_groups VALUES ('crew-test','Test crew')");
-    await db.query("INSERT INTO group_members VALUES ('crew-test',2)");
+    await db.query("INSERT INTO lago_groups (id,name) VALUES ('Lago Nostre','Lago Nostre'),('Lago Plus','Lago Plus') ON CONFLICT DO NOTHING");
+    await db.query("INSERT INTO group_members VALUES ('Lago Nostre',2)");
     await db.query(`INSERT INTO events (host_id,title,starts_at,place,note,people,groups)
-      VALUES (1,'Test',now(),'','',ARRAY[2],ARRAY['crew-test'])`);
+      VALUES (1,'Test',now(),'','',ARRAY[2],ARRAY['Lago Nostre'])`);
     await db.query("UPDATE events SET title='Updated'");
     await db.query('UPDATE events SET cancelled=true');
     const jobs = (await db.query('SELECT member_id,kind FROM push_jobs ORDER BY member_id,id')).rows;
@@ -73,7 +73,7 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
       [subscription.endpoint + 2, 'Termin aktualisiert: Updated', 0]
     ]);
     await db.query(`INSERT INTO events (host_id,title,starts_at,place,note,people,groups)
-      VALUES (1,'Dinner',now(),'','',ARRAY[2],ARRAY['crew-test'])`);
+      VALUES (1,'Dinner',now(),'','',ARRAY[2],ARRAY['Lago Nostre'])`);
     deliveries.length = 0;
     await deliver();
     assert.deepEqual(deliveries.sort(), [

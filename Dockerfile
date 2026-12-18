@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY index.html vite.config.js ./
+COPY scripts/race-demo.js ./scripts/
+COPY server/race-weather.js server/race-buildings.js ./server/
 COPY shared ./shared
 COPY src ./src
 COPY public ./public

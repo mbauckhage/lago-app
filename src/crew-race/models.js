@@ -19,27 +19,12 @@ function randomSource(seed) {
   return () => (seed = seed * 16807 % 2147483647) / 2147483647;
 }
 
-function hull() {
-  const outline=[[.5,0],[.22,.5],[-.5,.4],[-.5,-.4],[.22,-.5]],n=outline.length;
-  const vertices=[...outline.flatMap(([x,z])=>[x*.86,0,z*.64]),...outline.flatMap(([x,z])=>[x,1,z])],faces=[];
-  for(let i=0;i<n;i++) {
-    const j=(i+1)%n;
-    faces.push(i,i+n,j,j,i+n,j+n);
-    if(i>0&&i<n-1) faces.push(0,i,i+1,n,n+i+1,n+i);
-  }
-  const mesh=new T.BufferGeometry();
-  mesh.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
-  mesh.setIndex(faces);mesh.computeVertexNormals();
-  return mesh;
-}
-
 // Batch repeated parts by their geometry, not by building or tree.
 function workshop(cellSize = Infinity,kit=null) {
   const roof = new T.Shape();
   roof.moveTo(-.5, 0); roof.lineTo(.5, 0); roof.lineTo(0, 1); roof.closePath();
   const parts = {
     box: () => new T.BoxGeometry(1,1,1).translate(0,.5,0),
-    hull,
     roof: () => new T.ExtrudeGeometry(roof, { depth: 1, bevelEnabled: false }).translate(0,0,-.5),
     spire: () => new T.ConeGeometry(.5,1,4).rotateY(Math.PI/4).translate(0,.5,0),
     fir: () => new T.LatheGeometry([[.04,0],[.04,.17],[.48,.13],[.23,.47],[.34,.40],[.13,.77],[.22,.69],[0,1]]
@@ -94,9 +79,9 @@ export function scenery(field,network,night) {
     part('box',x,h*.72,z+w*.51,w*.19,h*.15,.025,slate);
     part('spire',x,h,z,w*1.64,top,w*1.64,color);
   }
-  const start=network.position(0),run=network.position(.0004);
-  const heading=-Math.atan2(run.z-start.z,run.x-start.x),span=.009,rise=.011,check=span/8;
-  const ground=z=>field.at(start.x+Math.sin(heading)*z,start.z+Math.cos(heading)*z);
+  const start=network.position(0),[nextX,nextZ]=network.points[1];
+  const heading=-Math.atan2(nextZ-start.z,nextX-start.x),span=.009,rise=.011,check=span/8;
+  const ground=z=>Math.max(start.y,field.at(start.x+Math.sin(heading)*z,start.z+Math.cos(heading)*z));
   const grade=Math.max(ground(-span/2),ground(span/2));
   base(start.x,grade,start.z,heading);
   for (const z of [-span/2,span/2]) {
@@ -220,7 +205,7 @@ export function worldSymbols(scene,field,course,invalidate,small,night,network) 
     for(let i=0;i<network.points.length-1 && course.progressAtIndex(i)<end;i++) {
       if(network.covered[i]||network.covered[i+1]) continue;
       const [x,z]=network.points[i],[u,v]=course.progressAtIndex(i+1)<=end?network.points[i+1]:[tip.x,tip.z];
-      const onRoad=i>=course.dockIndex&&(i<course.railStartIndex||i>=course.railEndIndex);
+      const onRoad=i<course.railStartIndex||i>=course.railEndIndex;
       if(!onRoad||course.localRoad(i)) {
         for(const dx of [-.1,.1]) for(const dz of [-.1,.1]) lane.add(cell(x+dx,z+dz));
         continue;
@@ -274,14 +259,7 @@ export function worldSymbols(scene,field,course,invalidate,small,night,network) 
   return {update,setCourse,dispose(){for(const g of cache.values()) discard(g);for(const g of kit.templates.values()) g.dispose();kit.material.dispose();kit.facade.dispose();}};
 }
 
-export function boatPosition(course,field,progress) {
-  const berth=.036/course.lengthKm,step=.012/course.lengthKm;
-  const p=Math.max(berth,Math.min(progress,course.waterEnd-berth));
-  const [x,z]=coursePosition(course,p),[ax,az]=coursePosition(course,p-step),[bx,bz]=coursePosition(course,p+step);
-  return {x,z,y:field.at(x,z),heading:-Math.atan2(bz-az,bx-ax),water:true};
-}
-
-export function vehicles(course, field, groups,road) {
+export function vehicles(course, groups,road) {
   const {base,part,finish} = workshop();
   function car(color) {
     part('box',0,.00029,0,carLength,.00066,.00188,color);
@@ -292,18 +270,6 @@ export function vehicles(course, field, groups,road) {
   for (const {progress,riders,position} of groups) {
     const {x,z,bore,y:floor}=position;
     const count=Math.min(riders.length,4);
-    if(progress<course.waterEnd) {
-      const {x,z,heading}=position.water?position:boatPosition(course,field,progress);
-      riders.slice(0,count).forEach(({color},i)=>{
-        const lane=(i-(count-1)/2)*.004,px=x+Math.sin(heading)*lane,pz=z+Math.cos(heading)*lane;
-        base(px,field.at(px,pz),pz,heading,1.5);
-        part('hull',0,-.00017,0,.005,.00066,.00172,'#eae2ca');
-        part('box',-.00033,.00049,0,.00096,.00025,.00124,color);
-        part('box',-.00060,.00074,0,.00018,.00033,.00124,color);
-        part('box',.00063,.00049,0,.00026,.00018,.00068,'#304958');
-      });
-      continue;
-    }
     if(roadLeg(course,progress)) {
       road.formation(progress,count).forEach((row,i)=>{
         const w=Math.hypot(row.sx,row.sz);

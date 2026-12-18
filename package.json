@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "demo:race": "vite --config vite.race-demo.config.js --mode race-demo",
+    "demo:race": "vite --mode race-demo --host 127.0.0.1 --port 5183 --strictPort",
     "api": "node --env-file-if-exists=.env server/index.js",
     "build": "vite build",
     "start": "node --env-file-if-exists=.env server/index.js"

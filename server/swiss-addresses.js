@@ -39,15 +39,11 @@ export async function searchSwissAddresses(query, fetchImpl=fetch) {
   if (!Array.isArray(results)) throw serviceError('Der Schweizer Adressdienst hat eine ungültige Antwort geliefert.');
   return results.flatMap(result => {
     const attrs = result?.attrs;
-    const link = attrs?.links?.find(item => item?.title === addressLayer);
-    const addressId = Number(link?.href?.match(/\/(\d+)$/)?.[1]);
-    const egid = Number(attrs?.featureId?.match(/^(\d+)_/)?.[1]);
+    const link = (attrs?.links ?? result?.links)?.find(item => item?.title === addressLayer);
+    const addressId = Number(link?.href?.match(/\/(\d+)\/?(?:[?#].*)?$/)?.[1]);
     const label = cleanLabel(attrs?.label);
-    const lat = Number(attrs?.lat), lon = Number(attrs?.lon);
-    if (attrs?.origin !== 'address' || !Number.isSafeInteger(addressId) || addressId<1 ||
-      !Number.isSafeInteger(egid) || egid<1 || !label || !Number.isFinite(lat) || !Number.isFinite(lon) ||
-      lat<45.5 || lat>48.5 || lon<5.5 || lon>11) return [];
-    return [{ addressId, egid, label, lat, lon }];
+    if (attrs?.origin !== 'address' || !Number.isSafeInteger(addressId) || addressId < 1 || !label) return [];
+    return [{ addressId, label }];
   });
 }
 

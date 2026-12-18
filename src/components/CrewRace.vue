@@ -12,7 +12,7 @@ const props = defineProps({
   viewerId: Number,
   showMembers: Boolean
 });
-const emit = defineEmits(['season-change', 'access-denied']);
+const emit = defineEmits(['season-change']);
 const today = () => DateTime.now().setZone('Europe/Zurich');
 const date = ref(today());
 const tunnelDemo = import.meta.env.DEV && import.meta.env.MODE === 'race-demo' && new URLSearchParams(location.search).get('demo') === 'tunnels';
@@ -49,9 +49,12 @@ const standings = computed(() => {
 
 const tickerDuration = computed(() => 12 + standings.value.length * 3);
 
-const development=import.meta.env.DEV,fullPreview=ref(false),trainPreviewAvailable=ref(false);
+const diagnostics = import.meta.env.DEV && import.meta.env.MODE === 'race-demo'
+  && new URLSearchParams(location.search).get('diagnostics') === '1';
+const developmentTrainPreview = import.meta.env.DEV;
+const fullPreview=ref(false),trainPreviewAvailable=ref(false);
 const RaceRoutePreview=import.meta.env.DEV?defineAsyncComponent(()=>import('./RaceRoutePreview.vue')):null;
-const routeEnd=computed(()=>development && fullPreview.value ? 1 : (standings.value[0]?.progress??0));
+const routeEnd=computed(()=>diagnostics && fullPreview.value ? 1 : (standings.value[0]?.progress??0));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const center = { x: 800, y: 500 };
 let zoom = 1, width = 0, height = 0;
@@ -149,7 +152,7 @@ function refreshDate() {
 }
 function prepareIllustration(element) {
   map?.dispose();
-  map=createRaceMap(element,routeEnd.value);
+  map=createRaceMap(element, routeEnd.value);
   trainPreviewAvailable.value=Boolean(map.vereina && map.vereina.end<=routeEnd.value);
   if(!trainPreviewAvailable.value) vereinaPreviewStart=undefined;
 }
@@ -158,7 +161,13 @@ watch(routeEnd,()=>{
 });
 watch(canvas, element => {
   observer?.disconnect();
-  if (!element) return;
+  if (!element) {
+    cancelAnimationFrame(frame);
+    frame = undefined;
+    map?.dispose();
+    map = undefined;
+    return;
+  }
   prepareIllustration(element);
   observer = new ResizeObserver(resize);
   observer.observe(element);
@@ -280,10 +289,8 @@ function showRacer(id) {
 <template>
   <section aria-label="Tour de Suisse" class="flex min-h-0 flex-1 flex-col">
     <div v-show="!showMembers" class="relative flex-1 overflow-hidden bg-surface">
-      <RaceFlight v-if="useFlight" ref="flight" :group-id="groupId" :active="!showMembers && !sheetOpen" :standings="standings" :route-end="routeEnd"
-        @unavailable="fallback = true" @access-denied="emit('access-denied', $event)">
-        <template #route-preview><RaceRoutePreview v-if="development" v-model="fullPreview" /></template>
-      </RaceFlight>
+      <RaceFlight v-if="useFlight" :group-id="groupId" ref="flight" :active="!showMembers && !sheetOpen" :standings="standings" :route-end="routeEnd"
+        @unavailable="fallback = true" />
       <canvas v-else ref="canvas" tabindex="0" aria-label="Rennkarte mit Fahrerpositionen. Pfeiltasten zum Verschieben. Plus und Minus zum Zoomen."
         class="absolute inset-0 block size-full touch-none cursor-grab active:cursor-grabbing"
         @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
@@ -291,12 +298,11 @@ function showRacer(id) {
         @wheel.prevent="zoomBy(Math.exp(-$event.deltaY * 0.0018))" @keydown="onKey" />
       <div v-if="fallback" class="absolute start-4 bottom-20 flex max-w-[85%] flex-wrap items-center gap-x-3 rounded bg-panel px-3 text-xs">
         <span role="status">3D nicht verfügbar · Illustrierte Rennkarte</span>
-        <button type="button" class="inline-flex min-h-11 items-center font-semibold underline" @click="fallback = false">3D erneut laden</button>
-        <small>BFS / GEOSTAT · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap-Mitwirkende</a></small>
+        <button type="button" @click="fallback = false" class="inline-flex min-h-11 items-center font-semibold underline">3D erneut laden</button>
       </div>
-      <div v-if="!useFlight && development" class="race-preview">
-        <RaceRoutePreview v-model="fullPreview" />
-        <button v-if="trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
+      <div v-if="diagnostics || (developmentTrainPreview && !useFlight && trainPreviewAvailable)" class="race-preview" :class="{ 'race-preview-3d': useFlight }">
+        <RaceRoutePreview v-if="diagnostics" v-model="fullPreview" />
+        <button v-if="!useFlight && trainPreviewAvailable" type="button" class="min-h-11" @click="showVereina">Autozug zeigen</button>
       </div>
       <button type="button" class="race-ticker"
         aria-label="Crew Points" aria-haspopup="dialog" aria-controls="race-standings"
@@ -370,6 +376,8 @@ function showRacer(id) {
   font-size: 0.8125rem;
   font-weight: 700;
 }
+
+.race-preview-3d { inset-inline: 1rem auto; z-index: 2; }
 
 .race-ticker {
   --race-ticker-radius: 0.375rem;

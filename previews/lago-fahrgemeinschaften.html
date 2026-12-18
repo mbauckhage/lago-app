@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lago · Fahrgemeinschaften</title>
+<style>
+:root{color-scheme:dark;--bg:#122936;--surface:#233f50;--panel:#2d4c5e;--control:#395766;--line:#547180;--ink:#f2f7f3;--muted:#c4d7df;--brand:#f29b85;--mint:#a8dbc6;font:15px/1.4 system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button{cursor:pointer;color:inherit;border:1px solid transparent;border-radius:12px;background:var(--control);padding:10px 14px;min-height:44px;font-weight:650}button:hover{filter:brightness(1.13)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:3px}button:disabled{cursor:default;color:var(--muted);opacity:.7;filter:none}button[aria-pressed=true],.primary{background:var(--brand);color:#35241f}.quiet{background:transparent;border-color:var(--line)}.danger{color:#ffc0b2}.icon{width:20px;height:20px;vertical-align:middle;flex:none}svg{stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+header{max-width:1120px;margin:auto;padding:28px 24px 16px}.brand{font-weight:900;letter-spacing:-.06em;font-size:27px;color:var(--brand)}.head{display:flex;gap:12px;justify-content:space-between;align-items:end;flex-wrap:wrap}h1{font-size:clamp(28px,5vw,49px);letter-spacing:-.055em;line-height:1.06;margin:6px 0 4px}h2,h3,p{margin:0}small,.muted{color:var(--muted)}.toolbar{display:flex;gap:6px;flex-wrap:wrap}.options{margin-top:20px}.options button{flex:1 0 auto}.bench{border-top:1px solid #35505f;padding:24px 12px 32px;background:radial-gradient(ellipse at top,#244656,transparent 70%)}
+.screen{max-width:1000px;margin:auto;border:1px solid var(--line);border-radius:24px;overflow:hidden;background:var(--surface);box-shadow:0 18px 65px #0a1e29a0}.screen.mobile{max-width:390px}.appbar{display:flex;align-items:center;justify-content:space-between;padding:13px 20px;border-bottom:1px solid #54718060}.event{padding:20px;display:flex;justify-content:space-between;align-items:center;gap:10px}.event h2{font-size:clamp(19px,3vw,29px);letter-spacing:-.035em}.attending{color:var(--mint);white-space:nowrap;font-size:13px}.content{margin:0 16px 16px;padding:14px;border-radius:18px;background:var(--panel)}.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.title{display:flex;align-items:center;gap:8px;font-weight:750}.title .icon{color:var(--brand)}.pickup{display:flex;align-items:center;gap:6px;color:var(--muted);padding:8px 0 13px;font-size:13px}.spread{display:grid;gap:8px}.cards{grid-template-columns:repeat(3,minmax(0,1fr))}.card,.choice,.own{background:var(--surface);border:1px solid #54718090;border-radius:13px;padding:11px;min-width:0}.card .primary,.card button:disabled{width:100%;margin-top:10px}.choice .row{flex-wrap:nowrap}.person{display:flex;gap:9px;align-items:center;min-width:0}.avatar{display:grid;place-items:center;min-width:36px;height:36px;border-radius:50%;background:#41667a;color:#e3f4ff;font-weight:800}.person strong,.person small{display:block;overflow-wrap:anywhere}.person small{font-size:12px}.badge{color:var(--mint);font-size:13px;white-space:nowrap}.full{color:var(--muted)}.own{background:#294e50;border-color:#75b8a87a;color:#d8f5e9;margin-bottom:10px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.bottom{margin-top:12px}.heroActions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.heroActions button{min-height:88px;text-align:left;padding:12px;display:grid;align-content:center;gap:6px}.heroActions .icon{width:24px;height:24px}.timeboard{margin-left:10px;border-left:1px solid #82a0ad;padding-left:16px}.departure{position:relative;display:grid;grid-template-columns:64px 1fr;align-items:center;gap:4px}.departure::before{content:'';position:absolute;left:-21px;width:9px;height:9px;border-radius:50%;background:var(--brand)}.departure time{font-weight:800;font-variant-numeric:tabular-nums}.departure .choice small{display:none}.vehicle{border:1px solid #7a9baa;border-radius:30px 30px 21px 21px;max-width:235px;padding:12px 9px;margin:14px auto 0;background:#294c61}.seatrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:4px}.seatrow:first-child{grid-template-columns:1fr 1fr;margin-top:0}.seat{display:grid;place-items:center;text-align:center;overflow-wrap:anywhere;min-height:44px;border-radius:8px;background:#3d5d6e;color:var(--ink);font-size:12px;padding:3px}.seat.driver{background:#376775}.seat.free{border:1px dashed var(--brand);background:#352f32;color:#ffd8ce}.seat.closed{background:transparent;color:#9bb4c1}.empty{padding:12px;color:var(--muted)}.context{background:var(--surface);border:1px solid var(--line);padding:0 12px;border-radius:12px}.context summary{padding:12px 0;cursor:pointer;color:var(--muted);font-weight:650}.context p{padding-bottom:10px}
+dialog{border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--ink);padding:18px;width:min(510px,calc(100% - 24px));max-height:85dvh;box-shadow:0 12px 70px #071822ad}dialog::backdrop{background:#0a1c27b8}dialog h3{font-size:22px}dialog .spread{margin-top:12px}dialog label{display:grid;gap:5px}input,select{min-width:0;width:100%;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:9px;min-height:44px;padding:8px}input[type=time]{color:#f4f4f4;-webkit-text-fill-color:currentColor}dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}dialog.sheet{position:fixed;inset:auto 0 0;margin:0 auto;border-radius:20px 20px 0 0;padding-bottom:24px;width:min(390px,100%)}.mobile .cards{grid-template-columns:1fr}.mobile .choice button{padding-inline:9px}.mobile .event{padding:15px}.mobile .content{margin:0 10px 12px;padding:11px}.mobile .departure{grid-template-columns:46px 1fr}
+@media(max-width:600px){header{padding:16px 12px 12px}.options button{flex-grow:0}.bench{padding-top:14px}.cards{grid-template-columns:1fr}.event{padding:14px}.content{margin:0 9px 12px;padding:10px}.departure{grid-template-columns:46px 1fr}.choice button{padding-inline:8px}}
+
+.lanes{display:grid;gap:16px}.lane h3{margin:0 0 8px}.lane{min-width:0}.lanes.split{grid-template-columns:1fr 1fr}.mobile .lanes.split{grid-template-columns:1fr}.stop{display:flex;gap:8px;align-items:baseline;padding:5px 0}.stop time{min-width:43px;color:#f4f4f4;font-variant-numeric:tabular-nums}.route{margin:8px 0 0;padding:0 0 0 10px;border-left:2px solid var(--line);list-style:none}.rolebar{margin-top:10px}.choice small{display:block}.tabs{margin-bottom:12px}.tabs button{flex:1}.selected{border-color:var(--brand)}.feed .lane+.lane{border-top:1px solid var(--line);padding-top:14px}.subtitle{margin:4px 0 16px;color:var(--muted)}.overview{margin-bottom:14px}.state{display:grid;gap:6px}.card h4{margin:0}.stack{display:grid;gap:6px}.divide{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}.request-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}.feedback{min-height:1.4em;color:var(--mint);margin-top:8px}
+@media(max-width:640px){.lanes.split{grid-template-columns:1fr}}
+</style>
+<header>
+<div class="head"><div><div class="brand">Lago</div><h1>Fahrgemeinschaften</h1></div><div class="toolbar" aria-label="Vorschaugrösse"><button class="quiet" data-size="desktop" aria-pressed="true">Desktop</button><button class="quiet" data-size="mobile" aria-pressed="false">Mobile</button></div></div>
+<nav class="toolbar options" aria-label="Designvarianten"></nav>
+</header>
+<main class="bench">
+<section class="screen" aria-label="Lago-Vorschau">
+<div class="appbar"><strong>Termine</strong><button class="quiet" data-action="reset">Demo zurücksetzen</button></div>
+<div class="event"><div><small>Sa, 5. Dez. · 11:00</small><h2>Brunch am See</h2></div><span class="attending">✓ Dabei</span></div>
+<div class="content" id="carpool"></div>
+</section>
+</main>
+<dialog aria-labelledby="dialog-title"></dialog>
+<script>
+const designs = ['Nach Rolle','Fahrtbörse','Streckenplan'];
+const people = {me:'Du',lea:'Lea',dino:'Dino',mia:'Mia',noah:'Noah',nina:'Nina',anna:'Anna',jan:'Jan'};
+const initial = {
+  cars:{
+    lea:{seats:4,stops:[
+      {id:'mia',place:'Bahnhof Rapperswil',time:'09:40'},
+      {id:'noah',place:'Jona, Zentrum',time:'09:55'}
+    ]},
+    dino:{seats:3,stops:[{id:'nina',place:'Bahnhof Uznach',time:'09:45'}]}
+  },
+  requests:{
+    anna:{driver:'',place:'Bahnhof Schmerikon'},
+    jan:{driver:'lea',place:''}
+  }
+};
+const nav = document.querySelector('nav');
+const screen = document.querySelector('.screen');
+const panel = document.querySelector('#carpool');
+const dialog = document.querySelector('dialog');
+const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const button = (label,action,style='',id='') => '<button type="button" class="'+style+'" data-action="'+action+'" data-id="'+id+'">'+label+'</button>';
+let data = structuredClone(initial);
+let design = 0;
+let viewer = 'me';
+let mode = '';
+let activePlan = '';
+let feedback = '';
+const cars = () => Object.entries(data.cars);
+const requests = () => Object.entries(data.requests);
+const ownCar = () => data.cars[viewer];
+const assignment = id => cars().find(([,car])=>car.stops.some(stop=>stop.id===id));
+const free = car => car.seats-car.stops.length;
+const display = id => id===viewer?'Du':people[id];
+const requestLabel = req => req.place ? escape(req.place) : 'Abholort offen';
+const planLabel = stop => [stop.time,escape(stop.place)].filter(Boolean).join(' · ') || 'Abholung offen';
+const formButton = label => '<button class="primary" type="submit">'+label+'</button>';
+const roleIcon = path => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+path+'</svg>';
+const roleIcons = {
+  ride: roleIcon('<path d="M6 4v8a4 4 0 0 0 4 4h9v4M9 4v7a2 2 0 0 0 2 2h8M8 16l-2 4"/>'),
+  car: roleIcon('<path d="m5 10 2-5h10l2 5M3 16v-4l2-2h14l2 2v4H3Zm2 0v3m14-3v3M7 13h1m8 0h1"/>')
+};
+function render() {
+  nav.innerHTML = designs.map((name,i)=>'<button data-design="'+i+'" aria-pressed="'+(i===design)+'">'+name+'</button>').join('');
+  const drive = ownCar();
+  const match = assignment(viewer);
+  const req = data.requests[viewer];
+  let status = '';
+  if (drive) status = '<div class="own state"><div class="row"><strong>Du fährst</strong><small>'+free(drive)+' frei</small></div><div class="actions">'+button('Plätze ändern','offer','quiet')+button('Auto zurückziehen','withdraw','quiet danger')+'</div></div>';
+  else if (match) {
+    const [driver,car]=match;
+    status = '<div class="own state"><strong>Du fährst mit '+people[driver]+'</strong><span>'+planLabel(car.stops.find(stop=>stop.id===viewer))+'</span><div>'+button('Platz freigeben','leave','quiet')+'</div></div>';
+  } else if (req) status = '<div class="own state"><strong>Du suchst einen Platz</strong><span>'+requestLabel(req)+(req.driver?' · Wunsch: '+people[req.driver]:'')+'</span><div class="actions">'+button('Bearbeiten','request','quiet',req.driver)+button('Zurückziehen','leave','quiet danger')+'</div></div>';
+  const rideAction = !drive && !match && !req ? button('Mitfahrt suchen','request','primary') : '';
+  const driveAction = !drive ? button('Auto anbieten','offer',mode==='drive'?'primary':'quiet') : '';
+  const driverLane = '<section class="lane"><h3>Wer fährt?</h3><div class="spread">'+cars().map(([id,car])=>driverCard(id,car)).join('')+'</div></section>';
+  const requestLane = '<section class="lane"><h3>Wer braucht einen Platz?</h3><div class="spread">'+(requests().map(([id,r])=>requestCard(id,r)).join('') || '<p class="empty">Alle haben einen Platz.</p>')+'</div></section>';
+  const roleStart = '<div class="heroActions">'+
+    button(roleIcons.ride+'Mitfahren','start-ride','primary')+
+    button(roleIcons.car+(drive?'Mein Auto':'Auto anbieten'),drive?'start-drive':'offer',drive?'quiet':'primary')+'</div>';
+  const back = button('‹ Zur Auswahl','role-home','quiet');
+  const plannedCars = cars().filter(([,car])=>car.stops.length);
+  const plannedRides = plannedCars.length
+    ? '<section class="lane bottom"><h3>Geplante Fahrten</h3><div class="spread">'+plannedCars.map(([id,car])=>driverCard(id,car,false)).join('')+'</div></section>'
+    : '';
+  const roleFlow = !mode ? roleStart+plannedRides :
+    '<div class="overview">'+back+'</div>'+status+
+    (mode==='ride'
+      ? (rideAction?'<div class="overview">'+rideAction+'</div>':'')+driverLane
+      : requestLane+(drive?'<div class="bottom">'+driverCard(viewer,drive)+'</div>':''));
+  const board = design===0 ? roleFlow :
+    status+'<div class="actions overview">'+rideAction+driveAction+'</div>'+
+    (design===1 ? '<div class="lanes split">'+driverLane+requestLane+'</div>'
+      : '<div class="lanes feed">'+timeline()+driverLane+requestLane+'</div>');
+  panel.innerHTML = '<div class="row overview"><h3>Fahrgemeinschaften</h3><label>Demo als <select id="viewer" style="width:auto"><option value="me" '+(viewer==='me'?'selected':'')+'>Du</option><option value="lea" '+(viewer==='lea'?'selected':'')+'>Lea · Fahrerin</option></select></label></div>'+board+'<p class="feedback" role="status">'+escape(feedback)+'</p>';
+}
+function timeline() {
+  const stops = cars().flatMap(([driver,car])=>car.stops.map(stop=>({...stop,driver})))
+    .sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));
+  return '<section class="lane"><h3>Nächste Abholungen</h3><ol class="route">'+stops.map(stop=>
+    '<li class="stop"><time>'+(stop.time||'–')+'</time><div><strong>'+display(stop.id)+'</strong><small> · '+(stop.place?escape(stop.place):'Abholort offen')+' · '+people[stop.driver]+'</small></div></li>'
+  ).join('')+'</ol></section>';
+}
+function stopMarkup(stop,isOwn) {
+  return '<li class="stop">'+(stop.time?'<time>'+stop.time+'</time>':'')+'<div><strong>'+display(stop.id)+'</strong><small> · '+(stop.place?escape(stop.place):'Abholort offen')+'</small>'+
+    (isOwn?'<div>'+button('Stopp ändern','stop','quiet',stop.id)+'</div>':'')+'</div></li>';
+}
+function driverCard(id,car,interactive=true) {
+  const isOwn = interactive && id===viewer;
+  const stops = car.stops.slice().sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));
+  return '<article class="card"><div class="row"><div class="person"><span class="avatar" aria-hidden="true">'+display(id)[0]+'</span><h4>'+display(id)+'</h4></div><small class="badge">'+(free(car)?free(car)+' frei':'Voll')+'</small></div>'+
+    (stops.length?'<ul class="route">'+stops.map(stop=>stopMarkup(stop,isOwn)).join('')+'</ul>':'<p class="pickup">Noch keine Stopps</p>')+
+    (interactive && !ownCar() && !assignment(viewer) && free(car)?'<div class="actions">'+button('Bei '+people[id]+' anfragen','request','quiet',id)+'</div>':'')+
+    (isOwn && free(car)?'<div class="actions">'+button('+ Stopp planen','add-stop','quiet')+'</div>':'')+'</article>';
+}
+function requestCard(id,request) {
+  const canTake = id!==viewer && ownCar() && free(ownCar()) && (!request.driver || request.driver===viewer);
+  return '<article class="choice"><div class="request-head"><div><strong>'+display(id)+'</strong><small>'+requestLabel(request)+(request.driver?' · Wunsch: '+people[request.driver]:'')+'</small></div>'+
+    (canTake?button('Mitnehmen','take','primary',id):'')+'</div></article>';
+}
+function openDialog(title,body) {
+  dialog.classList.toggle('sheet',screen.classList.contains('mobile') || innerWidth<=600);
+  dialog.innerHTML = '<div class="row"><h3 id="dialog-title">'+title+'</h3>'+button('Schliessen','close','quiet')+'</div>'+body;
+  if (!dialog.open) dialog.showModal();
+}
+function requestForm(driver) {
+  const req = data.requests[viewer] || {};
+  const place = req.place || '';
+  openDialog('Mitfahrt suchen','<form class="spread" data-form="request"><label>Mit wem?<select name="driver"><option value="">Egal mit wem</option>'+cars().filter(([id])=>id!==viewer).map(([id])=>'<option value="'+id+'" '+(driver===id?'selected':'')+'>'+people[id]+'</option>').join('')+'</select></label><label>Abholung<select id="pickup-choice"><option value="open">Fahrer schlägt Ort vor</option><option value="place" '+(place?'selected':'')+'>Wunschort angeben</option></select></label><label id="wanted-place" '+(place?'':'hidden style="display:none"')+'>Wunschort<input name="place" '+(place?'required':'disabled')+' maxlength="100" value="'+escape(place)+'" placeholder="z. B. Bahnhof Jona"></label>'+formButton('Mitfahrt anfragen')+'</form>');
+}
+function offerForm() {
+  const car = ownCar();
+  openDialog(car?'Plätze ändern':'Auto anbieten','<form class="spread" data-form="offer"><label>Mitfahrplätze<select name="seats">'+[1,2,3,4].map(n=>'<option '+(n===(car?.seats||4)?'selected':'')+(n<(car?.stops.length||0)?' disabled':'')+'>'+n+'</option>').join('')+'</select></label>'+
+    (!car?'<label>Abholplan<select name="plan"><option value="later">Plane ich später</option><option value="now">Stopps jetzt planen</option></select></label>':'')+formButton(car?'Speichern':'Auto anbieten')+'</form>');
+}
+function stopForm(id,kind) {
+  activePlan=id;
+  const stop = ownCar().stops.find(item=>item.id===id);
+  const req = data.requests[id];
+  const pickable = Object.keys(people).filter(person=>person!==viewer && !data.cars[person] && !assignment(person) && (!data.requests[person]?.driver || data.requests[person].driver===viewer));
+  if (!id && !pickable.length) {openDialog('Stopp planen','<p class="pickup">Gerade ist niemand für eine Mitfahrt verfügbar.</p>');return;}
+  const who = id?'<strong>'+people[id]+'</strong>':'<label>Person<select name="person" required><option value="">Auswählen</option>'+pickable.map(person=>'<option value="'+person+'">'+people[person]+'</option>').join('')+'</select></label>';
+  openDialog(kind==='edit'?'Stopp ändern':kind==='take'?'Mitnehmen':'Stopp planen','<form class="spread" data-form="stop">'+who+'<label>Abholort'+(kind==='take'?' <small>optional</small>':'')+'<input name="place" maxlength="100" '+(kind==='take'?'':'required')+' value="'+escape(stop?.place ?? req?.place ?? '')+'" placeholder="z. B. Bahnhof Rapperswil"></label><label>Abholzeit <small>optional</small><input type="time" name="time" value="'+(stop?.time||'')+'"></label>'+formButton(kind==='take'?'Platz zusagen':'Stopp speichern')+'</form>');
+}
+function done(message='') { if(dialog.open)dialog.close(); feedback=message; render(); }
+document.addEventListener('click',event=>{
+  const target=event.target.closest('button');
+  if(!target)return;
+  const {action,id,size,design:nextDesign}=target.dataset;
+  if(size){
+    screen.classList.toggle('mobile',size==='mobile');
+    document.querySelectorAll('[data-size]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn===target)));
+  }
+  if(nextDesign!==undefined){design=Number(nextDesign);feedback='';render();nav.children[design].focus();}
+  if(action==='start-ride' || action==='start-drive' || action==='role-home'){
+    mode=action==='start-ride'?'ride':action==='start-drive'?'drive':'';
+    feedback='';render();
+    panel.querySelector(mode?'[data-action=role-home]':'[data-action=start-ride]').focus();
+    if(action==='start-ride' && !ownCar() && !assignment(viewer)){
+      requestForm(data.requests[viewer]?.driver || '');
+    }
+  }
+  if(action==='reset'){data=structuredClone(initial);viewer='me';mode='';done('Demo zurückgesetzt.');}
+  if(action==='close')dialog.close();
+  if(action==='request')requestForm(id);
+  if(action==='offer')offerForm();
+  if(action==='take')stopForm(id,'take');
+  if(action==='add-stop')stopForm('','add');
+  if(action==='stop')stopForm(id,'edit');
+  if(action==='leave'){
+    const match=assignment(viewer);
+    if(match)match[1].stops=match[1].stops.filter(stop=>stop.id!==viewer);
+    delete data.requests[viewer];done(match?'Platz freigegeben.':'');
+  }
+  if(action==='withdraw')openDialog('Auto zurückziehen?','<div class="spread">'+(ownCar().stops.length?'<p>Die Mitfahrenden suchen danach wieder einen Platz.</p>':'')+button('Auto zurückziehen','confirm-withdraw','primary')+'</div>');
+  if(action==='confirm-withdraw'){
+    for(const stop of ownCar().stops)data.requests[stop.id]={driver:'',place:stop.place};
+    delete data.cars[viewer];
+    for(const [,request] of requests())if(request.driver===viewer)request.driver='';
+    mode='';done();
+  }
+});
+document.addEventListener('change',event=>{
+  if(event.target.id==='viewer'){
+    viewer=event.target.value;mode='';feedback='';render();panel.querySelector('#viewer').focus();
+  }
+  if(event.target.id==='pickup-choice'){
+    const label=dialog.querySelector('#wanted-place');
+    const input=label.querySelector('input');
+    const show=event.target.value==='place';
+    label.style.display=show?'grid':'none';label.hidden=!show;input.disabled=!show;input.required=show;
+    if(show)input.focus();
+  }
+  if(event.target.name==='person'){
+    dialog.querySelector('[name=place]').value=data.requests[event.target.value]?.place||'';
+  }
+});
+dialog.addEventListener('submit',event=>{
+  event.preventDefault();
+  const form=event.target;
+  const values=new FormData(form);
+  const place=String(values.get('place')||'').trim();
+  if(form.dataset.form==='request'){
+    if(values.has('place') && !place)return;
+    data.requests[viewer]={driver:values.get('driver'),place};done();
+  }
+  if(form.dataset.form==='offer'){
+    const car=ownCar() || {stops:[]};
+    const match=assignment(viewer);
+    if(match)match[1].stops=match[1].stops.filter(stop=>stop.id!==viewer);
+    delete data.requests[viewer];
+    data.cars[viewer]={...car,seats:Number(values.get('seats'))};mode='drive';done('Auto angeboten.');
+    if(values.get('plan')==='now')stopForm('','add');
+  }
+  if(form.dataset.form==='stop'){
+    const id=activePlan||values.get('person');
+    const car=ownCar();
+    const existing=car.stops.find(stop=>stop.id===id);
+    const stop={id,place,time:values.get('time')};
+    if(existing)Object.assign(existing,stop);
+    else if(free(car) && !assignment(id) && !data.cars[id])car.stops.push(stop);
+    delete data.requests[id];done(existing?'Stopp gespeichert.':people[id]+' fährt mit.');
+  }
+});
+render();
+</script>

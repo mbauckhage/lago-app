@@ -2,7 +2,7 @@ import {clamp,ease,mix} from './geodesy.js';
 
 // Model dimensions are kilometres. Only the rendered cars use the display scale.
 export const kerb=.00018,carLength=.0047,carWidth=.002,carHeight=.0016,carScale=2;
-export const roadLeg=(course,p)=>p>=course.waterEnd&&(p<course.railStart||p>course.railEnd);
+export const roadLeg=(course,p)=>p<course.railStart||p>course.railEnd;
 const roadClasses={motorway:14,trunk:9,primary:7,secondary:6.5,tertiary:6,residential:5.5,living_street:4.5};
 export function mappedStreetMetres({width,lanes,class:kind}) {
   const tagged=typeof width==='number'?width:typeof width==='string'&&/^\d+(?:\.\d+)?\s*m?$/.test(width.trim())?parseFloat(width):NaN;
@@ -12,9 +12,9 @@ export function mappedStreetMetres({width,lanes,class:kind}) {
 
 export function raceRoad(course,field,network) {
   const scale=course.lengthKm, crossing=course.seedamm, rows=[], segments=[];
-  const bridgeStart=course.progressAtIndex(crossing.spans[0][0]),bridgeEnd=course.progressAtIndex(crossing.last);
+  const bridgeEnd=course.progressAtIndex(crossing.last);
   function halfWidth(p) {
-    const bridge=1-ease(clamp(Math.max(bridgeStart-p,p-bridgeEnd,0)*scale/.14,0,1));
+    const bridge=1-ease(clamp(Math.min(p-bridgeEnd,1-p)*scale/.14,0,1));
     return mix(mix(.003,.00325,course.regionalRoadWeight(p)),.0035,bridge);
   }
   function surface(x,z,sx,sz,deck) {
@@ -67,7 +67,7 @@ export function raceRoad(course,field,network) {
   }
   function formation(progress,count) {
     const bore=network.at(progress);
-    const start=bore?.start??network.spans.findLast(b=>b.end<=progress)?.end??course.waterEnd;
+    const start=bore?.start??network.spans.findLast(b=>b.end<=progress)?.end??0;
     const end=bore?.end??network.spans.find(b=>b.start>=progress)?.start??1;
     const l=carLength*carScale/2+.00003,w=carWidth*carScale/2+.00003;
     const spacing=(2*l+.0026)/scale,reach=(l+.005)/scale;
@@ -108,7 +108,7 @@ export function raceRoad(course,field,network) {
     }
     const behind=pack(progress-spacing/2,progress,-1);
     if(behind.length===count) return behind;
-    // At the dock or a portal there may be less than a car length behind the score.
+    // At the start line or a portal there may be less than a car length behind the score.
     return pack(start+spacing/2,end,1).reverse();
   }
   return {halfWidth,row,sample,section,formation};

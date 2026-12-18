@@ -1,6 +1,8 @@
 <script setup>
+import vHorizontalSwipe from './horizontal-swipe.js';
 import { memberColor } from './member-color.js';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { calendarMonth, overviewEvents } from './overview-events.js';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { readPhoto } from './photos.js';
 import openingGif from './assets/lago-opening.gif';
@@ -11,6 +13,7 @@ import ImageSelector from './components/ImageSelector.vue';
 import ProfilePhoto from './components/ProfilePhoto.vue';
 import AdminSettings from './components/AdminSettings.vue';
 import InstallApp from './components/InstallApp.vue';
+import WhatsNew from './components/WhatsNew.vue';
 import InstallSettings from './components/InstallSettings.vue';
 import SettingsRow from './components/SettingsRow.vue';
 import PushSettings from './components/PushSettings.vue';
@@ -19,11 +22,16 @@ import AppButton from './components/ui/AppButton.vue';
 import AppSheet from './components/ui/AppSheet.vue';
 import AppTab from './components/ui/AppTab.vue';
 import AppAvatar from './components/ui/AppAvatar.vue';
+import CrewHome from './components/CrewHome.vue';
 import FormField from './components/ui/FormField.vue';
+import TimeField from './components/ui/TimeField.vue';
 import EventChat from './components/EventChat.vue';
 import UnreadBadge from './components/UnreadBadge.vue';
 import EventCard from './components/events/EventCard.vue';
-import RsvpControls from './components/events/RsvpControls.vue';
+import EventPlusOne from './components/events/EventPlusOne.vue';
+import EventDetails from './components/events/EventDetails.vue';
+import EventScoring from './components/events/EventScoring.vue';
+import EventHeaderActions from './components/events/EventHeaderActions.vue';
 import Crew from './components/Crew.vue';
 
 const installApp = ref(null);
@@ -46,10 +54,10 @@ const availableTabs = computed(() => crewEnabled.value ? tabs : {
 const profilePhoto = ref(null);
 const ready = ref(false);
 const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const notificationParams = new URLSearchParams(location.search);
-const requestedEvent = Number(notificationParams.get('event'));
-let requestedMembers = notificationParams.get('view') === 'members';
-let requestedRace = notificationParams.get('view') === 'race';
+const linkParams = new URLSearchParams(location.search);
+const requestedEvent = Number(linkParams.get('event'));
+let requestedMembers = linkParams.get('view') === 'members';
+let requestedRace = linkParams.get('view') === 'race';
 let firstOpening = true;
 try {
   firstOpening = !sessionStorage.getItem('lago.opened');
@@ -59,6 +67,8 @@ try {
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers && !requestedRace && !reducedMotion.matches);
 const slowStartup = ref(false);
+const openingImageLoaded = ref(false);
+const openingDuration = 16500;
 const showOpening = computed(() => playingIntro.value || (!ready.value && slowStartup.value));
 let playbackTimer;
 let loadingTimer;
@@ -69,7 +79,8 @@ function finishIntro() {
 }
 
 function startPlaybackTimer() {
-  if (playingIntro.value) playbackTimer = setTimeout(finishIntro, 16500);
+  openingImageLoaded.value = true;
+  if (playingIntro.value) playbackTimer = setTimeout(finishIntro, openingDuration);
 }
 
 function motionChanged() {
@@ -83,24 +94,108 @@ onUnmounted(() => {
 const signingUp = ref(false);
 const tab = ref('Feed');
 const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Crew', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
-const events = ref([]);
+const confirmedEvents = ref([]);
+const pendingEventChanges = shallowReactive(new Map());
+const eventWrites = new Map();
+let eventSession = 0;
+
+function applyEventChange(event, change) {
+  if (change.cancelled) return { ...event, cancelled: true };
+  if (event.cancelled || event.mine) return event;
+  return {
+    ...event,
+    status: change.status,
+    guests: event.guests.map(guest => guest.id === change.account ? { ...guest, status: change.status } : guest)
+  };
+}
+
+const events = computed(() => confirmedEvents.value.map(event => {
+  const change = pendingEventChanges.get(event.id);
+  return change ? applyEventChange(event, change) : event;
+}));
+const upcomingEvents = computed(() => overviewEvents(events.value, Date.now()));
+const detailEventId = ref(null);
+const detailEvent = computed(() => events.value.find(event => event.id === detailEventId.value));
+const detailHeading = ref(null);
+let detailReturnScroll = 0;
 const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
 const chatId = ref(null);
+const chatOpenedFromOverview = ref(false);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
 const inbox = computed(() => [...events.value].sort((a, b) =>
   (b.latest_message?.id ?? 0) - (a.latest_message?.id ?? 0) || b.id - a.id));
 const modalOpen = ref(false);
-function openChat(event) {
+function openChat(event, fromOverview = false) {
   memberProfile.value = null;
   profileOrigins.length = 0;
+  detailEventId.value = null;
+  chatOpenedFromOverview.value = fromOverview;
   chatId.value = event.id;
   tab.value = 'Chat';
+}
+
+function openChatFromDetails(event) {
+  if (tab.value === 'Chat' && chatId.value === event.id) return closeEventDetails();
+  openChat(event, true);
+}
+
+function showChatInbox() {
+  chatId.value = null;
+  chatOpenedFromOverview.value = false;
+}
+
+function swipeToChatInbox(direction) {
+  if (direction > 0) showChatInbox();
+}
+
+async function closeChat() {
+  const returnEventId = chatOpenedFromOverview.value ? chatId.value : null;
+  showChatInbox();
+  if (returnEventId === null) return;
+  detailEventId.value = returnEventId;
+  tab.value = 'Feed';
+  await nextTick();
+  detailHeading.value?.focus({ preventScroll: true });
+}
+
+async function openEventDetails(event) {
+  detailReturnScroll = content.value.scrollTop;
+  detailEventId.value = event.id;
+  await nextTick();
+  content.value.scrollTop = 0;
+  detailHeading.value?.focus();
+}
+
+async function closeEventDetails() {
+  const id = detailEventId.value;
+  detailEventId.value = null;
+  memberProfile.value = null;
+  profileOrigins.length = 0;
+  await nextTick();
+  content.value.scrollTop = detailReturnScroll;
+  const trigger = tab.value === 'Chat'
+    ? content.value.querySelector('[data-chat-details]')
+    : content.value.querySelector(`#overview-event-${id} h2 button`);
+  trigger?.focus({ preventScroll: true });
 }
 const memberProfile = ref(null);
 const profileTab = ref('all');
 const settingsPage = ref(null);
 const settingsOpen = computed(() => settingsPage.value !== null);
 const displayedProfile = computed(() => memberProfile.value ?? (tab.value === 'Profile' && !settingsOpen.value ? me.value : null));
+const memberPoints = ref(null);
+watch([() => displayedProfile.value?.id, () => me.value?.id, confirmedEvents], async ([id, account], previous, cleanup) => {
+  if (id !== previous?.[0] || account !== previous?.[1]) memberPoints.value = null;
+  if (!id || !me.value?.approved) return;
+  let currentRequest = true;
+  cleanup(() => { currentRequest = false; });
+  try {
+    const points = await api('/members/' + id + '/points');
+    if (currentRequest) memberPoints.value = points;
+  } catch {
+    if (currentRequest) memberPoints.value = null;
+  }
+});
 const profileOrigins = [];
 const settingsButton = ref(null);
 const settingsHeading = ref(null);
@@ -130,8 +225,32 @@ async function showSettings(page) {
   }
 }
 
+function backFromSettings() {
+  return showSettings(settingsPage.value === 'overview' ? null : 'overview');
+}
+
+function swipeBackFromSettings(direction) {
+  if (direction > 0) backFromSettings();
+}
+
+function swipeBackFromEvent(direction) {
+  if (direction > 0) closeEventDetails();
+}
+
+const mainSwipe = computed(() => {
+  if (!me.value?.approved || modalOpen.value || memberProfile.value) return null;
+  if (detailEventId.value !== null) return swipeBackFromEvent;
+  if (tab.value === 'Profile' && settingsOpen.value) return swipeBackFromSettings;
+  if (tab.value === 'Calendar' && !fullPage.value) return swipeCalendar;
+  return null;
+});
+
+function swipeCalendar(direction) {
+  moveMonth(-direction);
+}
+
 async function showMember(person) {
-  profileOrigins.push({ profile: memberProfile.value, tab: profileTab.value, scroll: content.value?.scrollTop ?? 0, eventId: eventId.value, details: dialog.value?.open && sheet.value === 'details' });
+  profileOrigins.push({ profile: memberProfile.value, tab: profileTab.value, scroll: content.value?.scrollTop ?? 0 });
   dialog.value?.close();
   memberProfile.value = person;
   profileTab.value = 'all';
@@ -148,13 +267,58 @@ async function closeMember() {
   const origin = profileOrigins.pop();
   memberProfile.value = origin?.profile ?? null;
   profileTab.value = origin?.tab ?? 'all';
-  eventId.value = origin?.eventId ?? null;
   await nextTick();
   content.value.scrollTop = origin?.scroll ?? 0;
-  if (origin?.details && current.value) await openSheet('details');
 }
 
 const members = ref([]);
+const crewRoster = ref(null);
+const selectedCrewId = ref(null);
+const crewShowingMembers = ref(false);
+watch(selectedCrewId, () => { crewShowingMembers.value = false; });
+const activeCrew = computed(() => crewRoster.value?.groups.find(group => group.id === selectedCrewId.value));
+const activeCrewId = computed(() => activeCrew.value?.id ?? null);
+const crewDetailsOpen = computed(() => crewEnabled.value && tab.value === 'Crew' && activeCrewId.value !== null);
+const fullPage = computed(() => detailEventId.value !== null || Boolean(memberProfile.value) || crewDetailsOpen.value);
+const whatsNewEligible = computed(() => ready.value && !showOpening.value && !busy.value
+  && !error.value && !pushOccupied.value && !modalOpen.value && !fullPage.value
+  && !requestedMembers && tab.value === 'Feed');
+const crewDetailPage = computed(() => crewDetailsOpen.value && !memberProfile.value && detailEventId.value === null);
+const widePage = computed(() => crewDetailPage.value || displayedProfile.value
+  || (!fullPage.value && me.value?.approved && (tab.value === 'Calendar' || settingsPage.value === 'overview')));
+const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
+const crewMembers = computed(() => (crewRoster.value?.members ?? [])
+  .filter(person => person.groups.includes(activeCrewId.value)));
+let crewRequest = 0;
+
+async function updateCrew() {
+  const account = me.value?.id;
+  const request = ++crewRequest;
+  const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
+  if (request !== crewRequest || account !== me.value?.id) return;
+  crewRoster.value = { groups, members: rows };
+  selectedCrewId.value = requestedRace && groups.length === 1 ? groups[0].id : activeCrewId.value;
+  requestedRace = false;
+}
+
+function refreshCrewRace() {
+  const account = me.value?.id;
+  void updateCrew().catch(problem => {
+    if (me.value?.id === account && tab.value === 'Crew') error.value = problem.message;
+  });
+}
+
+function selectCrew(id) {
+  selectedCrewId.value = id;
+  if (content.value) content.value.scrollTop = 0;
+}
+
+watch(() => me.value?.id, () => {
+  crewRequest++;
+  crewRoster.value = null;
+  selectedCrewId.value = null;
+});
+
 const individualInvitees = computed(() => members.value.filter(person => person.id !== me.value?.id && !draft.value?.hosts?.includes(person.id)));
 const expandedGroup = ref(null);
 const expandedMembers = computed(() => members.value.filter(person => person.groups.includes(expandedGroup.value)));
@@ -166,133 +330,11 @@ const sheetError = ref('');
 const notice = ref('');
 const dialog = ref(null);
 const content = ref(null);
-const crew = ref(null);
-const crewBack = ref(null);
-const crewGroups = ref(null);
-const selectedCrewId = ref(null);
-const crewMembers = ref(null);
-const crewMessage = ref('');
-const crewShowingMembers = ref(false);
-const crewAccount = computed(() => tab.value === 'Crew' && crewEnabled.value && me.value.approved ? me.value.id : null);
-const selectedCrew = computed(() => crewGroups.value?.find(group => group.id === selectedCrewId.value));
-const crewDetailPage = computed(() => crewAccount.value !== null && selectedCrew.value && !memberProfile.value);
-const crewMapPage = computed(() => crewDetailPage.value && !crewShowingMembers.value);
-let crewListRequest = 0;
-let crewRaceRequest = 0;
-let acceptedRace = 0;
-
-function setCrew(id) {
-  acceptedRace = ++crewRaceRequest;
-  if (selectedCrewId.value !== null && tab.value === 'Crew') {
-    memberProfile.value = null;
-    profileOrigins.length = 0;
-  }
-  selectedCrewId.value = id;
-  crewShowingMembers.value = false;
-  crewMembers.value = null;
-  if (content.value) content.value.scrollTop = 0;
-}
-
-function crewUnavailable(id) {
-  if (id !== selectedCrewId.value || crewAccount.value === null) return;
-  setCrew(null);
-  crewGroups.value = crewGroups.value?.filter(group => group.id !== id);
-  crewMessage.value = 'Diese Crew ist nicht verfügbar.';
-  // An older list response must not make a denied group selectable again.
-  ++crewListRequest;
-}
-
-async function loadRace() {
-  const account = crewAccount.value;
-  const id = selectedCrewId.value;
-  if (account === null || id === null) return;
-  const request = ++crewRaceRequest;
-  const sameCrew = () => account === crewAccount.value && id === selectedCrewId.value;
-  try {
-    const rows = await api('/crews/' + encodeURIComponent(id) + '/race');
-    if (!sameCrew() || request !== crewRaceRequest) return;
-    acceptedRace = request;
-    crewMembers.value = rows;
-    if (memberProfile.value) {
-      memberProfile.value = rows.find(person => person.id === memberProfile.value.id) ?? null;
-      if (!memberProfile.value) profileOrigins.length = 0;
-    }
-  } catch (problem) {
-    if (!sameCrew() || request < acceptedRace) return;
-    // Act on a denial even if a newer refresh is still waiting for its list.
-    if ([401, 403, 404].includes(problem.status)) return crewUnavailable(id);
-    if (request !== crewRaceRequest) return;
-    crewMembers.value = null;
-    memberProfile.value = null;
-    profileOrigins.length = 0;
-    crewMessage.value = problem.message;
-  }
-}
-
-async function refreshCrews() {
-  const account = crewAccount.value;
-  if (account === null) return;
-  const request = ++crewListRequest;
-  ++crewRaceRequest;
-  try {
-    const groups = await api('/me/groups?details=1');
-    if (account !== crewAccount.value || request !== crewListRequest) return;
-    crewGroups.value = groups;
-    crewMessage.value = '';
-    if (requestedRace) {
-      requestedRace = false;
-      const target = notificationParams.get('group');
-      const id = target === null ? (groups.length === 1 ? groups[0].id : null) : target;
-      if (id !== null && groups.some(group => group.id === id)) setCrew(id);
-      else if (target !== null) crewMessage.value = 'Diese Crew ist nicht verfügbar.';
-    } else if (selectedCrewId.value !== null && !selectedCrew.value) {
-      crewUnavailable(selectedCrewId.value);
-    }
-    await loadRace();
-  } catch (problem) {
-    if (account !== crewAccount.value || request !== crewListRequest) return;
-    setCrew(null);
-    crewGroups.value = null;
-    crewMessage.value = problem.message;
-  }
-}
-
-async function selectCrew(id) {
-  if (crewAccount.value === null || (id !== null && !crewGroups.value?.some(group => group.id === id))) return;
-  const previous = selectedCrewId.value;
-  crewMessage.value = '';
-  setCrew(id);
-  const url = new URL(location.href);
-  url.searchParams.set('view', 'race');
-  url.searchParams.delete('event');
-  if (id === null) url.searchParams.delete('group');
-  else url.searchParams.set('group', id);
-  history.replaceState(history.state, '', url);
-  void loadRace();
-  await nextTick();
-  if (id !== null) crewBack.value?.$el.focus();
-  else crew.value?.focusGroup(previous);
-}
-
-watch(crewAccount, (account, previous) => {
-  ++crewListRequest;
-  setCrew(null);
-  crewGroups.value = null;
-  crewMessage.value = '';
-  if (account !== null) void refreshCrews();
-  else if (previous !== null) {
-    requestedRace = false;
-    const url = new URL(location.href);
-    if (url.searchParams.get('view') === 'race') {
-      url.searchParams.delete('view');
-      url.searchParams.delete('group');
-      history.replaceState(history.state, '', url);
-    }
-  }
-});
 const sheet = ref('');
 const eventId = ref(null);
+const sheetEvent = computed(() => events.value.find(event => event.id === eventId.value));
 const draft = ref(null);
+const editorChoices = ref(null);
 const month = ref(today().startOf('month'));
 const day = ref('');
 const currentDate = ref(today().toISODate());
@@ -318,7 +360,6 @@ function selectToday() {
 }
 const calendarUrl = computed(() => me.value?.calendar_token
   ? new URL('/calendar/' + me.value.calendar_token + '.ics', location.origin).href : '');
-const current = computed(() => events.value.find(event => event.id === eventId.value));
 const birthdayEvents = computed(() => (crewEnabled.value ? members.value : []).flatMap(person => {
   if (!person.birthday) return [];
   const birthday = String(person.birthday).slice(0, 10);
@@ -328,15 +369,12 @@ const birthdayEvents = computed(() => (crewEnabled.value ? members.value : []).f
   if (monthDay === '02-29' && !month.value.isInLeapYear) date = `${month.value.toFormat('yyyy')}-02-28`;
   return [{ id: `birthday-${person.id}`, title: `Geburtstag · ${person.name}`, date, time: '00:00', birthday: true, member: person }];
 }));
-const monthEvents = computed(() => [...events.value.filter(event => event.date.startsWith(month.value.toFormat('yyyy-MM'))), ...birthdayEvents.value]
-  .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)));
-const visibleDays = computed(() => Array.from({ length: month.value.daysInMonth }, (_, i) => {
-  const date = month.value.set({ day: i + 1 }).toISODate();
-  return { date, number: i + 1, events: monthEvents.value.filter(event => event.date === date) };
-}));
-const calendarEvents = computed(() => day.value ? monthEvents.value.filter(event => event.date === day.value) : monthEvents.value);
+const calendar = computed(() => calendarMonth(events.value, birthdayEvents.value, month.value));
+const visibleDays = computed(() => calendar.value.days);
+const calendarEvents = computed(() => calendar.value.agenda(day.value));
 const labelDate = (date, options = { weekday: 'short', day: 'numeric', month: 'short' }) =>
-  DateTime.fromISO(date, { zone }).setLocale(locale).toLocaleString(options);
+  DateTime.fromISO(date, { zone }).setLocale(locale).toLocaleString(
+    options.day && date.slice(0, 4) !== currentDate.value.slice(0, 4) ? { year: 'numeric', ...options } : options);
 
 let noticeTimer;
 function announce(message) {
@@ -368,10 +406,11 @@ let requestedFeed = 0;
 let appliedFeed = 0;
 let loadedAccount;
 async function updateFeed() {
+  const session = eventSession;
   const account = me.value?.id;
   const request = ++requestedFeed;
   const rows = await api('/events');
-  if (account !== me.value?.id || request < appliedFeed) return;
+  if (session !== eventSession || account !== me.value?.id || request < appliedFeed) return;
   appliedFeed = request;
   if (loadedAccount === account) {
     const known = new Set(events.value.map(event => event.id));
@@ -379,37 +418,47 @@ async function updateFeed() {
     if (invitations.length) announce(invitations.length === 1 ? 'Neue Einladung: ' + invitations[0].title : invitations.length + ' neue Einladungen');
   }
   loadedAccount = account;
-  events.value = rows;
+  confirmedEvents.value = rows;
   if (!chatEvent.value) chatId.value = null;
-  void updateAppBadge(rows.filter(event => !event.mine && !event.cancelled && !event.status).length);
-  if (sheet.value === 'details' && dialog.value?.open && !current.value) dialog.value.close();
 }
+
+watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.finished && !event.status).length : 0,
+  count => { void updateAppBadge(count); }, { immediate: true });
 
 watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
   pushSetupMessage.value = '';
   if (!account) {
     loadedAccount = undefined;
     chatId.value = null;
-    void updateAppBadge(0);
     return;
   }
   const source = new EventSource('/api/events/live');
   let retry;
   async function refresh() {
     clearTimeout(retry);
-    if (crewAccount.value === account) void refreshCrews();
     try {
       await updateFeed();
-      if (sheet.value === 'editor' && dialog.value?.open) await updateInviteGroups();
+      if (me.value?.id === account && crewEnabled.value && tab.value === 'Crew') await updateCrew();
+      if (sheet.value === 'editor' && modalOpen.value && editorChoices.value === 'ready') await updateInviteGroups();
     } catch (err) {
       if (me.value?.id !== account) return;
       if (err.status === 401 || err.status === 403) {
         me.value = null;
-        events.value = [];
+        confirmedEvents.value = [];
         dialog.value?.close();
       } else retry = setTimeout(refresh, 3000);
     }
   }
+  const stopScheduleWatch = watch(confirmedEvents, (rows, previous, onCleanup) => {
+    const now = Date.now();
+    const nextChange = rows.reduce((next, event) => event.finished ? next : Math.min(
+      next, event.finishesAt, event.startsAt > now ? event.startsAt : Infinity
+    ), Infinity);
+    if (!Number.isFinite(nextChange)) return;
+    const delay = Math.min(Math.max(nextChange - now, 1000), 2147483647);
+    const timer = setTimeout(refresh, delay);
+    onCleanup(() => clearTimeout(timer));
+  }, { immediate: true });
   const resume = () => { if (!document.hidden) refresh(); };
   source.onmessage = refresh;
   const refreshRole = async () => {
@@ -421,7 +470,11 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
   document.addEventListener('visibilitychange', resume);
   window.addEventListener('online', resume);
   cleanup(() => {
+    eventSession++;
+    pendingEventChanges.clear();
+    eventWrites.clear();
     source.close();
+    stopScheduleWatch();
     clearTimeout(retry);
     document.removeEventListener('visibilitychange', resume);
     window.removeEventListener('online', resume);
@@ -430,8 +483,9 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
 
 async function updateInviteGroups() {
   const account = me.value?.id;
+  const activeDraft = draft.value;
   const allowed = await api('/me/groups?details=1');
-  if (account !== me.value?.id) return;
+  if (account !== me.value?.id || activeDraft !== draft.value) return;
   inviteGroups.value = allowed;
   if (draft.value) draft.value.groups = draft.value.groups.filter(group => allowed.some(row => row.id === group));
 }
@@ -456,9 +510,7 @@ async function loadAccount() {
     if (problem.status !== 401) throw problem;
     me.value = null;
   }
-  if (!me.value?.approved) void updateAppBadge(0);
   if (me.value?.approved && !(requestedMembers && me.value.admin)) await updateFeed();
-  if (ready.value && requestedRace) await openNotificationTarget();
 }
 
 onMounted(async () => {
@@ -468,10 +520,10 @@ onMounted(async () => {
   clearTimeout(loadingTimer);
   ready.value = true;
   if (error.value) finishIntro();
-  await openNotificationTarget();
+  await openLinkTarget();
 });
 
-async function openNotificationTarget() {
+async function openLinkTarget() {
   if (requestedRace && me.value?.approved && crewEnabled.value) {
     tab.value = 'Crew';
     return;
@@ -487,10 +539,12 @@ async function openNotificationTarget() {
     return;
   }
   const event = events.value.find(row => row.id === requestedEvent);
+  if (linkParams.get('view') === 'event' && requestedEvent && me.value?.approved) {
+    return openEventDetails(event ?? { id: requestedEvent });
+  }
   if (!event) return;
-  if (notificationParams.get('view') === 'chat') return openChat(event);
-  eventId.value = event.id;
-  await openSheet('details');
+  if (linkParams.get('view') === 'chat') return openChat(event);
+  await openEventDetails(event);
 }
 
 function authenticate(form) {
@@ -499,7 +553,7 @@ function authenticate(form) {
     me.value = await api(signingUp.value ? '/register' : '/login', 'POST', fields);
     if (me.value.approved) {
       if (!(requestedMembers && me.value.admin)) await updateFeed();
-      await openNotificationTarget();
+      await openLinkTarget();
     }
   });
 }
@@ -515,7 +569,8 @@ function signOut() {
     await subscription?.unsubscribe().catch(() => {});
     dialog.value?.close();
     me.value = null;
-    events.value = [];
+    detailEventId.value = null;
+    confirmedEvents.value = [];
     members.value = [];
     profileError.value = '';
     memberProfile.value = null;
@@ -540,7 +595,16 @@ async function promptCalendarSubscription() {
 }
 
 watch(tab, () => {
+  selectedCrewId.value = null;
+  if (tab.value !== 'Chat') chatOpenedFromOverview.value = false;
   if (tab.value === 'Calendar') void promptCalendarSubscription();
+  if (crewEnabled.value && tab.value === 'Crew' && me.value?.approved) {
+    crewRoster.value = null;
+    const account = me.value.id;
+    void updateCrew().catch(problem => {
+      if (me.value?.id === account && tab.value === 'Crew') error.value = problem.message;
+    });
+  }
   if (crewEnabled.value && tab.value === 'Calendar' && me.value?.approved) {
     const account = me.value?.id;
     void api('/members').then(rows => {
@@ -553,7 +617,12 @@ watch(tab, () => {
   profileOrigins.length = 0;
   error.value = '';
   if (content.value) content.value.scrollTop = 0;
-  if (me.value?.approved) run(updateFeed);
+  const account = me.value;
+  if (account?.approved) {
+    void updateFeed().catch(problem => {
+      if (me.value?.id === account.id) error.value = problem.message;
+    });
+  }
 });
 watch(() => draft.value?.hosts, hosts => {
   if (hosts && draft.value) draft.value.people = draft.value.people.filter(id => !hosts.includes(id));
@@ -569,26 +638,56 @@ async function openSheet(name) {
 }
 
 function showEvent(event) {
-  return run(async () => {
-    await updateFeed();
-    eventId.value = event.id;
-    if (!current.value) throw new Error('Dieser Termin ist nicht mehr verfügbar.');
-    await openSheet('details');
+  const opened = openEventDetails(event);
+  const session = eventSession;
+  void updateFeed().catch(problem => {
+    if (session === eventSession && detailEventId.value === event.id) {
+      error.value = problem.message;
+    }
   });
+  return opened;
+}
+
+function confirmCancel(event) {
+  eventId.value = event.id;
+  return openSheet('cancel');
+}
+
+function confirmEventDeletion(event) {
+  eventId.value = event.id;
+  return openSheet('delete-event');
 }
 
 function editEvent(event) {
   const date = tab.value === 'Calendar' && !displayedProfile.value && day.value ? day.value : today().toISODate();
-  return run(async () => {
-    await updateInviteGroups();
-    members.value = await api('/members');
-    expandedGroup.value = null;
-    const rsvpDeadline = event?.rsvpDeadline || '';
-    draft.value = event ? { ...event, hosts: [...(event.host_ids ?? [event.host_id])], rsvpDeadline, rsvpDeadlineEnabled: Boolean(rsvpDeadline), rsvpDeadlineDate: rsvpDeadline.slice(0, 10), rsvpDeadlineTime: rsvpDeadline.slice(11, 16), people: [...event.people], groups: event.groups.filter(group => inviteGroups.value.some(row => row.id === group)) } : {
-      title: '', date, time: '18:00', endDate: date, endTime: '19:00', rsvpDeadline: '', rsvpDeadlineEnabled: false, rsvpDeadlineDate: '', rsvpDeadlineTime: '', place: '', note: '', photo: '', hosts: [me.value.id], people: [], groups: []
-    };
-    await openSheet('editor');
-  }, dialog.value?.open ? sheetError : error);
+  expandedGroup.value = null;
+  const rsvpDeadline = event?.rsvpDeadline || '';
+  draft.value = event ? { ...event, plusOneEnabled: Boolean(event.plus_one_enabled), hosts: [...(event.host_ids ?? [event.host_id])], rsvpDeadline, rsvpDeadlineEnabled: Boolean(rsvpDeadline), rsvpDeadlineDate: rsvpDeadline.slice(0, 10), rsvpDeadlineTime: rsvpDeadline.slice(11, 16), people: [...event.people], groups: [...event.groups] } : {
+    title: '', plusOneEnabled: false, date, time: '18:00', endDate: date, endTime: '19:00', rsvpDeadline: '', rsvpDeadlineEnabled: false, rsvpDeadlineDate: '', rsvpDeadlineTime: '', place: '', note: '', photo: '', hosts: [me.value.id], people: [], groups: []
+  };
+  const opened = openSheet('editor');
+  void loadEditorChoices();
+  return opened;
+}
+
+async function loadEditorChoices() {
+  const activeDraft = draft.value;
+  const session = eventSession;
+  const isCurrent = () => session === eventSession && activeDraft === draft.value && modalOpen.value && sheet.value === 'editor';
+  editorChoices.value = 'loading';
+  sheetError.value = '';
+  try {
+    const [groups, people] = await Promise.all([api('/me/groups?details=1'), api('/members')]);
+    if (!isCurrent()) return;
+    inviteGroups.value = groups;
+    members.value = people;
+    activeDraft.groups = activeDraft.groups.filter(id => groups.some(group => group.id === id));
+    editorChoices.value = 'ready';
+  } catch (problem) {
+    if (!isCurrent()) return;
+    editorChoices.value = 'failed';
+    sheetError.value = problem.message;
+  }
 }
 
 function changeStartDate(date) {
@@ -606,14 +705,15 @@ function toggleRsvpDeadline(enabled) {
 }
 
 function saveEvent(form) {
+  if (editorChoices.value !== 'ready') return;
   const fields = new FormData(form);
-  const { id, title, date, time, endDate, endTime, place, note, people, groups: selected, hosts } = draft.value;
+  const { id, title, date, time, endDate, endTime, place, note, people, groups: selected, hosts, plusOneEnabled } = draft.value;
   const rsvpDeadline = draft.value.rsvpDeadlineEnabled && draft.value.rsvpDeadlineDate && draft.value.rsvpDeadlineTime
     ? `${draft.value.rsvpDeadlineDate}T${draft.value.rsvpDeadlineTime}` : '';
   return run(async () => {
     const photo = await readPhoto(fields.get('photo')) ?? (fields.has('remove_photo') ? '' : undefined);
     await api(id ? '/events/' + id : '/events', id ? 'PATCH' : 'POST', {
-      title, date, time, endDate, endTime, rsvpDeadline, place, note, people, groups: selected, hosts, photo
+      title, date, time, endDate, endTime, rsvpDeadline, place, note, people, groups: selected, hosts, plusOneEnabled, photo
     });
     dialog.value.close();
     tab.value = 'Feed';
@@ -623,22 +723,113 @@ function saveEvent(form) {
   }, sheetError);
 }
 
+function queueEventChange(id, patch, save, confirmation, failure) {
+  const session = eventSession;
+  const change = { ...patch, account: me.value.id };
+  pendingEventChanges.set(id, change);
+  const isLatest = () => pendingEventChanges.get(id) === change;
+  const write = (eventWrites.get(id) ?? Promise.resolve()).then(async () => {
+    if (session !== eventSession || me.value?.id !== change.account || !isLatest()) return;
+    try {
+      await save();
+      if (session !== eventSession || me.value?.id !== change.account) return;
+      // Reads started before the write was acknowledged may carry the old value.
+      appliedFeed = requestedFeed + 1;
+      confirmedEvents.value = confirmedEvents.value.map(event =>
+        event.id === id ? applyEventChange(event, change) : event);
+      if (isLatest()) announce(confirmation);
+    } catch (problem) {
+      if (session !== eventSession || me.value?.id !== change.account || !isLatest()) return;
+      error.value = failure + ' ' + problem.message;
+    } finally {
+      if (isLatest()) {
+        pendingEventChanges.delete(id);
+        if (session === eventSession && me.value?.id === change.account) void updateFeed().catch(() => {});
+      }
+    }
+  });
+  eventWrites.set(id, write);
+  void write.then(() => {
+    if (eventWrites.get(id) === write) eventWrites.delete(id);
+  });
+}
+
 function cancelEvent() {
+  const id = eventId.value;
+  error.value = '';
+  dialog.value.close();
+  queueEventChange(id, { cancelled: true }, () => api('/events/' + id + '/cancel', 'POST'),
+    'Termin abgesagt', 'Der Termin konnte nicht abgesagt werden.');
+}
+
+async function saveCarpool(id, selection) {
+  const session = eventSession;
+  await eventWrites.get(id);
+  if (session !== eventSession) throw new Error('Melde dich erneut an.');
+  try {
+    await api('/events/' + id + '/carpool', 'PUT', selection);
+  } finally {
+    if (session === eventSession) await updateFeed().catch(() => {});
+  }
+}
+
+async function updatePlusOne(id, selection, requestId) {
+  const path = '/events/' + id + '/plus-one';
+  await api(requestId ? path + '/' + requestId : path, requestId ? 'PATCH' : 'POST', selection);
+  await updateFeed();
+}
+
+async function saveAttendance(event, selection) {
+  const session = eventSession;
+  let attendance;
+  try {
+    attendance = await api('/events/' + event.id + '/attendance', 'PUT', selection);
+  } catch (problem) {
+    if (session === eventSession) void updateFeed().catch(() => {});
+    throw problem;
+  }
+  if (session !== eventSession) return;
+  appliedFeed = requestedFeed + 1;
+  confirmedEvents.value = confirmedEvents.value.map(row => {
+    if (row.id !== event.id || (row.attendance?.revision ?? 0) > attendance.revision) return row;
+    const savedGuests = [...new Map([...(row.attendance?.savedGuests ?? []), ...row.guests]
+      .filter(guest => attendance.guestIds.includes(guest.id)).map(guest => [guest.id, guest])).values()];
+    return { ...row, attendance: { ...attendance, savedGuests } };
+  });
+  void updateFeed().catch(() => {});
+  announce('Anwesenheit gespeichert');
+}
+
+function deleteCancelledEvent() {
+  const id = eventId.value;
+  const session = eventSession;
   return run(async () => {
-    await api('/events/' + eventId.value + '/cancel', 'POST');
-    sheet.value = 'details';
-    await updateFeed();
+    await eventWrites.get(id);
+    if (session !== eventSession) return;
+    if (!sheetEvent.value?.mine || !sheetEvent.value.cancelled) {
+      throw new Error('Nur bereits abgesagte Termine können gelöscht werden.');
+    }
+    await api('/events/' + id, 'DELETE');
+    if (session !== eventSession) return;
+    appliedFeed = requestedFeed + 1;
+    confirmedEvents.value = confirmedEvents.value.filter(event => event.id !== id);
+    if (chatId.value === id) {
+      chatId.value = null;
+      chatOpenedFromOverview.value = false;
+    }
     dialog.value.close();
-    announce('Termin abgesagt');
+    void updateFeed().catch(() => {});
+    if (detailEventId.value === id) await closeEventDetails();
+    announce('Termin für alle Beteiligten gelöscht');
   }, sheetError);
 }
 
 function rsvp(event, status) {
-  return run(async () => {
-    await api('/events/' + event.id + '/rsvp', 'PUT', { status });
-    await updateFeed();
-    announce('Antwort gespeichert · ' + responseLabel(status));
-  }, dialog.value.open ? sheetError : error);
+  if (event.mine || event.cancelled || event.finished || event.status === status) return;
+  error.value = '';
+  sheetError.value = '';
+  queueEventChange(event.id, { status }, () => api('/events/' + event.id + '/rsvp', 'PUT', { status }),
+    'Antwort gespeichert · ' + responseLabel(status), 'Die Antwort konnte nicht gespeichert werden.');
 }
 
 function moveMonth(step) {
@@ -711,36 +902,40 @@ function resetCalendar() {
 <template>
   <main v-if="showOpening" class="grid h-dvh place-content-center justify-items-center bg-surface px-4 text-ink">
     <div role="status" class="grid justify-items-center">
-      <img :src="openingGif" alt="" width="880" height="328" class="w-[min(92vw,610px)] motion-reduce:hidden"
-        @load="startPlaybackTimer" @error="finishIntro">
+      <div class="relative w-[min(92vw,610px)] motion-reduce:hidden">
+        <img :src="openingGif" alt="" width="660" height="246" class="h-auto w-full"
+          @load="startPlaybackTimer" @error="finishIntro">
+        <div v-if="openingImageLoaded" aria-hidden="true" class="opening-track">
+          <div class="opening-fill" :class="{ 'opening-fill-ready': ready }"
+            :style="{ animationDuration: `${openingDuration - 500}ms` }"></div>
+        </div>
+      </div>
       <span class="mt-3 text-sm">Lago Nostre wird geöffnet…</span>
     </div>
     <button v-if="playingIntro && ready" type="button"
       class="mt-4 min-h-11 rounded-xl bg-panel px-4 text-[13px] font-medium text-muted hover:bg-control hover:text-ink"
       @click="finishIntro">Überspringen</button>
   </main>
-  <div v-else class="relative grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]"
-    :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !displayedProfile }">
+  <div v-else class="fixed inset-x-0 top-0 grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip"
+    :class="{ 'feed-scroll-fade': me?.approved && tab === 'Feed' && !fullPage }">
     <header class="relative isolate overflow-hidden border-b border-line bg-surface">
-      <img v-if="!settingsOpen" :src="headerGif" alt="" width="880" height="328"
+      <img v-if="!settingsOpen" :src="headerGif" alt="" width="660" height="246"
         class="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-[center_65%] opacity-30 motion-reduce:hidden">
-      <div v-if="settingsOpen" class="app-header-content mx-auto grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-5 pb-2 max-[360px]:px-3.5"
+      <div v-if="settingsOpen" class="app-header-content mx-auto grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 page-gutter pb-2"
         :class="settingsPage === 'overview' ? 'max-w-[960px]' : 'max-w-[580px]'">
         <AppButton variant="plain" class="!px-0" aria-label="Zurück"
-          @click="showSettings(settingsPage === 'overview' ? null : 'overview')"><Icon name="prev" /></AppButton>
+          @click="backFromSettings"><Icon name="prev" /></AppButton>
         <h1 ref="settingsHeading" data-install-focus tabindex="-1" class="m-0 text-center text-[clamp(18px,5.7vw,25px)]">{{ settingsTitles[settingsPage] }}</h1>
       </div>
-      <div v-else-if="crewDetailPage" class="app-header-content mx-auto flex w-full max-w-[960px] items-center gap-2 px-5 pb-2 max-[360px]:px-3.5">
-        <AppButton ref="crewBack" variant="icon" aria-label="Zurück zur Crew-Auswahl" @click="selectCrew(null)"><Icon name="prev" /></AppButton>
-        <h1 data-install-focus tabindex="-1" class="m-0 min-w-0 flex-1 wrap-anywhere text-[clamp(18px,5vw,25px)]">{{ selectedCrew.name }}</h1>
-        <AppButton variant="soft" :disabled="crewMembers === null" :aria-pressed="crewShowingMembers"
-          @click="crewShowingMembers = !crewShowingMembers; if (content) content.scrollTop = 0">
-          {{ crewShowingMembers ? 'Zum Rennen' : crewMembers === null ? 'Mitglieder' : crewMembers.length + (crewMembers.length === 1 ? ' Mitglied' : ' Mitglieder') }}
-        </AppButton>
-      </div>
-      <div v-else class="app-header-content mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]">
-        <span data-install-focus tabindex="-1" class="flex items-center gap-2 text-[25px] font-[780] tracking-[-.04em]">{{ headerTitle }}</span>
-        <template v-if="me?.approved && tab === 'Profile'">
+      <div v-else class="app-header-content mx-auto w-full page-gutter flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
+        :class="widePage ? 'max-w-[960px]' : 'max-w-[580px]'">
+        <span data-install-focus tabindex="-1" class="min-w-0 wrap-anywhere text-[25px] font-[780] tracking-[-.04em]">{{ crewDetailPage ? activeCrew.name : headerTitle }}</span>
+        <button v-if="crewDetailPage" type="button"
+          class="ms-3 min-h-11 shrink-0 text-sm text-muted underline decoration-current/50 underline-offset-2 hover:decoration-current"
+          :aria-pressed="crewShowingMembers" @click="crewShowingMembers = !crewShowingMembers">
+          {{ crewMembers.length }} {{ crewMembers.length === 1 ? 'Mitglied' : 'Mitglieder' }}
+        </button>
+        <template v-else-if="me?.approved && tab === 'Profile'">
           <AppButton v-if="!settingsOpen && !memberProfile" ref="settingsButton" variant="icon" class="justify-center"
             aria-label="Einstellungen" title="Einstellungen" @click="showSettings('overview')">
             <i class="fa-solid fa-bars" aria-hidden="true">
@@ -752,12 +947,17 @@ function resetCalendar() {
             </i>
           </AppButton>
         </template>
-        <AppButton v-else-if="me?.approved" variant="primary" :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
+        <AppButton v-else-if="me?.approved && !fullPage" variant="primary" :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
       </div>
     </header>
 
-    <main ref="content" class="overflow-auto overscroll-y-contain" :class="{ 'pt-[19px] pb-7': !crewMapPage }">
-      <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : ['px-5 max-[360px]:px-3.5', (displayedProfile || (tab === 'Chat' && chatEvent)) && 'h-full', (crewDetailPage || displayedProfile || (me?.approved && (tab === 'Calendar' || settingsPage === 'overview'))) ? 'max-w-[960px]' : 'max-w-[580px]']">
+    <main ref="content" v-horizontal-swipe="mainSwipe" class="overflow-auto overscroll-contain"
+      :class="[mainSwipe && '[touch-action:pan-y_pinch-zoom]', !crewMapPage && (fullPage ? 'pt-[19px] pb-[max(28px,env(safe-area-inset-bottom))]' : 'pt-[19px] pb-7')]">
+      <div class="mx-auto w-full" :class="crewMapPage ? 'flex h-full flex-col' : [
+        'page-gutter',
+        (displayedProfile || (tab === 'Chat' && chatEvent && !fullPage)) && 'h-full',
+        widePage ? 'max-w-[960px]' : 'max-w-[580px]'
+      ]">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 
@@ -782,23 +982,52 @@ function resetCalendar() {
           <h1>Freigabe ausstehend</h1>
           <p class="mt-0 mb-5 text-sm leading-[1.45] text-muted">Dein Konto ist erstellt, {{ me.name }}. Sobald die Administration es freigibt, kannst du die Termine sehen.</p>
           <div class="flex flex-wrap items-center gap-2">
-            <AppButton variant="primary" :disabled="busy" @click="run(loadAccount)">Freigabe prüfen</AppButton>
+            <AppButton variant="primary" :disabled="busy" @click="run(async () => { await loadAccount(); await openLinkTarget(); })">Freigabe prüfen</AppButton>
             <AppButton variant="plain" :disabled="busy" @click="signOut">Abmelden</AppButton>
           </div>
         </section>
 
-        <MemberProfile v-else-if="displayedProfile" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
-          :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" @back="closeMember" @open="openChat" />
+        <MemberProfile v-else-if="displayedProfile && (memberProfile || detailEventId === null)" :person="displayedProfile" :events="events" v-model:selected-tab="profileTab"
+          :crew-enabled="crewEnabled" :own="!memberProfile" :label-date="labelDate" :points="memberPoints" @back="closeMember" @open="openChat" />
 
+        <template v-else-if="detailEventId !== null">
+          <AppButton variant="plain" class="mb-2 !pl-0" @click="closeEventDetails"><Icon name="prev" /> Zurück</AppButton>
+          <article v-if="detailEvent" class="grid min-w-0 gap-4">
+            <EventDetails :event="detailEvent" :busy="busy" :label-date="labelDate" :response-label="responseLabel"
+              :member-id="me.id" :save-carpool="selection => saveCarpool(detailEvent.id, selection)"
+              :save-attendance="selection => saveAttendance(detailEvent, selection)"
+              @profile="showMember" @edit="editEvent(detailEvent)" @cancel="confirmCancel(detailEvent)"
+              @remove="confirmEventDeletion(detailEvent)" @respond="rsvp(detailEvent, $event)">
+              <template v-if="detailEvent.plusOneOpen" #plus-one>
+                <EventPlusOne :key="detailEvent.id" :event="detailEvent"
+                  :load-members="() => api('/events/' + detailEvent.id + '/plus-one/members')"
+                  :save="(selection, requestId) => updatePlusOne(detailEvent.id, selection, requestId)" />
+              </template>
+              <template v-if="crewEnabled" #attendance>
+                <EventScoring v-if="detailEvent.mine && detailEvent.finished && !detailEvent.cancelled"
+                  :key="detailEvent.id" :event-id="detailEvent.id" :api="api" />
+              </template>
+              <template #header>
+                <header class="flex items-start justify-between gap-2">
+                  <h1 ref="detailHeading" tabindex="-1" class="m-0 min-w-0 pt-1 text-[23px] wrap-anywhere">{{ detailEvent.title }}</h1>
+                  <EventHeaderActions :key="detailEvent.id" :event="detailEvent" @chat="openChatFromDetails(detailEvent)" />
+                </header>
+              </template>
+            </EventDetails>
+            <p v-if="crewEnabled && !detailEvent.cancelled && detailEvent.finished && detailEvent.race_award != null" class="panel-inset m-0 text-sm text-muted">
+              Deine Crew-Punkte für diesen Termin: {{ detailEvent.race_award > 0 ? '+' : '' }}{{ detailEvent.race_award }}
+            </p>
+          </article>
+          <p v-else role="status" class="text-sm text-muted">Dieser Termin ist nicht mehr verfügbar.</p>
+        </template>
         <template v-else-if="tab === 'Feed'">
-          <p v-if="!events.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Hier erscheinen deine Termine und Einladungen.</p>
-          <EventCard v-for="event in events" :key="event.id" :event="event" :busy="busy" :label-date="labelDate" @open="openChat" @respond="rsvp" @profile="showHost" />
+          <p v-if="!upcomingEvents.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash">Keine laufenden oder kommenden Termine.</p>
+          <EventCard v-for="event in upcomingEvents" :id="`overview-event-${event.id}`" :key="event.id" :event="event" :label-date="labelDate"
+            @open="openEventDetails" @respond="rsvp" @profile="showHost" />
         </template>
 
         <template v-else-if="tab === 'Chat'">
-          <EventChat v-if="chatEvent" :key="me.id + '-' + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="modalOpen"
-            @back="chatId = null" @details="showEvent(chatEvent)" />
-          <section v-else>
+          <section v-if="!chatEvent">
             <p v-if="!inbox.length" class="text-sm text-muted">Sobald du zu einem Termin eingeladen bist oder selbst einen erstellst, erscheint hier der Chat.</p>
             <button v-for="event in inbox" :key="event.id" class="flex min-h-20 w-full items-center gap-3 border-b border-line py-3 text-left" @click="openChat(event)">
               <img v-if="event.photo" :src="event.photo" alt="" class="size-12 shrink-0 rounded-xl object-cover">
@@ -813,8 +1042,8 @@ function resetCalendar() {
           <div class="mb-2 flex items-center justify-between gap-2 [&_h2]:flex-1 [&_h2]:text-lg [&_h2]:font-bold">
             <h2 aria-live="polite">{{ month.setLocale(locale).toFormat('MMMM yyyy') }}</h2>
             <AppButton variant="soft" @click="selectToday">Heute</AppButton>
-            <AppButton variant="icon" aria-label="Vorheriger Monat" @click="moveMonth(-1)"><Icon name="prev" /></AppButton>
-            <AppButton variant="icon" aria-label="Nächster Monat" @click="moveMonth(1)"><Icon name="next" /></AppButton>
+            <AppButton variant="soft" class="w-11 shrink-0 px-0!" aria-label="Vorheriger Monat" @click="moveMonth(-1)"><Icon name="prev" /></AppButton>
+            <AppButton variant="soft" class="w-11 shrink-0 px-0!" aria-label="Nächster Monat" @click="moveMonth(1)"><Icon name="next" /></AppButton>
           </div>
           <div class="lago-month" aria-label="Tage des Monats">
             <span v-for="weekday in weekdays" :key="weekday" class="weekday">{{ weekday }}</span>
@@ -841,9 +1070,10 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew ref="crew" :groups="crewGroups" :selected="selectedCrew" :members="crewMembers"
-            :viewer-id="me.id" :show-members="crewShowingMembers" :message="crewMessage" :api="api" :scroll-root="content"
-            @select="selectCrew" @open="showMember" @refresh="refreshCrews" @unavailable="crewUnavailable" />
+          <Crew v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+            :viewer-id="me?.id"
+            :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
+            :scroll-root="content" @select="selectCrew" @open="showMember" @race-season-change="refreshCrewRace" />
         </template>
 
         <template v-else>
@@ -855,13 +1085,13 @@ function resetCalendar() {
             </div>
             <div class="grid items-start gap-4" :class="{ 'md:grid-cols-2': me.admin }">
               <section class="overflow-hidden rounded-2xl border border-line bg-panel">
-                <h2 class="m-0 border-b border-line px-3.5 py-2.5 text-sm font-bold">Persönlich</h2>
+                <h2 class="m-0 border-b border-line panel-inset py-2.5 text-sm font-bold">Persönlich</h2>
                 <div class="divide-y divide-line">
                   <SettingsRow v-for="row in personalSettings" :key="row.id" :label="row.label" :description="row.description" :icon="row.icon" @click="showSettings(row.id)" />
                 </div>
               </section>
               <section v-if="me.admin" class="overflow-hidden rounded-2xl border border-line bg-panel">
-                <h2 class="m-0 border-b border-line px-3.5 py-2.5 text-sm font-bold">Verwaltung</h2>
+                <h2 class="m-0 border-b border-line panel-inset py-2.5 text-sm font-bold">Verwaltung</h2>
                 <div class="divide-y divide-line">
                   <SettingsRow v-for="row in adminSettings" :key="row.id" :label="row.label" :description="row.description" :icon="row.icon" @click="showSettings(row.id)" />
                 </div>
@@ -872,7 +1102,7 @@ function resetCalendar() {
 
           <section v-else-if="settingsPage === 'profile'" class="rounded-2xl border border-line bg-panel px-4 pb-4">
             <div class="my-5 flex items-center gap-3.5">
-              <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default disabled:opacity-50" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
+              <button type="button" class="rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-3 disabled:cursor-default" aria-label="Profilfoto ändern" title="Profilfoto ändern" :disabled="busy" @click="profilePhoto?.choosePhoto()">
                 <AppAvatar :name="me.name" :photo="me.photo" large />
               </button>
               <strong>{{ me.name }}</strong>
@@ -883,7 +1113,7 @@ function resetCalendar() {
             </FormField>
             <template v-if="crewEnabled">
               <FormField>Geburtstag
-                <input type="date" autocomplete="bday" :max="today().toISODate()" :value="me.birthday || ''"
+                <input type="date" autocomplete="bday" class="box-border max-w-full appearance-none" :max="today().toISODate()" :value="me.birthday || ''"
                   :readonly="profilePending.has('birthday')" @blur="saveProfileField('birthday', $event.currentTarget)">
               </FormField>
               <p class="-mt-1 text-sm text-muted">Das vollständige Datum sehen alle freigegebenen Mitglieder unter «Crew».</p>
@@ -891,6 +1121,7 @@ function resetCalendar() {
                 <textarea rows="3" maxlength="740" :value="(me.nicknames || []).join('\n')" placeholder="Ein Spitzname pro Zeile"
                   :readonly="profilePending.has('nicknames')" @blur="saveProfileField('nicknames', $event.currentTarget)"></textarea>
               </FormField>
+              <CrewHome :key="me.id" :api="api" />
             </template>
             <ProfilePhoto ref="profilePhoto" :photo="me.photo" :account-id="me.id" :save="(value, id) => patchProfile('photo', value, id)"
               @saved="announce('Profilfoto aktualisiert')" />
@@ -925,50 +1156,35 @@ function resetCalendar() {
             <AdminSettings :key="settingsPage" :view="settingsPage" :api="api" :crew-enabled="crewEnabled" @member-change="adminMemberChanged" />
           </section>
         </template>
+        <EventChat v-if="ready && me?.approved && tab === 'Chat' && chatEvent" v-show="!fullPage" :key="me.id + '-' + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="fullPage || modalOpen"
+          :back-label="chatOpenedFromOverview ? 'Zurück zu den Termindetails' : 'Alle Chats'"
+          @back="closeChat" @swipe="swipeToChatInbox" @details="showEvent(chatEvent)" />
       </div>
     </main>
 
-    <nav v-if="me?.approved && !crewDetailPage" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
-      <div class="mx-auto w-full max-w-[580px] px-5 max-[360px]:px-3.5 flex min-h-[68px] items-center justify-around">
+    <nav v-if="me?.approved && !fullPage" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
+      <div class="mx-auto w-full max-w-[580px] page-gutter flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"
-          @click="tab = name; if (name === 'Chat') chatId = null; if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
+          @click="tab = name; if (name === 'Chat') showChatInbox(); if (name === 'Profile') { settingsPage = null; memberProfile = null; profileOrigins.length = 0; }">{{ label }}</AppTab>
       </div>
     </nav>
 
     <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'">
-      <template #title>{{ sheet === 'details' ? current?.title : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
+      <template #title>{{ sheet === 'delete-event' ? 'Für alle Beteiligten löschen?'
+          : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
           : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
 
-      <template v-if="sheet === 'details' && current">
-        <img v-if="current.photo" class="block h-[clamp(190px,52vw,305px)] w-full bg-wash object-cover" :src="current.photo" alt="">
-        <p class="flex flex-wrap items-center gap-x-1 text-[13px] leading-[1.4] text-muted">Organisiert von <template v-for="(host, index) in (current.hosts || [{ id: current.host_id, name: current.host }])" :key="host.id"><button type="button" class="min-h-11 underline underline-offset-2" :style="{ color: memberColor(host.id) }" @click="showMember(host)">{{ host.name }}</button><span v-if="index < (current.hosts?.length || 1) - 1">,</span></template><span v-if="current.cancelled" class="ml-auto inline-block rounded-lg bg-danger-wash px-2 py-[5px] text-xs font-bold text-danger">Abgesagt</span></p>
-        <div class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="calendar" /> {{ labelDate(current.date) }} · {{ current.time }}<template v-if="current.endTime"> – {{ current.endDate === current.date ? '' : labelDate(current.endDate) + ' · ' }}{{ current.endTime }}</template></div>
-        <p v-if="current.rsvpDeadline" class="mt-2 text-[13px] leading-[1.4] text-muted">Antwort erbeten bis {{ DateTime.fromISO(current.rsvpDeadline, { zone }).setLocale(locale).toLocaleString(DateTime.DATETIME_MED) }}<template v-if="DateTime.fromISO(current.rsvpDeadline, { zone }) <= today()"> · Antworten sind weiterhin möglich</template></p>
-        <div v-if="current.place" class="flex flex-wrap items-center gap-1.5 text-[13px] leading-[1.4] text-muted [&_svg]:size-[15px]"><Icon name="pin" /> {{ current.place }}</div>
-        <p v-if="current.note" class="whitespace-pre-wrap wrap-anywhere">{{ current.note }}</p>
-        <h3 class="mt-6 mb-2 text-[17px] font-bold tracking-[-.02em]">Gäste</h3>
-        <p v-if="!current.guests.length" class="text-[13px] leading-[1.4] text-muted">Derzeit sind keine Mitglieder eingeladen.</p>
-        <ul v-else class="mt-4 mb-[18px] list-none p-0 [&_li]:flex [&_li]:justify-between [&_li]:gap-2 [&_li]:border-b [&_li]:border-line [&_li]:py-2.5">
-          <li v-for="guest in current.guests" :key="guest.id"><button type="button" class="min-h-11 text-left hover:underline" @click="showMember(guest)">{{ guest.name }}</button><span class="text-[13px] leading-[1.4] text-muted">{{ responseLabel(guest.status) }}</span></li>
-        </ul>
-        <div v-if="current.mine && !current.cancelled" class="flex flex-wrap items-center gap-2">
-          <AppButton variant="primary" :disabled="busy" @click="editEvent(current)">Termin bearbeiten</AppButton>
-          <AppButton variant="danger-plain"  :disabled="busy" @click="openSheet('cancel')">Termin absagen</AppButton>
-        </div>
-        <RsvpControls v-else-if="!current.cancelled" :event="current" :busy="busy" @respond="rsvp(current, $event)" />
-      </template>
-
-      <form v-else-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">
+      <form v-if="sheet === 'editor' && draft" @submit.prevent="saveEvent($event.currentTarget)">
         <FormField>Titel des Termins<input v-model="draft.title" maxlength="75" required placeholder="Abendessen am Samstag"></FormField>
         <div class="my-3 grid grid-cols-2 gap-x-3 gap-y-3 [&>label]:m-0 [&>label]:min-w-0 [&_input]:appearance-none">
           <FormField>Startdatum<input :value="draft.date" type="date" required @input="changeStartDate($event.target.value)"></FormField>
-          <FormField>Startzeit<input v-model="draft.time" type="time" required></FormField>
+          <TimeField v-model="draft.time" label="Startzeit" required />
           <FormField>Enddatum<input v-model="draft.endDate" :min="draft.date" type="date" required></FormField>
-          <FormField>Endzeit<input v-model="draft.endTime" type="time" required></FormField>
+          <TimeField v-model="draft.endTime" label="Endzeit" required />
         </div>
-        <details class="my-2.5">
+        <details v-if="editorChoices === 'ready'" class="my-2.5">
           <summary class="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-[13px] font-bold">
             <span>Gastgeber</span><span class="flex items-center gap-1.5 font-semibold text-muted">{{ draft.hosts.length }} ausgewählt<Icon name="next" class="size-4 rotate-90" /></span>
           </summary>
@@ -980,14 +1196,14 @@ function resetCalendar() {
         <FormField checkbox class="my-2.5"><input :checked="draft.rsvpDeadlineEnabled" type="checkbox" @change="toggleRsvpDeadline($event.target.checked)"> Antwort erbeten</FormField>
         <div v-if="draft.rsvpDeadlineEnabled" class="my-3 grid grid-cols-2 gap-x-3 gap-y-3 [&>label]:m-0 [&>label]:min-w-0 [&_input]:appearance-none">
           <FormField>Datum<input v-model="draft.rsvpDeadlineDate" type="date" required :max="draft.date"></FormField>
-          <FormField>Uhrzeit<input v-model="draft.rsvpDeadlineTime" type="time" required :max="draft.rsvpDeadlineDate === draft.date ? draft.time : undefined"></FormField>
+          <TimeField v-model="draft.rsvpDeadlineTime" label="Uhrzeit" required :max="draft.rsvpDeadlineDate === draft.date ? draft.time : undefined" />
         </div>
         <p v-if="draft.rsvpDeadlineEnabled" class="-mt-1 text-[13px] leading-[1.4] text-muted">Auch nach diesem Zeitpunkt können Gäste noch antworten.</p>
         <FormField>Ort <input v-model="draft.place" maxlength="80" placeholder="Ort hinzufügen"></FormField>
         <FormField>Notizen<textarea v-model="draft.note" maxlength="350" rows="2" placeholder="Was sollen die Gäste wissen?"></textarea></FormField>
         <ImageSelector :key="draft.id ?? 'new'" :photo="draft.photo" />
         <FormField v-if="draft.photo" checkbox><input name="remove_photo" type="checkbox"> Titelbild entfernen</FormField>
-        <fieldset v-if="inviteGroups.length">
+        <fieldset v-if="editorChoices === 'ready' && inviteGroups.length">
           <legend>Gruppen einladen</legend>
           <div v-for="(group, index) in inviteGroups" :key="group.id">
             <div class="flex items-center">
@@ -1006,18 +1222,31 @@ function resetCalendar() {
             </ul>
           </div>
         </fieldset>
-        <fieldset v-if="individualInvitees.length">
+        <fieldset v-if="editorChoices === 'ready' && individualInvitees.length">
           <legend>Personen einladen</legend>
           <FormField v-for="person in individualInvitees" :key="person.id" checkbox><input v-model="draft.people" type="checkbox" :value="person.id"> {{ person.name }}</FormField>
         </fieldset>
-        <AppButton variant="primary" class="mt-2 w-full" :disabled="busy || !draft.hosts.length" type="submit">{{ draft.id ? 'Termin speichern' : 'Termin veröffentlichen' }}</AppButton>
+        <fieldset class="bg-panel">
+          <FormField checkbox><input v-model="draft.plusOneEnabled" type="checkbox"> Plus eins willkommen</FormField>
+        </fieldset>
+        <p v-if="editorChoices === 'loading'" role="status" class="text-sm text-muted">Gastgeber und Einladungsoptionen werden geladen…</p>
+        <AppButton v-else-if="editorChoices === 'failed'" variant="soft" @click="loadEditorChoices">Einladungsoptionen erneut laden</AppButton>
+        <AppButton variant="primary" class="mt-2 w-full" :disabled="busy || editorChoices !== 'ready' || !draft.hosts.length" type="submit">{{ draft.id ? 'Termin speichern' : 'Termin veröffentlichen' }}</AppButton>
       </form>
 
       <template v-else-if="sheet === 'cancel'">
         <p>Die Gäste sehen, dass der Termin abgesagt wurde. In persönlichen Kalenderabos wird er entfernt.</p>
         <div class="flex flex-wrap items-center gap-2">
-          <AppButton variant="soft" :disabled="busy" @click="openSheet('details')">Termin beibehalten</AppButton>
+          <AppButton variant="soft" :disabled="busy" @click="dialog.close()">Termin beibehalten</AppButton>
           <AppButton variant="danger"  :disabled="busy" @click="cancelEvent">Termin absagen</AppButton>
+        </div>
+      </template>
+
+      <template v-else-if="sheet === 'delete-event'">
+        <p>«{{ sheetEvent?.title }}» wird zusammen mit dem Chat und allen Antworten endgültig für Gastgeber und Eingeladene gelöscht.</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <AppButton variant="soft" :disabled="busy" @click="dialog.close()">Abbrechen</AppButton>
+          <AppButton variant="danger" :disabled="busy || !sheetEvent?.mine || !sheetEvent.cancelled" @click="deleteCancelledEvent">Für alle löschen</AppButton>
         </div>
       </template>
 
@@ -1038,8 +1267,38 @@ function resetCalendar() {
         <AppButton variant="primary" :disabled="busy" @click="resetCalendar">Kalenderlink zurücksetzen</AppButton>
       </template>
     </AppSheet>
-    <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-2 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
+    <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
   </div>
   <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
+  <WhatsNew v-if="me?.approved" :key="me.id" :account-id="me.id" :eligible="whatsNewEligible" />
   <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
 </template>
+
+<style scoped>
+.opening-track {
+  /* Overlap the white border to cover the GIF’s antialiased inner edge. */
+  position: absolute;
+  left: calc(100% * 15 / 660);
+  top: calc(100% * 222 / 246);
+  width: calc(100% * 630 / 660);
+  height: calc(100% * 9 / 246);
+  overflow: hidden;
+}
+
+.opening-fill {
+  height: 100%;
+  max-width: 90%;
+  background: #faf8e9;
+  animation: opening-fill linear both;
+  transition: max-width 150ms ease-out;
+}
+
+.opening-fill-ready {
+  max-width: 100%;
+}
+
+@keyframes opening-fill {
+  from { width: 0; }
+  to { width: 100%; }
+}
+</style>

@@ -3,6 +3,8 @@ import { angleDelta, clamp, ease, mix, radius, worldXZ, wrap } from './geodesy.j
 import { roadLeg } from './race-road.js';
 export { clamp, ease, lonLat, worldXZ } from './geodesy.js';
 
+export const flightPlaybackRates = Object.freeze([1, 1.5, 2, 3, 5]);
+
 export function coursePosition(course, progress) {
   const { x, y } = course.pose(progress);
   return worldXZ(unproject([x, y]));
@@ -10,8 +12,7 @@ export function coursePosition(course, progress) {
 
 export function coursePlaces({ places,progressNear }) {
   return [
-    ['Rapperswil', 'Start / Ziel · Zürichsee', places.home],
-    ['Insel Lützelau', 'Seeetappe · Zürichsee', places.island],
+    ['Rapperswil', 'Seedamm · Start / Ziel', places.home],
     ['Seedamm','Strassenbrücke · Hurden',project([8.80810,47.21935])],
     ['Zürich', 'Limmatstadt · ZH', places.zurich],
     ['Luzern', 'Vierwaldstättersee · LU', places.luzern],
@@ -205,7 +206,7 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
     const times=[0], weights=[], names=[];
     const occupied=groups.map(group=>{
       const km=distanceAt(group.progress),vehicle=group.position??centre(group.progress);
-      const close=(group.progress<course.waterEnd||roadLeg(course,group.progress))&&!vehicle.bore?1:0;
+      const close=roadLeg(course,group.progress)&&!vehicle.bore?1:0;
       const point=group.anchor?.toArray()??[vehicle.x,vehicle.y+(close?.002:vehicle.bore?.kind==='rail'?.16:.08),vehicle.z];
       let best=km,cost=Infinity;
       const cover=group.position?.bore?group.position.ground-group.position.y:0;
@@ -227,13 +228,14 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
         cover=Math.max(cover,entry.cover*(1-ease(clamp((d-.7)/3,0,1))));
         if(entry.close) {
           close=Math.max(close,1-ease(clamp((d-.045)/3.2,0,1)));
-          vehicleSlow=Math.max(vehicleSlow,1-ease(clamp((d-.075)/.40,0,1)));
+          vehicleSlow=Math.max(vehicleSlow,1-ease(clamp((d-.075)/.14,0,1)));
         }
       }
       let blend=0;
       for(const entry of occupied) blend+=Math.exp((gap-Math.abs(entry.km-km))/2);
       const smooth=occupied.length?Math.max(0,gap-2*Math.log(blend)):Infinity;
-      const dip=1-ease(clamp((smooth-1)/22,0,1)),slow=1-ease(clamp((smooth-.50)/5,0,1));
+      const dip=1-ease(clamp((smooth-1)/22,0,1));
+      const slow=1-ease(clamp((smooth-.25)/1.50,0,1));
       return {dip,slow,cover,close,vehicleSlow,gap:smooth,stop:gap<3?stop:undefined};
     }
     for(let i=0;i<samples;i++) {
@@ -262,7 +264,9 @@ export function cameraRail(course,ground,landmarks=[],network=null) {
       const scenic=mix(express,cruise*.77,(weights[i-1]+weights[i])/2);
       const yaw=yawAt(i/samples);
       const kmStep=distance[i]-distance[i-1];
-      speeds.push(Math.min(.39*kmStep/Math.max(.000001,Math.abs(angleDelta(prevYaw,yaw))),mix(mix(scenic,.19,slow),.024,vehicleSlow)));
+      // The starting grid has no run-up. Ease into the normal car pass over the first 100 m.
+      const carPass=mix(.010,.024,ease(clamp(km/.10,0,1)));
+      speeds.push(Math.min(.39*kmStep/Math.max(.000001,Math.abs(angleDelta(prevYaw,yaw))),mix(mix(scenic,.19,slow),carPass,vehicleSlow)));
       prevYaw=yaw;
     }
     // Brake before a bend and ease back up to cruise after it. This also
@@ -290,8 +294,7 @@ export function makeFlightPlan(groups, timing, end=groups.at(-1)?.progress??0) {
   }
   add('orbit', 6.2, 0);
   add('arrival', 4.2, 0);
-  // The zero-point boat is berthed just off the quay. Let the camera pass it
-  // on the same clock even when no part of the race has been revealed yet.
+  // Pass the starting grid even when no part of the race has been revealed yet.
   const cameraEnd=groups.length?Math.max(end,timing.progressAtDistance(.065)):end;
   if(cameraEnd>0) add('course',timing.timeAt(cameraEnd),end);
   add('pullback',8,end);

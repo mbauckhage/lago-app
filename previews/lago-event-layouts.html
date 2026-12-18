@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lago · Termin-Designs</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#151f28;color:#f1f6f7;font:15px system-ui,sans-serif}button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2px solid #f2a3ad;outline-offset:3px}.toolbar{max-width:1120px;margin:auto;padding:24px 16px 18px}.toolbar header,.bar,.top,.actions,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.toolbar h1{font-size:19px;margin:0}.switch,.options,.actions,.counts{display:flex;gap:5px;flex-wrap:wrap}.options{margin-top:16px}.toolbar button,.tabs button{background:#263542;border:0;border-radius:8px;padding:9px 12px}.toolbar button[aria-pressed=true],.tabs button[aria-pressed=true]{background:#d4e6ed;color:#203340}.hint{color:#afc4ce;margin:12px 0 0;font-size:13px}
+.stage{width:min(1120px,calc(100% - 24px));margin:0 auto 24px;container-type:inline-size;background:#263b4b;border:1px solid #435767;border-radius:18px;min-height:560px}.stage.mobile{width:min(390px,calc(100% - 24px))}.screen{padding:24px;max-width:1060px;margin:auto}.bar{margin-bottom:16px;color:#d7e6ed;font-size:13px;font-weight:650}.brand{color:#f4a0a8;font-size:19px;font-weight:850;letter-spacing:-.06em}.hero,.panel{background:#334a5b;border-radius:16px;padding:20px}.hero{margin-bottom:12px}.top{align-items:flex-start}.hero h2{font-size:clamp(25px,4cqw,40px);letter-spacing:-.055em;line-height:1.05;margin:2px 0 12px}.meta{display:flex;flex-wrap:wrap;gap:9px 22px;color:#d3e1e7;margin-top:16px}.muted,small{color:#c4d6df}.icon,.primary,.count,.action{border:0;border-radius:8px;background:#435c6c;padding:9px 11px}.icon{display:grid;place-items:center;width:38px;height:38px;padding:7px}.icon svg,.meta svg{width:17px;height:17px;flex:none}.meta span{display:flex;align-items:center;gap:7px}.primary{background:#d1e5ee;color:#213744;font-weight:750}.count{font-size:13px}.count strong{margin-left:3px}.count[aria-pressed=true]{background:#d0e4ed;color:#203644}.counts{margin-top:12px}.group:empty{display:none}.group{margin:10px 0 0;color:#d7e6ec;font-size:13px}.section h3{font-size:17px;letter-spacing:-.02em;margin:0}.section p{margin:6px 0 0}.section .row{flex-wrap:wrap}.stack,.column{display:grid;gap:12px;align-content:start}.trip{margin-top:12px;border-top:1px solid #597080;padding-top:10px}.trip .muted{display:block;margin:4px 0 9px}.trip ol{padding-left:13px;margin:0;list-style:none;border-left:2px solid #8298a5;color:#d7e4ea;font-size:14px;line-height:1.8}.action{background:transparent;color:#d5eaf3;padding:9px 0;text-align:left;font-weight:650}.danger{color:#ffb0b7}.footer{display:flex;flex-wrap:wrap;gap:5px 18px}.list,.sidebar,.sheets{padding:0;overflow:hidden}.list>.section,.list>.footer,.sidebar>.section,.sidebar>.footer,.sheets>.section,.sheets>.footer{padding:16px 20px}.list>*+*,.sidebar>*+*,.sheets>*+*{border-top:1px solid #536b7a}.overview{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;align-items:start}.tabs{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}.tabbody{min-height:198px}.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}.split .hero{margin:0}.split .meta{display:grid}.status{padding:15px 0 0}.disclosure{padding:0}.disclosure summary{padding:15px 20px;font-weight:700;cursor:pointer}.disclosure .section{border-top:1px solid #536b7a;padding:15px 20px}.disclosure summary small{float:right;font-weight:500;margin-left:8px}dialog{max-width:min(440px,calc(100vw - 28px));width:100%;background:#334a5b;color:#f1f6f7;border:1px solid #6e8695;border-radius:16px;padding:22px}dialog::backdrop{background:#101821c9}dialog h3{margin-top:0}dialog label{display:block;margin:10px 0}dialog form{margin-top:16px;display:flex;gap:8px;justify-content:flex-end}
+@container (max-width:620px){.screen{padding:13px}.hero,.panel{border-radius:13px}.hero{padding:16px}.meta{display:grid}.split,.overview{grid-template-columns:1fr}.list>.section,.list>.footer,.sidebar>.section,.sidebar>.footer,.sheets>.section,.sheets>.footer{padding:13px 15px}.hero h2{font-size:26px}.counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.count{text-align:left}.tabbody{min-height:0}.top{gap:7px}.icon{width:33px;height:33px}.footer{gap:0 16px}}@media(max-width:650px){.toolbar header{align-items:flex-start;flex-direction:column}}
+</style>
+<div class="toolbar">
+<header><h1>Lago · Termin-Designs</h1><div class="switch" aria-label="Ansichtsgrösse"><button data-size="desktop" aria-pressed="true">Desktop</button><button data-size="mobile" aria-pressed="false">Mobile</button></div></header>
+<nav class="options" aria-label="Design wählen"></nav><p class="hint"></p>
+</div>
+<main class="stage" aria-label="Termin-Vorschau"><div class="screen"></div></main>
+<dialog aria-labelledby="dialog-title"><h3 id="dialog-title"></h3><div id="dialog-content"></div><form method="dialog"><button class="icon" aria-label="Schliessen">×</button><button class="primary" id="dialog-confirm" value="confirm" hidden>Speichern</button></form></dialog>
+<script>
+const designs = [
+  ['Einheitliche Karten','Jeder Bereich erhält dieselbe Kartenfläche. Am Desktop stehen Antworten und Fahrten nebeneinander.'],
+  ['Kompakte Liste','Unter den Termindetails bündelt eine gemeinsame Fläche alle Inhalte mit dezenten Trennlinien.'],
+  ['Tabs','Die Termindetails bleiben sichtbar. Über die Tabs wechselst du zwischen Anwesenheit, Antworten und Fahrten.'],
+  ['Organisation im Seitenbereich','Termindetails und Antworten stehen zusammen. Fahrten und Verwaltung stehen am Desktop in einer eigenen Spalte.'],
+  ['Aufklappbare Bereiche','Anwesenheit, Antworten und Fahrten lassen sich unabhängig aufklappen. Die geplante Fahrt ist direkt sichtbar.']
+];
+const icons = {
+  chat:'<path d="M4 5h16v11H9l-5 4zM8 9h8m-8 3h5"/>',
+  share:'<path d="M12 15V3m-4 4 4-4 4 4m-9 5H4v9h16v-9h-3"/>',
+  calendar:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v5m8-5v5M4 10h16"/>',
+  pin:'<path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2"/>',
+  people:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m2-15a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 4v2"/>'
+};
+const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+let design = 0;
+let tab = 0;
+let reviewed = false;
+const attendance = { 'Lea Keller': true, 'Noah Frei': true };
+const tabs = ['Anwesenheit','Antworten','Fahrgemeinschaften'];
+const hero = () => `<section class="hero"><div class="top"><h2>Kaffee am Markt</h2><div class="actions">
+<button class="icon" data-dialog="chat" aria-label="Chat">${svg('chat')}</button><button class="icon" data-dialog="share" aria-label="Teilen">${svg('share')}</button>
+</div></div><div class="muted">Organisiert von <strong>Mischa</strong></div><div class="meta">
+<span>${svg('calendar')}Do. 26. Nov. · 11:00 – 13:00</span><span>${svg('pin')}Marktplatz</span><span>${svg('people')}3 Personen</span></div></section>`;
+const check = () => `<section class="section"><div class="row"><h3>Wer war tatsächlich dabei?</h3><button class="primary" data-dialog="attendance">${reviewed ? 'Anwesenheit korrigieren' : 'Anwesenheit prüfen'}</button></div></section>`;
+const replies = () => `<section class="section"><h3>Antwortübersicht</h3><div class="counts">${['Dabei','Vielleicht','Abgesagt','Offen'].map((label,i)=>`<button class="count" data-group="${i}" aria-pressed="false">${label} <strong>${i===0?2:0}</strong></button>`).join('')}</div><p class="group" aria-live="polite"></p></section>`;
+const car = () => `<section class="section"><div class="row"><h3>Fahrgemeinschaften</h3><small>1 Auto · 0 frei</small></div><div class="trip"><div class="row"><strong>Blauer Kombi</strong><small>Voll</small></div><span class="muted">Mischa</span><ol><li><strong>Lea Keller</strong> · 10:30 · Schiffsteg</li><li><strong>Noah Frei</strong> · 10:45 · Bahnhof</li></ol></div></section>`;
+const footer = () => `<div class="footer"><button class="action" data-dialog="edit">Termin bearbeiten</button><button class="action danger" data-dialog="cancel">Termin absagen</button></div>`;
+const panel = content => `<div class="panel">${content}</div>`;
+const screen = document.querySelector('.screen');
+const options = document.querySelector('.options');
+const stage = document.querySelector('.stage');
+const dialog = document.querySelector('dialog');
+const confirmButton = document.querySelector('#dialog-confirm');
+options.innerHTML = designs.map(([label],i)=>`<button data-design="${i}">${label}</button>`).join('');
+function render() {
+  const layouts = [
+    () => `<div class="stack">${panel(check())}<div class="overview">${panel(replies())}${panel(car())}</div>${panel(footer())}</div>`,
+    () => `<div class="panel list">${check()}${replies()}${car()}${footer()}</div>`,
+    () => `<div class="tabs" aria-label="Terminbereiche">${tabs.map((title,i)=>`<button data-tab="${i}" aria-pressed="${tab===i}">${title}</button>`).join('')}</div><div class="panel tabbody">${[check,replies,car][tab]()}</div><div class="status">${footer()}</div>`,
+    () => `<div class="split"><div class="column">${hero()}${panel(replies())}</div><div class="panel sidebar">${car()}${check()}${footer()}</div></div>`,
+    () => `<div class="stack"><details class="panel disclosure"><summary>Anwesenheit</summary>${check()}</details><details class="panel disclosure"><summary>Antwortübersicht <small>2 dabei</small></summary>${replies()}</details><details class="panel disclosure" open><summary>Fahrgemeinschaften <small>1 Auto · 0 frei</small></summary>${car().replace(/<div class="row"><h3>Fahrgemeinschaften<\/h3><small>1 Auto · 0 frei<\/small><\/div>/,'')}</details><details class="panel disclosure"><summary>Termin verwalten</summary><div class="section">${footer()}</div></details></div>`
+  ];
+  document.querySelector('.hint').textContent = designs[design][1];
+  for (const button of options.children) button.setAttribute('aria-pressed',Number(button.dataset.design)===design);
+  screen.innerHTML = `<div class="bar"><span class="brand">Lago</span><span>Termindetails</span></div>${design===3?'':hero()}${layouts[design]()}`;
+}
+options.addEventListener('click', ({target}) => {
+  if (!target.matches('[data-design]')) return;
+  design = Number(target.dataset.design);
+  tab = 0;
+  render();
+});
+document.querySelector('.switch').addEventListener('click', ({target,currentTarget}) => {
+  if (!target.matches('[data-size]')) return;
+  stage.classList.toggle('mobile',target.dataset.size==='mobile');
+  for (const button of currentTarget.children) button.setAttribute('aria-pressed',button===target);
+});
+function openDialog(kind) {
+  const content = {
+    attendance:['Wer war tatsächlich dabei?',Object.entries(attendance).map(([name,present])=>`<label><input type="checkbox" value="${name}" ${present?'checked':''}> ${name}</label>`).join('')],
+    chat:['Terminchat','<p>Noch keine Nachrichten.</p>'],
+    share:['Termin teilen','<p>Kaffee am Markt · Do. 26. Nov. · 11:00 – 13:00 · Marktplatz</p>'],
+    edit:['Termin bearbeiten','<p>Terminname, Datum, Ort und Gäste werden im Bearbeitungsformular geändert.</p>'],
+    cancel:['Termin absagen','<p>Kaffee am Markt würde abgesagt und die Gäste würden benachrichtigt.</p>']
+  };
+  dialog.dataset.kind = kind;
+  document.querySelector('#dialog-title').textContent = content[kind][0];
+  document.querySelector('#dialog-content').innerHTML = content[kind][1];
+  confirmButton.hidden = kind!=='attendance';
+  dialog.returnValue = '';
+  dialog.showModal();
+}
+screen.addEventListener('click', ({target}) => {
+  const button = target.closest('button');
+  if (!button) return;
+  if (button.dataset.tab !== undefined) {
+    tab = Number(button.dataset.tab);
+    render();
+    screen.querySelector(`[data-tab="${tab}"]`).focus();
+  }
+  if (button.dataset.group !== undefined) {
+    const active = button.getAttribute('aria-pressed')!=='true';
+    const section = button.closest('.section');
+    for (const item of section.querySelectorAll('[data-group]')) item.setAttribute('aria-pressed',active && item===button);
+    section.querySelector('.group').textContent = active ? (button.dataset.group==='0'?'Lea Keller · Noah Frei':'Keine Gäste in dieser Gruppe.') : '';
+  }
+  if (button.dataset.dialog) openDialog(button.dataset.dialog);
+});
+dialog.addEventListener('close', () => {
+  if (dialog.returnValue!=='confirm' || dialog.dataset.kind!=='attendance') return;
+  for (const checkbox of dialog.querySelectorAll('input[type="checkbox"]')) attendance[checkbox.value] = checkbox.checked;
+  reviewed = true;
+  screen.querySelector('[data-dialog="attendance"]').textContent = 'Anwesenheit korrigieren';
+});
+render();
+</script>
+</html>

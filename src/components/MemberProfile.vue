@@ -1,4 +1,5 @@
 <script setup>
+import vHorizontalSwipe from '../horizontal-swipe.js';
 import { computed, useId } from 'vue';
 import { memberEvents } from '../member-events.js';
 import UnreadBadge from './UnreadBadge.vue';
@@ -6,34 +7,14 @@ import Icon from '../Icon.vue';
 import AppAvatar from './ui/AppAvatar.vue';
 import AppButton from './ui/AppButton.vue';
 
-const props = defineProps({ crewEnabled: Boolean, person: Object, events: Array, selectedTab: String, own: Boolean, labelDate: Function });
+const props = defineProps({ crewEnabled: Boolean, person: Object, events: Array, selectedTab: String, own: Boolean, labelDate: Function, points: Object });
 const emit = defineEmits(['back', 'open', 'update:selectedTab']);
 const visibleEvents = computed(() => memberEvents(props.events, props.person.id, props.selectedTab));
 const tabGroup = useId();
 const tabs = [{ id: 'all', label: 'Alle Termine' }, { id: 'own', label: 'Eigene Termine' }];
-const categoryLabels = { core: 'core', ad_on: 'Ad on', circle: 'circle' };
-const categoryColors = { core: 'bg-red-500', ad_on: 'bg-blue-500', circle: 'bg-green-500' };
 
-let swipeStart = null;
-
-function startSwipe(event) {
-  swipeStart = event.touches.length === 1 ? event.touches[0] : null;
-}
-
-function finishSwipe(event) {
-  const start = swipeStart;
-  swipeStart = null;
-  if (!start || event.touches.length) return;
-  const end = event.changedTouches[0];
-  if (start.identifier !== end.identifier) return;
-
-  const dx = end.clientX - start.clientX;
-  const dy = end.clientY - start.clientY;
-  if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-
-  // Suppress the tap a browser can generate on the tile under the finger.
-  if (event.cancelable) event.preventDefault();
-  const next = tabs[dx < 0 ? 1 : 0].id;
+function swipeTabs(direction) {
+  const next = tabs[direction < 0 ? 1 : 0].id;
   if (next !== props.selectedTab) emit('update:selectedTab', next);
 }
 
@@ -52,12 +33,21 @@ function navigateTabs(event, index) {
     <AppButton v-if="!own" variant="plain" class="mb-4 self-start !pl-0" @click="$emit('back')"><Icon name="prev" /> Zurück</AppButton>
     <div class="mb-6 flex items-center gap-3.5">
       <AppAvatar :name="person.name" :photo="person.photo" large />
-      <h1 tabindex="-1" class="my-0 min-w-0 flex-1 wrap-anywhere">{{ person.name }}</h1>
+      <div class="min-w-0 flex-1">
+        <h1 tabindex="-1" class="my-0 wrap-anywhere">{{ person.name }}</h1>
+        <dl v-if="points" aria-label="Punkte" class="mt-1.5 flex items-baseline gap-2 text-xs leading-tight text-muted">
+          <div class="flex min-w-0 items-baseline gap-1">
+            <dt>Teilnahme</dt><dd class="order-first font-bold tabular-nums text-on-wash">{{ points.attendance }}</dd>
+          </div>
+          <div class="flex min-w-0 items-baseline gap-1 border-l border-line pl-2">
+            <dt>Gastgeber</dt><dd class="order-first font-bold tabular-nums text-on-wash">{{ points.hosting }}</dd>
+          </div>
+        </dl>
+      </div>
     </div>
-    <p v-if="crewEnabled && person.category" class="-mt-4 mb-4 flex items-center gap-2 text-sm text-muted"><span aria-hidden="true" class="size-2.5 shrink-0 rounded-full" :class="categoryColors[person.category]"></span>{{ categoryLabels[person.category] }}</p>
     <p v-if="crewEnabled" class="-mt-4 mb-5 text-sm text-muted">Geburtstag · {{ person.birthday ? labelDate(person.birthday, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Noch nicht angegeben' }}</p>
     <p v-if="crewEnabled && person.nicknames?.length" class="-mt-4 mb-5 text-sm text-muted">Spitznamen · {{ person.nicknames.join(', ') }}</p>
-    <div class="flex-1 touch-[pan-y_pinch-zoom]" @touchstart.passive="startSwipe" @touchend="finishSwipe" @touchcancel="swipeStart = null">
+    <div class="flex-1 [touch-action:pan-y_pinch-zoom]" v-horizontal-swipe="swipeTabs">
       <div role="tablist" aria-label="Terminauswahl" class="flex gap-0 border-b border-line sm:gap-6">
         <button v-for="(tab, index) in tabs" :id="`${tabGroup}-${tab.id}`" :key="tab.id" type="button"
           role="tab" :aria-selected="selectedTab === tab.id" :aria-controls="`${tabGroup}-events`"

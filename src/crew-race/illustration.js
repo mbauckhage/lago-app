@@ -34,7 +34,7 @@ export const lakePolygons=[
 ];
 export function createRaceCourse() {
 const outbound=streets.outbound.map(project),finish=streets.finish.map(project);
-const home=finish.at(-1),island=project([8.782,47.219]),dock=outbound[0];
+const home=outbound[0];
 const zurich=project([8.54,47.38]), fiesch=project([8.13,46.40]);
 const tenero = project([8.882, 46.182]);
 const scuol=project([10.30,46.795]), sent=project([10.336,46.817]), bendel=project([9.14,47.28]);
@@ -43,10 +43,8 @@ const lausanne = project([6.633, 46.522]), stGallen = project([9.377, 47.424]);
 const klosters = project([9.884, 46.856]), sagliains = project([10.096, 46.762]);
 const via=(...coords)=>coords.map(project);
 const corners=[
-  home, ...via([8.808,47.2255],[8.794,47.224]), island,
-  ...via([8.792,47.2175],[8.806,47.2234],[8.8126,47.2258]), dock,
-  // Left bank to Zürich, then across the Mittelland to Lake Geneva.
-  ...outbound.slice(1), ...via([8.714,47.201],[8.674,47.204],[8.641,47.220],[8.604,47.245],[8.577,47.263],[8.554,47.291],[8.536,47.307],[8.535,47.338]), zurich,
+  // From the Rapperswil abutment across the Seedamm, then along the left bank to Zürich.
+  ...outbound, ...via([8.714,47.201],[8.674,47.204],[8.641,47.220],[8.604,47.245],[8.577,47.263],[8.554,47.291],[8.536,47.307],[8.535,47.338]), zurich,
     ...via([8.49,47.36],[8.41,47.31],[8.38,47.25],[8.41,47.20],[8.43,47.16],[8.38,47.115],[8.32,47.09]), luzern,
     ...via([8.26,47.054],[8.19,47.08],[8.165,47.12],[8.095,47.164],[7.99,47.188],[7.88,47.214],
       [7.77,47.202],[7.67,47.158],[7.585,47.145],[7.55,47.09],[7.51,47.018]), bern,
@@ -82,7 +80,7 @@ const corners=[
   ...via([9.12,47.265],[9.09,47.275],[9.08,47.245],[9.065,47.235],[9.04,47.225],[9.01,47.224],[8.98,47.216],[8.94,47.22]),
   ...finish.slice(0,-1)
 ];
-const dockCorner=corners.indexOf(dock),exitCorner=corners.indexOf(outbound.at(-1)),finishCorner=corners.indexOf(finish[0]);
+const exitCorner=outbound.length-1,finishCorner=corners.indexOf(finish[0]);
 const path = [], dist = [], starts=[];
 let length = 0;
 function append(p) {
@@ -96,7 +94,7 @@ for (let i = 0; i < corners.length; i++) {
   const [a, b, c, d] = [-1, 0, 1, 2].map(j => corners[(i + j + corners.length) % corners.length]);
   // Keep the mapped bends and intersections. Densify long straights for terrain
   // sampling without rounding corners or giving every OSM vertex 32 samples.
-  if((i>=dockCorner && i<exitCorner)||i>=finishCorner) {
+  if(i<exitCorner||i>=finishCorner) {
     const steps=Math.max(1,Math.ceil(Math.hypot(c[0]-b[0],c[1]-b[1])/.10));
     for(let j=0;j<steps;j++) append(b.map((v,k)=>v+(c[k]-v)*j/steps));
     continue;
@@ -139,7 +137,6 @@ function progressNear([x,y]) {
   }
   return dist[index]/length;
 }
-const dockIndex=starts[dockCorner],waterEnd=dist[dockIndex]/length;
 const railStartIndex = starts[corners.indexOf(sagliains)];
 const railEndIndex = starts[corners.indexOf(klosters)];
 const railStart = dist[railStartIndex] / length;
@@ -150,18 +147,18 @@ const vereina = {
   end: railEnd + stationApproach,
   ...pose((railStart + railEnd) / 2)
 };
-const localRoad=i=>(i>=dockIndex && i<=starts[exitCorner])||i>=starts[finishCorner];
+const localRoad=i=>i<=starts[exitCorner]||i>=starts[finishCorner];
 const regionalRoadWeight=p=>{
   const t=Math.max(0,Math.min(1,(p-dist[starts[exitCorner]]/length)/.0015,(dist[starts[finishCorner]]/length-p)/.0015));
   return t*t*(3-2*t);
 };
-const seedamm={spans:streets.bridges.map(pair=>pair.map(i=>starts[dockCorner+i])),last:starts[dockCorner+streets.causewayEnd]};
-return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,waterEnd,railStart,railEnd,stationApproach,vereina,dockIndex,railStartIndex,railEndIndex,localRoad,regionalRoadWeight,seedamm,
+const seedamm={spans:streets.bridges.map(pair=>pair.map(i=>starts[i])),last:starts[streets.causewayEnd]};
+return { path, pose, indexAt,prefix,progressNear,progressAtIndex:i=>dist[i]/length,railStart,railEnd,stationApproach,vereina,railStartIndex,railEndIndex,localRoad,regionalRoadWeight,seedamm,
   lengthKm:path.slice(1).reduce((sum,pt,i)=>{
     const [lon,lat]=unproject(pt),[west,south]=unproject(path[i]);
     return sum+6371*Math.PI/180*Math.hypot((lon-west)*Math.cos((lat+south)*Math.PI/360),lat-south);
   },0),
-  places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, klosters, sagliains, stGallen, bendel } };
+  places: { home, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, klosters, sagliains, stGallen, bendel } };
 }
 
 export function createRaceMap(canvas, routeEnd) {
@@ -197,8 +194,8 @@ function caption(x, y, label) {
 }
 const border = countryRings.map(ring => ring.map(project));
 const course=createRaceCourse(),path=course.prefix(routeEnd);
-const { pose, waterEnd, railStart, railEnd, stationApproach, vereina, dockIndex, railStartIndex, railEndIndex,
-  places: { home, island, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, stGallen, bendel } } = course;
+const { pose, railStart, railEnd, stationApproach, vereina, railStartIndex, railEndIndex,
+  places: { home, zurich, luzern, bern, lausanne, fiesch, tenero, scuol, sent, stGallen, bendel } } = course;
 const meadow='#adc58c', ink='#344f49';
 for(let i=0;i<3500;i++){let x=rand()*1600,y=rand()*1000;rect(x,y,1+rand()*2,1,'rgba(255,255,255,.08)')}
 function traceRings(rings){
@@ -268,15 +265,15 @@ for(const polygon of lakePolygons){
   g.fillStyle='#69b7bf';g.fill('evenodd');
   g.strokeStyle='#518f9a';g.lineWidth=1.25;g.stroke();
 }
+const island=project([8.782,47.219]);
 ellipse(island[0],island[1],3,1.8,'#f2d59e');ellipse(island[0],island[1]-1,2.5,1.3,'#74a46c');
 const roads = vereina
-  ? [path.slice(dockIndex, railStartIndex + 1), path.slice(railEndIndex)]
-  : [path.slice(dockIndex)];
+  ? [path.slice(0, railStartIndex + 1), path.slice(railEndIndex)]
+  : [path];
 for (const road of roads) {
   if(road.length<2) continue;
   line(road,'#576d5b',15);line(road,'#f7e4b7',12);line(road,'#a35845',8);line(road,'#f9ae75',4);
 }
-const water = path.slice(0, dockIndex + 1);
 if (vereina && routeEnd>=railStart) {
   const tracks = path.slice(railStartIndex, railEndIndex + 1);
   line(tracks, '#71826d', 12);
@@ -299,7 +296,6 @@ if (vereina && routeEnd>=railStart) {
     g.restore();
   }
 }
-if(water.length>1) {g.setLineDash([4,6]);line(water,'#146683',5);g.setLineDash([]);}
 function drawIbex([x, y], facing) {
   g.save();
   g.translate(x, y);
@@ -363,8 +359,7 @@ function stop([x, y], label, dx, dy) {
 stop(fiesch,'Fiesch · VS',-55,-18);
 stop(zurich,'Zürich',-27,-24);
 {
-  stop(home, 'Rapperswil\nStart / Ziel', 24, -68);
-  stop(island, 'Insel Lützelau', 34, 76);
+  stop(home, 'Rapperswil\nSeedamm · Start / Ziel', 24, -68);
   stop(luzern, 'Luzern', -41, 27);
   stop(bern, 'Bern', -18, -29);
   stop(lausanne, 'Lausanne', -64, -28);
@@ -439,7 +434,7 @@ stop(zurich,'Zürich',-27,-24);
 }
 for (const [x, y, label] of stopCaptions) caption(x, y, label);
 g.save();g.translate(...home);for(let i=0;i<4;i++)for(let j=0;j<3;j++)rect(i*3,j*3-12,3,3,(i+j)%2?'#283832':'#fff6df');g.restore();
-function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boat){const wave=reduced?0:Math.sin(t/220)*2;line([[-24,wave-7],[-12,-4],[-6,-4]],'#d9faf4',2);line([[-24,7-wave],[-12,4],[-6,4]],'#d9faf4',2);poly([[-12,-6],[4,-6],[14,0],[4,6],[-12,6]],'#fff6de');rect(-8,-4,13,8,m.color);ellipse(0,0,3,3,ink);g.restore();return}ellipse(1,3,15,9,'#27383488');for(const x of [-10,6])for(const y of [-9,5])rect(x,y,6,5,'#17282d');rect(-11,-6,22,12,m.color);rect(-13,-8,4,16,'#253437');rect(5,-5,7,10,m.color);rect(8,-4,2,8,'#fff1c6');ellipse(-2,0,5,5,'#f9eac7');rect(-1,-4,3,8,'#2e4850');g.restore();if(!reduced){let k=(t/900+m.lane*.37)%1;ellipse(p.x-Math.cos(p.a)*(14+8*k),p.y-Math.sin(p.a)*(14+8*k),1+2*k,1+2*k,'rgba(235,232,206,'+(.4*(1-k))+')')}}
+function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);ellipse(1,3,15,9,'#27383488');for(const x of [-10,6])for(const y of [-9,5])rect(x,y,6,5,'#17282d');rect(-11,-6,22,12,m.color);rect(-13,-8,4,16,'#253437');rect(5,-5,7,10,m.color);rect(8,-4,2,8,'#fff1c6');ellipse(-2,0,5,5,'#f9eac7');rect(-1,-4,3,8,'#2e4850');g.restore();if(!reduced){let k=(t/900+m.lane*.37)%1;ellipse(p.x-Math.cos(p.a)*(14+8*k),p.y-Math.sin(p.a)*(14+8*k),1+2*k,1+2*k,'rgba(235,232,206,'+(.4*(1-k))+')')}}
 
   function train(progress) {
     const station = Math.max(railStart, Math.min(railEnd, progress));
@@ -474,8 +469,7 @@ function car(m,p,t,reduced){g.save();g.translate(p.x,p.y);g.rotate(p.a);if(p.boa
     return {
       x: p.x - Math.sin(p.a) * offset,
       y: p.y + Math.cos(p.a) * offset,
-      a: p.a,
-      boat: racer.shown > 0 && racer.shown < waterEnd
+      a: p.a
     };
   }
 

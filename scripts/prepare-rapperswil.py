@@ -1,11 +1,14 @@
 """Bake Rapperswil-Jona's survey. Requires numpy, Pillow, pyproj, rasterio, shapely >=2.1 and mapbox-vector-tile."""
 import argparse
+import csv
 import gzip
 import hashlib
+import io
 import json
 import math
 import shutil
 import struct
+import unicodedata
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -76,10 +79,18 @@ def catalog(cache,collection,bounds,suffix,area):
     save(cache,latest);return latest
 
 
-def register_date(cache):
+def address_ids(cache):
+    addresses=defaultdict(set)
     with zipfile.ZipFile(cached(cache/"address-register.zip",ADDRESSES)) as z:
         member=next(f for f in z.infolist() if f.filename.endswith(".csv"))
-        return "-".join(f"{n:02}" for n in member.date_time[:3])
+        with io.TextIOWrapper(z.open(member),encoding="utf-8-sig") as src:
+            for r in csv.DictReader(src,delimiter=";"):
+                if r["COM_FOSNR"]!="3340" or r["ADR_STATUS"]!="real": continue
+                if r["ADR_NUMBER"] and r["BDG_EGID"]:
+                    name=unicodedata.normalize("NFC",r["STN_LABEL"]+" "+r["ADR_NUMBER"])
+                    addresses[name].add(int(r["BDG_EGID"]))
+    if not addresses:raise ValueError("Empty municipal address register")
+    return addresses,"-".join(f"{n:02}" for n in member.date_time[:3])
 
 
 def basis(lon,lat):
@@ -241,7 +252,7 @@ def bake(cache):
         save(boundary,feat["geometry"])
     geo=shape(json.loads(boundary.read_text()));area=transform(LV.transform,geo);shapely.prepare(area)
     sheets=catalog(cache/"tiles.json",BUILDINGS,geo.bounds,".citygml.zip",geo)
-    date=register_date(cache);tiles={};records={};seen=set();count=Counter();egids=set();roof_ink=[];max_error=0.
+    addresses,date=address_ids(cache);tiles={};records={};seen=set();count=Counter();egids=set();roof_ink=[];max_error=0.
     for item,url in sorted(sheets.values(),reverse=True):
         archive=cached(cache/url.split("/")[-1],url);added=0
         with zipfile.ZipFile(archive) as z,z.open(next(f for f in z.namelist() if f.endswith(".gml"))) as src:
@@ -324,7 +335,9 @@ def bake(cache):
           "attribution":"©swisstopo · OpenFreeMap / OpenMapTiles / © OpenStreetMap contributors (ODbL 1.0)","tiles":listing}
     save(OUT/"index.json",info)
     buildings={eg:r for eg,r in records.items() if "anchor" in r}
-    catalogue={"revision":revision,"buildings":buildings}
+    # Never resolve an ambiguous house number by picking the nearest roof.
+    names={name:next(iter(ids)) for name,ids in addresses.items() if len(ids)==1 and next(iter(ids)) in buildings}
+    catalogue={"revision":revision,"addresses":names,"buildings":buildings}
     CATALOGUE.parent.mkdir(exist_ok=True,parents=True)
     CATALOGUE.write_bytes(gzip.compress(json.dumps(catalogue,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode(),mtime=0))
     print(len(seen),"survey objects,",len(egids),"registered buildings,",len(listing),"tiles,",dict(count),flush=True)

@@ -50,13 +50,18 @@ export async function setupPush(app, db, member, invalid, sendNotification = web
         WHERE available_at<=now() ORDER BY j.id LIMIT 20 FOR UPDATE OF j SKIP LOCKED`);
       for (const job of rows) {
         const isRegistration = job.kind === 'registration';
+        const eventDeleted = job.deleted_event_id !== null;
+        const eventId = job.deleted_event_id ?? job.event_id;
         const { rows: subscriptions } = await client.query(`SELECT s.*, (
           SELECT count(*)::integer FROM event_guests g JOIN events e ON e.id=g.event_id
           WHERE g.member_id=$1 AND NOT e.cancelled AND NOT EXISTS
             (SELECT 1 FROM responses r WHERE r.event_id=g.event_id AND r.member_id=g.member_id)
         ) AS badge_count FROM push_subscriptions s JOIN members m ON m.id=s.member_id
-          WHERE m.id=$1 AND m.approved AND m.push_updates AND (($3='registration' AND m.admin) OR (EXISTS(SELECT 1 FROM event_hosts WHERE event_id=$2 AND member_id=m.id) AND $3 IN ('created','chat')) OR EXISTS
-          (SELECT 1 FROM event_guests WHERE event_id=$2 AND member_id=m.id))`, [job.member_id, job.event_id, job.kind]);
+          WHERE m.id=$1 AND m.approved AND m.push_updates AND (
+            ($3='registration' AND m.admin) OR $4::boolean OR
+            ($3 IN ('created','chat') AND EXISTS (SELECT 1 FROM event_hosts WHERE event_id=$2 AND member_id=m.id)) OR
+            EXISTS (SELECT 1 FROM event_guests WHERE event_id=$2 AND member_id=m.id)
+          )`, [job.member_id, job.event_id, job.kind, eventDeleted]);
         const labels = { created: 'Termin veröffentlicht', cancelled: 'Abgesagt', updated: 'Termin aktualisiert', invitation: 'Neue Einladung', chat: 'Neue Chatnachricht' };
         const isChat = job.kind === 'chat';
         let retry = false;
@@ -68,9 +73,9 @@ export async function setupPush(app, db, member, invalid, sendNotification = web
                 body: 'Ein neues Mitglied hat sich registriert.',
                 tag: `registration-${job.registration_id}`, url: '/?view=members'
               } : {
-                body: `${labels[job.kind]}: ${job.title}`,
-                badgeCount: item.badge_count, tag: isChat ? `chat-${job.id}` : `event-${job.event_id}`,
-                url: `/?event=${job.event_id}${isChat ? '&view=chat' : ''}`
+                body: `${labels[job.kind]}: ${job.deleted_event_title ?? job.title}`,
+                badgeCount: item.badge_count, tag: isChat ? `chat-${job.id}` : `event-${eventId}`,
+                url: eventDeleted ? '/' : `/?event=${eventId}${isChat ? '&view=chat' : ''}`
               })
             }), { TTL: 86400, timeout: 10000 });
           } catch (err) {

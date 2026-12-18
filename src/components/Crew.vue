@@ -1,47 +1,38 @@
 <script setup>
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
-import CrewHome from './CrewHome.vue';
-import SettingsRow from './SettingsRow.vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import Icon from '../Icon.vue';
+import crewPanorama from '../crew-race/assets/mobile/alpine-chart.png';
 import AppAvatar from './ui/AppAvatar.vue';
-import AppButton from './ui/AppButton.vue';
 
 const props = defineProps({
-  groups: Array,
-  selected: Object,
-  members: Array,
+  groups: { type: Array, default: () => [] },
+  groupId: { type: String, default: null },
+  members: { type: Array, default: () => [] },
   viewerId: Number,
-  showMembers: Boolean,
-  api: { type: Function, required: true },
-  message: String,
+  loading: Boolean,
+  unavailable: Boolean,
   scrollRoot: { type: Object, default: null }
 });
-const emit = defineEmits(['open', 'select', 'refresh', 'unavailable']);
+const emit = defineEmits(['open', 'select', 'race-season-change']);
 const CrewRace = defineAsyncComponent(() => import('./CrewRace.vue'));
-const players = computed(() => [...(props.members ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'de-CH')));
-const menu = ref(null);
-function focusGroup(id) {
-  menu.value?.children[props.groups.findIndex(group => group.id === id)]?.focus();
-}
-defineExpose({ focusGroup });
-
-async function homeApi(path, method, body) {
-  const id = props.selected.id;
-  try {
-    const result = await props.api(path, method, body);
-    // A save can finish after the member has switched back to the map.
-    if (method === 'PUT' && props.selected?.id === id) emit('refresh');
-    return result;
-  } catch (problem) {
-    if (props.selected?.id === id && [401, 403, 404].includes(problem.status)) emit('unavailable', id);
-    throw problem;
-  }
-}
-
+const showMembers = defineModel('showMembers', { type: Boolean });
+const activeGroup = computed(() => props.groups.find(group => group.id === props.groupId));
+const players = computed(() => [...props.members].sort((a, b) => a.name.localeCompare(b.name, 'de-CH')));
 const visibleCount = ref(12);
 const canObserve = 'IntersectionObserver' in window;
 const visibleMembers = computed(() => canObserve ? players.value.slice(0, visibleCount.value) : players.value);
 const sentinel = ref(null);
 let observer;
+const menu = ref(null);
+const backButton = ref(null);
+
+async function chooseCrew(id) {
+  const previous = props.groupId;
+  emit('select', id);
+  await nextTick();
+  if (id) backButton.value?.focus();
+  else menu.value?.querySelectorAll('button')[props.groups.findIndex(group => group.id === previous)]?.focus();
+}
 
 function showMore() {
   visibleCount.value = Math.min(visibleCount.value + 12, players.value.length);
@@ -63,27 +54,39 @@ onMounted(() => {
 
 onUnmounted(() => observer?.disconnect());
 watch(sentinel, watchSentinel, { flush: 'post' });
-watch(() => props.selected?.id, () => { visibleCount.value = 12; });
+watch(() => props.groupId, () => { visibleCount.value = 12; });
 </script>
 
 <template>
-  <section aria-label="Crew" :class="{ 'flex min-h-0 flex-1 flex-col': selected && !showMembers }">
-    <div v-if="message" class="mb-3 rounded-xl bg-wash px-4 py-2 text-sm text-on-wash" role="status">
-      {{ message }} <AppButton variant="plain" @click="emit('refresh')">Erneut laden</AppButton>
+  <section aria-label="Crew" :class="activeGroup && 'relative flex min-h-0 flex-1 flex-col'">
+    <button v-if="activeGroup" ref="backButton" type="button"
+      class="grid size-11 shrink-0 place-items-center rounded-full bg-panel"
+      :class="showMembers ? 'mb-4' : 'absolute start-5 top-4 z-10 max-[360px]:start-3.5'"
+      aria-label="Zurück zur Crew-Auswahl" @click="chooseCrew(null)">
+      <Icon name="prev" />
+    </button>
+    <div v-else-if="groups.length" ref="menu" class="grid gap-3">
+      <button v-for="group in groups" :key="group.id" type="button"
+        class="relative isolate flex min-h-[206px] w-full min-w-0 items-end overflow-hidden rounded-2xl border border-line bg-panel p-4 text-left text-white hover:border-brand sm:min-h-[232px] sm:p-5"
+        :aria-label="`${group.name} – Strecke und Standings öffnen`" @click="chooseCrew(group.id)">
+        <img :src="crewPanorama" alt="" class="pointer-events-none absolute inset-0 -z-20 size-full object-cover object-center">
+        <span aria-hidden="true" class="crew-panorama-shade pointer-events-none absolute inset-0 -z-10"></span>
+        <AppAvatar v-if="group.photo" :name="group.name" :photo="group.photo" aria-hidden="true"
+          class="absolute end-4 top-4 size-11! ring-1 ring-white/35" />
+        <span class="grid min-w-0 gap-1">
+          <strong class="text-[clamp(22px,5vw,38px)] leading-tight font-extrabold tracking-[-.04em] wrap-anywhere">{{ group.name }}</strong>
+          <span class="text-[13px] text-[#c5e3f2]">Strecke · Standings</span>
+          <span class="mt-2 flex items-center gap-1.5 text-xs font-bold text-[#d9f1fc]">
+            Karte öffnen <Icon name="next" class="size-3.5!" />
+          </span>
+        </span>
+      </button>
     </div>
-    <div v-if="!selected && groups?.length" ref="menu" class="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
-      <SettingsRow v-for="group in groups" :key="group.id" :label="group.name" @click="emit('select', group.id)">
-        <AppAvatar :name="group.name" />
-      </SettingsRow>
-    </div>
-    <p v-else-if="!selected && groups" class="rounded-xl bg-wash px-4 py-3.5 text-sm text-on-wash" role="status">Du bist noch keiner Gruppe zugeteilt.</p>
-    <p v-else-if="!message && (!selected || !members)" class="px-4 text-sm text-muted" role="status">Crew wird geladen …</p>
 
-    <CrewRace v-if="selected && members" :key="selected.id" :group-id="selected.id"
-      :show-members="showMembers" :members="players" :viewer-id="viewerId"
-      @season-change="emit('refresh')" @access-denied="emit('unavailable', $event)">
+    <CrewRace v-if="activeGroup" :key="groupId" :group-id="groupId" :show-members="showMembers" :members="players"
+      :viewer-id="viewerId"
+      @season-change="emit('race-season-change')">
       <template #members>
-        <CrewHome :group="selected" :api="homeApi" />
         <div v-if="players.length" class="grid grid-cols-2 gap-3 sm:gap-4">
           <button v-for="person in visibleMembers" :key="person.id" type="button"
             class="group min-w-0 overflow-hidden rounded-2xl border border-line bg-panel text-left transition-colors hover:bg-control"
@@ -102,12 +105,21 @@ watch(() => props.selected?.id, () => { visibleCount.value = 12; });
           </button>
         </div>
 
-        <div v-if="canObserve && visibleCount < players.length" ref="sentinel" class="h-8" aria-hidden="true"></div>
-
-        <p v-if="!players.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash" role="status">
-          Diese Crew hat noch keine freigegebenen Mitglieder.
+        <div v-if="canObserve && visibleCount < players.length" :key="groupId" ref="sentinel" class="h-8" aria-hidden="true"></div>
+        <p v-if="!players.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm text-on-wash" role="status">
+          Diese Gruppe hat noch keine freigegebenen Mitglieder.
         </p>
       </template>
     </CrewRace>
+
+    <p v-if="!unavailable && !groups.length" class="rounded-xl bg-wash px-4 py-3.5 text-sm leading-[1.45] text-on-wash" role="status">
+      {{ loading ? 'Crew wird geladen …' : 'Du bist noch keiner Gruppe zugeteilt.' }}
+    </p>
   </section>
 </template>
+
+<style scoped>
+.crew-panorama-shade {
+  background: linear-gradient(0deg, #122b3cf5 6%, #122b3ca8 44%, transparent 83%);
+}
+</style>
