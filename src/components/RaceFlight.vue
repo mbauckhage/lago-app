@@ -161,6 +161,10 @@ defineExpose({ focus });
               <template v-if="view.weather.sample.fogTop!=null">Nebelobergrenze: ca. {{ Math.round(view.weather.sample.fogTop/50)*50 }} m ü. M. (aus Ortsprognosen geschätzt).</template>
               <template v-else>Nebelobergrenze unbekannt · schematische Darstellung.</template>
             </template>
+            <template v-if="view.weather?.sample?.high>.015">
+              <template v-if="view.weather.upperHeight!=null">Hohe Wolken: Schwerpunkt ca. {{ (Math.round(view.weather.upperHeight/100)/10).toLocaleString('de-CH') }} km ü. M. (Modellschätzung).</template>
+              <template v-else>Höhe der hohen Wolken unbekannt · schematische Darstellung.</template>
+            </template>
             Das Wetter bleibt aktuell, auch während des Sonnenlaufs.</p>
           <button v-for="r in view.weather?.regions" :key="r.name" type="button" :aria-label="`Wetter in ${r.name} zeigen`" @click="weatherPlace($event,r)">
             <span>{{ r.name }}</span><span>{{ r.condition }}<template v-if="r.temperature!==null"> · {{ Math.round(r.temperature) }}°</template></span>
@@ -217,6 +221,7 @@ defineExpose({ focus });
             <div class="map-panel source-list">
               <strong>Kartenquellen</strong>
               <p>Wetter: <a href="https://opendatadocs.meteoswiss.ch/e-forecast-data/e4-local-forecast-data" target="_blank" rel="noreferrer">MeteoSchweiz</a>.
+                Höhenprofil: DWD ICON-D2 via <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> (CC BY 4.0).
                 {{ view.weather?.hailStatus==='off-season'?'Hagelradar nur April–September.':view.weather?.hailTime?`Hagelradar: ${issued(view.weather.hailTime)} Uhr (Anzeige ab 80 % Wahrscheinlichkeit).`:'Kein aktueller Hagelscan verfügbar.' }}
                 {{ view.weather?.stale?'Abruf verzögert; nur zeitlich gültige Daten werden gezeigt.':'' }}</p>
               <p>Relief: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen und Datenpartner</a>.

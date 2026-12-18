@@ -3,6 +3,8 @@ export const meteoGrid = { west:5.84, south:45.68, dx:.04, dy:.03, width:122, he
 export const HOUR = 3600000, MINUTE = 60000, missing = 255;
 export const forecastFields = ['jww003i0','nprolohs','npromths','nprohihs','rre150h0','tre200h0'];
 export const fogHeightStep = 25; // metres above sea level per byte; 255 = no bracket
+export const upperGrid = {west:5.84,south:45.68,dx:.81,dy:.57,width:7,height:5};
+export const upperHeightStep = 100; // representative layer height in metres MSL
 export const radarMaxAge = 20*MINUTE, forecastMaxAge = 6*HOUR;
 export const wetByte = mm => Math.min(254,Math.round(20*Math.sqrt(Math.max(0,mm))));
 export const wetRate = byte => byte===missing?null:(byte/20)**2;
@@ -28,6 +30,21 @@ const mixed=new Set([7,10,15,18,21,31]);
 const liquid=new Set([6,9,14,17,20,29,32,33,38]);
 const thunder=new Set([12,13,23,24,25,36,37,38,39,40,41,42]);
 const clip=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+export function upperHeightAt(data,lon,lat,now) {
+  if(!data?.upperHeights || now-data.issuedAt>forecastMaxAge || now<data.start || now>data.start+(data.hours-1)*HOUR) return null;
+  const g=upperGrid,u=(lon-g.west)/g.dx,v=(lat-g.south)/g.dy;
+  if(u<0||v<0||u>g.width-1||v>g.height-1) return null;
+  const x=Math.min(g.width-2,Math.floor(u)),y=Math.min(g.height-2,Math.floor(v)),hour=(now-data.start)/HOUR;
+  let sum=0,weight=0;
+  for(let t=Math.floor(hour);t<=Math.ceil(hour);t++) for(let j=0;j<2;j++) for(let i=0;i<2;i++) {
+    const z=data.upperHeights[(t*g.height+y+j)*g.width+x+i];
+    if(z===missing) continue;
+    const w=(1-Math.abs(hour-t))*(1-Math.abs(u-x-i))*(1-Math.abs(v-y-j));
+    weight+=w;sum+=z*upperHeightStep*w;
+  }
+  return weight>=.5?sum/weight:null;
+}
 
 export function forecastAt(data,lon,lat,now) {
   if(!data || now-data.issuedAt>forecastMaxAge || now<data.start || now>data.start+(data.hours-1)*HOUR) return null;

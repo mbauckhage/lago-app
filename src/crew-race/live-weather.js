@@ -1,4 +1,4 @@
-import { MINUTE,meteoGrid,forecastFields,radarMaxAge,HOUR,conditions } from '../../shared/race-weather.js';
+import { MINUTE,meteoGrid,upperGrid,upperHeightAt,forecastFields,radarMaxAge,HOUR,conditions } from '../../shared/race-weather.js';
 
 function decode(text,size) {
   if(typeof text!=='string'||text.length!==Math.ceil(size/3)*4) throw new Error('Ungültige Wetterfeldgrösse');
@@ -12,8 +12,9 @@ export function unpackWeather(kind,data) {
   if(kind==='forecast') {
     if(!Number.isFinite(data.issuedAt)||!Number.isFinite(data.start)||!Number.isInteger(data.hours)||data.hours<2||data.hours>8)
       throw new Error('Ungültiger Prognosezeitraum');
-    const {values,fogTops,...meta}=data,count=data.hours*meteoGrid.width*meteoGrid.height;
-    return {...meta,bytes:decode(values,count*forecastFields.length),fogTops:fogTops==null?null:decode(fogTops,count)};
+    const {values,fogTops,upperHeights,...meta}=data,count=data.hours*meteoGrid.width*meteoGrid.height;
+    return {...meta,bytes:decode(values,count*forecastFields.length),fogTops:fogTops==null?null:decode(fogTops,count),
+      upperHeights:upperHeights==null?null:decode(upperHeights,data.hours*upperGrid.width*upperGrid.height)};
   }
   const unpack=l=>{
     if(!l) return null;
@@ -66,6 +67,7 @@ export function liveWeather(invalidate,{fetcher=fetch,now=Date.now,setTimer=setT
   function sample(lon,lat,time=now()) {
     return conditions(feeds.forecast.data,feeds.radar.data,lon,lat,time);
   }
+  const upperHeight=(lon,lat,time)=>upperHeightAt(feeds.forecast.data,lon,lat,time);
   function info(lon,lat,time=now()) {
     const f=feeds.forecast,r=feeds.radar,s=sample(lon,lat,time),g=meteoGrid;
     const inArea=lon>=g.west && lon<=g.west+g.dx*(g.width-1) && lat>=g.south && lat<=g.south+g.dy*(g.height-1);
@@ -79,10 +81,10 @@ export function liveWeather(invalidate,{fetcher=fetch,now=Date.now,setTimer=setT
       });
     }
     const label=s?.label??(!inArea?'Ausserhalb der Wetterabdeckung':(!f.data&&!f.failed || !r.data&&!r.failed)?'Wetter wird geladen …':'Keine aktuellen Wetterdaten');
-    return {label,inArea,sample:s,regions,issuedAt:f.data?.issuedAt,radarTime,hailTime,
+    return {label,inArea,sample:s,upperHeight:s?.high>.015?upperHeight(lon,lat,time):null,regions,issuedAt:f.data?.issuedAt,radarTime,hailTime,
       hailStatus:r.data?.hailStatus==='off-season'?'off-season':hailTime?'available':'unavailable',
       stale:Boolean(f.failed||r.failed||old||r.data && (!radarTime||r.data.hailStatus!=='off-season'&&!hailTime))};
   }
-  return {setActive,retry,sample,info,get revision(){return revision;},
+  return {setActive,retry,sample,info,upperHeight,get revision(){return revision;},
     dispose(){dead=true;active=false;for(const s of Object.values(feeds)) {clearTimer(s.timer);s.controller?.abort();}}};
 }

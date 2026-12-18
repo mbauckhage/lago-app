@@ -1,5 +1,5 @@
 import { parentPort,workerData } from 'node:worker_threads';
-import { HOUR,MINUTE,fogHeightStep,forecastFields,forecastMaxAge,lv95,meteoGrid,missing,radarMaxAge,wetByte } from '../shared/race-weather.js';
+import { HOUR,MINUTE,fogHeightStep,forecastFields,forecastMaxAge,lv95,meteoGrid,missing,radarMaxAge,upperGrid,upperHeightStep,wetByte } from '../shared/race-weather.js';
 
 const host='https://data.geo.admin.ch', catalog=`${host}/api/stac/v1/collections`;
 const local='ch.meteoschweiz.ogd-local-forecasting';
@@ -154,6 +154,39 @@ async function readParameter(url,field,grid,hours,start) {
   return data;
 }
 
+const upperLevels=[400,300,250,200];
+export function upperLayerHeight(hourly,t) {
+  const cover=upperLevels.map(p=>hourly[`cloud_cover_${p}hPa`]?.[t]);
+  const height=upperLevels.map(p=>hourly[`geopotential_height_${p}hPa`]?.[t]);
+  const weights=cover.map((v,i)=>Number.isFinite(v)&&v>=10&&v<=100&&height[i]>=5000&&height[i]<=14000?v:0);
+  const peak=Math.max(...weights);if(!peak) return missing;
+  // Use the dominant contiguous layer, not a midpoint in clear air between decks.
+  let a=weights.indexOf(peak),b=a,sum=0,total=0;
+  while(a>0 && weights[a-1]>=peak/2) a--;
+  while(b+1<weights.length && weights[b+1]>=peak/2) b++;
+  for(let i=a;i<=b;i++) {sum+=weights[i]*height[i];total+=weights[i];}
+  return Math.round(sum/total/upperHeightStep);
+}
+
+async function upperProfiles(start,hours) {
+  const g=upperGrid,n=g.width*g.height,lat=[],lon=[];
+  for(let i=0;i<n;i++) {lat.push((g.south+Math.floor(i/g.width)*g.dy).toFixed(2));lon.push((g.west+i%g.width*g.dx).toFixed(2));}
+  const utc=ms=>new Date(ms).toISOString().slice(0,16);
+  const query=new URLSearchParams({models:'icon_d2',latitude:lat.join(','),longitude:lon.join(','),timeformat:'unixtime',
+    hourly:upperLevels.flatMap(p=>[`cloud_cover_${p}hPa`,`geopotential_height_${p}hPa`]).join(','),
+    start_hour:utc(start),end_hour:utc(start+(hours-1)*HOUR)});
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?${query}`,{signal:AbortSignal.timeout(8000),redirect:'error'});
+  if(!r.ok) throw new Error(`Open-Meteo HTTP ${r.status}`);
+  const profiles=JSON.parse((await bytes(r,250000)).toString());
+  if(!Array.isArray(profiles)||profiles.length!==n) throw new Error('Unexpected ICON-D2 profile grid');
+  const result=Buffer.alloc(n*hours,missing);
+  profiles.forEach(({latitude,longitude,hourly},i)=>{
+    if(!hourly || Math.abs(latitude-lat[i])>.1 || Math.abs(longitude-lon[i])>.1) return;
+    for(let t=0;t<hours;t++) if(hourly.time?.[t]*1000===start+t*HOUR) result[t*n+i]=upperLayerHeight(hourly,t);
+  });
+  return result.toString('base64');
+}
+
 async function forecast(now,known) {
   let run=forecastRun(await assets(local,dateKey(now)),now);
   if(!run) run=forecastRun(await assets(local,dateKey(now-24*HOUR)),now);
@@ -161,6 +194,7 @@ async function forecast(now,known) {
   if(known?.issuedAt===run.time && known.until>now+HOUR/2) return {unchanged:true};
   const meta=await bytes(await response(`${host}/${local}/ogd-local-forecasting_meta_point.csv`),2_000_000);
   const grid=pointGrid(meta.toString('latin1')),hours=4,start=Math.floor(now/HOUR)*HOUR,count=grid.index.length,stride=forecastFields.length;
+  const upper=upperProfiles(start,hours).catch(e=>{console.warn(`Rennatlas: ICON-D2 cloud heights unavailable: ${e.message}`);return null;});
   const packed=Buffer.alloc(count*hours*stride,missing),profile=[];
   for(let batch=0;batch<stride;batch+=2) await Promise.all(forecastFields.slice(batch,batch+2).map(async (key,offset)=>{
     const values=await readParameter(run.files[key],key,grid,hours,start);
@@ -170,7 +204,7 @@ async function forecast(now,known) {
     }
   }));
   return {version:1,issuedAt:run.time,start,hours,pointCount:grid.pointCount,usedPoints:grid.usedPoints,values:packed.toString('base64'),
-    fogTops:fogTops(grid,profile[0],profile[1],hours).toString('base64')};
+    fogTops:fogTops(grid,profile[0],profile[1],hours).toString('base64'),upperHeights:await upper};
 }
 
 function radarFile(list,prefix,now) {

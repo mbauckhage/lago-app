@@ -65,7 +65,7 @@ export function createRaceScene(canvas,surface,images,course,places,{onView,onLo
     if(selectedRegion?.building) selectedRegion=null;
   }
   const relief=planetSurface(scene,images,schedule,small,detail,field,sun,weather.uniforms);
-  const sky=atmosphere(scene,images.vapour,weather.uniforms,sun,weather.cloudsAt,field,small);
+  const sky=atmosphere(scene,images.vapour,weather.uniforms,sun,weather.cloudsAt,feed.upperHeight,field,small);
   const hemisphere=new T.HemisphereLight('#fff8e4','#adc0bc',.80);
   const ambient=new T.AmbientLight('#f0eddd',.55);
   scene.add(race,ambient,hemisphere);

@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sceneDay,solarAt,sunHeight } from '../src/crew-race/sun.js';
-import { normal } from '../src/crew-race/geodesy.js';
+import { normal,surfacePoint,radius } from '../src/crew-race/geodesy.js';
+import { upperClouds } from '../src/crew-race/upper-clouds.js';
+import { PerspectiveCamera,Scene,Vector3 } from 'three';
 import { cloudBase,cloudField,cloudVisibility,fogLayer,fogImmersion } from '../src/crew-race/cloud-field.js';
-import { conditions,forecastFields,HOUR,MINUTE,lv95,meteoGrid,missing,radarAt,wetByte } from '../shared/race-weather.js';
+import { conditions,forecastFields,HOUR,MINUTE,lv95,meteoGrid,missing,radarAt,upperGrid,upperHeightAt,wetByte } from '../shared/race-weather.js';
 import { liveWeather,unpackWeather } from '../src/crew-race/live-weather.js';
-import { pointGrid,fogTops } from '../server/race-weather-source.js';
+import { pointGrid,fogTops,upperLayerHeight } from '../server/race-weather-source.js';
 import { weatherService } from '../server/race-weather.js';
 
 const now=Date.UTC(2026,6,9,12,30),g=meteoGrid;
@@ -38,6 +40,43 @@ test('valley fog stays below raised cloud decks; map-scale visibility is smooth 
   const ramp=Array.from({length:351},(_,i)=>cloudVisibility(i));
   assert.equal(ramp[30],1);assert.equal(ramp[240],0);
   assert.ok(ramp.slice(1).every((v,i)=>v<=ramp[i] && ramp[i]-v<.01));
+});
+
+test('high-cloud height uses cloudy pressure levels and never bridges a clear gap in a profile',()=>{
+  const hourly={};
+  for(const [p,h,c] of [[400,7100,85],[300,9000,100],[250,10200,0],[200,11800,94]]) {
+    hourly[`geopotential_height_${p}hPa`]=[h,h];hourly[`cloud_cover_${p}hPa`]=[c,null];
+  }
+  assert.equal(upperLayerHeight(hourly,0),81);assert.equal(upperLayerHeight(hourly,1),missing);
+  const {bytes,...meta}=forecast(),g=upperGrid,n=g.width*g.height;
+  const heights=new Uint8Array(4*n).fill(missing);
+  heights[0]=80;heights[1]=100;heights[n]=100;heights[n+1]=120;
+  const f=unpackWeather('forecast',{...meta,values:Buffer.from(bytes).toString('base64'),upperHeights:Buffer.from(heights).toString('base64')});
+  assert.ok(Math.abs(upperHeightAt(f,g.west+g.dx/2,g.south,f.start+HOUR/2)-10000)<1);
+  assert.equal(upperHeightAt(f,g.west,g.south+g.dy,f.start),null);
+  assert.equal(upperHeightAt(f,g.west,g.south,f.start+7*HOUR),null);
+});
+
+test('upper banks occupy their forecast altitude and only immerse the camera inside a bank',()=>{
+  for(const small of [true,false]) {
+    const scene=new Scene(),camera=new PerspectiveCamera();let cover=1,height=7700;
+    const layer=upperClouds(scene,small,{value:new Vector3(0,1,0)},()=>[0,0,cover,1],()=>1,()=>height);
+    camera.position.set(...surfacePoint(8.82,47.23,7.7));layer.update(camera,7.7,1,now,1);
+    const mesh=scene.children[0],geom=mesh.geometry,origin=geom.attributes.origin,limit=small?49:162;
+    assert.ok(mesh.visible && geom.instanceCount>0 && geom.instanceCount<=limit);
+    let best=Infinity,centre=new Vector3(),p=new Vector3();
+    for(let i=0;i<geom.instanceCount;i++) {
+      p.fromBufferAttribute(origin,i);
+      assert.ok(Math.abs(Math.hypot(p.x,p.y+radius,p.z)-radius-7.7)<.13);
+      const d=camera.position.distanceTo(p);if(d<best){best=d;centre.copy(p);}
+    }
+    camera.position.copy(centre);assert.ok(layer.update(camera,7.7,1,now,1)>.25);
+    height=11200;assert.equal(layer.update(camera,7.7,1,now,2),0);
+    cover=0;layer.update(camera,7.7,1,now,3);assert.equal(mesh.visible,false);
+    cover=1;height=null;layer.update(camera,7.7,1,now,4);
+    p.fromBufferAttribute(origin,0);assert.ok(Math.abs(Math.hypot(p.x,p.y+radius,p.z)-radius-9)<.13);
+    layer.update(camera,7.7,0,now,4);assert.equal(mesh.visible,false);
+  }
 });
 
 test('one lighting revolution closes on present Swiss time, including on a DST date and after retiming',()=>{

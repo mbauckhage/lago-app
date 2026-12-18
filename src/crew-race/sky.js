@@ -1,7 +1,8 @@
 import * as T from 'three';
-import { imageTexture, raster } from './earth-atlas.js';
-import { clamp, ease, geographic, meridian, parallel, radians, radius, surfacePoint, wrap } from './geodesy.js';
+import { raster } from './earth-atlas.js';
+import { clamp, ease, geographic, radians, radius, surfacePoint, wrap } from './geodesy.js';
 import { cloudBase } from './cloud-field.js';
+import { upperClouds } from './upper-clouds.js';
 
 // A small normal/density impostor gives each bank lit lobes without ray marching.
 function puffTexture(variant) {
@@ -29,8 +30,8 @@ function puffTexture(variant) {
   tex.magFilter=T.LinearFilter;tex.minFilter=T.LinearMipmapLinearFilter;tex.generateMipmaps=true;tex.needsUpdate=true;return tex;
 }
 
-export function atmosphere(scene,image,wx,solar,cloudsAt,field,small) {
-  const cloudTex=imageTexture(image), mask=raster(image);cloudTex.wrapS=T.RepeatWrapping;
+export function atmosphere(scene,image,wx,solar,cloudsAt,heightAt,field,small) {
+  const mask=raster(image);
   const skyMat=new T.ShaderMaterial({side:T.BackSide,depthTest:false,depthWrite:false,
     uniforms:{air:{value:0},lit:{value:1},elevation:{value:1},overcast:{value:0},zenith:{value:new T.Vector3(0,1,0)},sun:solar},
     vertexShader:`varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
@@ -56,26 +57,7 @@ export function atmosphere(scene,image,wx,solar,cloudsAt,field,small) {
   const starMat=new T.PointsMaterial({color:'#e4e6d9',size:1.55,sizeAttenuation:false,transparent:true,depthWrite:false,fog:false});
   starMat.onBeforeCompile=shader=>{shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\ngl_Position.z=gl_Position.w*.9999999;');};
   const starField=new T.Points(sg,starMat);starField.renderOrder=-90;starField.frustumCulled=false;scene.add(starField);
-  const cp=Math.cos(parallel*radians),sp=Math.sin(parallel*radians),cl=Math.cos(meridian*radians),sl=Math.sin(meridian*radians);
-  const rotation=new T.Matrix4().set(-sl,0,-cl,0,cp*cl,sp,-cp*sl,0,sp*cl,-cp,-sp*sl,0,0,0,0,1);
-  const weatherMat=new T.ShaderMaterial({name:'AtlasCloudHigh',side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true,
-    uniforms:{weather:{value:cloudTex},strength:{value:.55},sun:solar,...wx},
-    vertexShader:`varying vec2 chart;varying vec3 wp;void main(){chart=uv;wp=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}`,
-    fragmentShader:`varying vec2 chart;varying vec3 wp;uniform sampler2D weather,localCloud;uniform vec4 cloudRect;uniform vec3 sun;uniform float strength,wxOpacity;void main(){
-      float m=mix(.12,texture2D(weather,chart).r,smoothstep(.015,.095,min(chart.y,1.-chart.y)));
-      float f=texture2D(weather,fract(chart*vec2(27.,13.))).r;
-      vec2 uv=(chart*vec2(360.,180.)-vec2(180.,90.)-cloudRect.xy)/cloudRect.zw;
-      float a=smoothstep(.08,.75,m*.86+f*.14)*strength;
-      if(all(greaterThanEqual(uv,vec2(0.))) && all(lessThanEqual(uv,vec2(1.)))) {
-        vec4 regional=texture2D(localCloud,uv);m=mix(m,regional.b,regional.a);
-        float wisps=texture2D(weather,fract(chart*vec2(420.,870.))).r;
-        a=mix(a,regional.b*(.09+.54*wisps),regional.a);
-      }
-      float light=smoothstep(-.10,.14,dot(normalize(wp+vec3(0.,6371.,0.)),sun));
-      a*=wxOpacity*smoothstep(.08,3.,distance(wp,cameraPosition));
-      gl_FragColor=vec4(mix(vec3(.095,.12,.19),mix(vec3(.78,.85,.85),vec3(.98,.97,.90),m),light),a);}`});
-  const clouds=new T.Mesh(new T.SphereGeometry(radius+9.4,small?192:288,small?96:144),weatherMat);
-  clouds.quaternion.setFromRotationMatrix(rotation);clouds.position.y=-radius;scene.add(clouds);
+  const upper=upperClouds(scene,small,solar,cloudsAt,backgroundCloud,heightAt);
   const air=new T.Mesh(new T.SphereGeometry(radius*1.011,128,64),new T.ShaderMaterial({
     side:T.BackSide,transparent:true,depthWrite:false,blending:T.AdditiveBlending,uniforms:{opacity:{value:1}},
     vertexShader:`varying vec3 n,v;void main(){vec4 p=modelViewMatrix*vec4(position,1.);n=normalMatrix*normal;v=-p.xyz;gl_Position=projectionMatrix*p;}`,
@@ -116,9 +98,8 @@ export function atmosphere(scene,image,wx,solar,cloudsAt,field,small) {
     starField.position.copy(camera.position);
     starMat.opacity=1-density*(1-light.night*(1-cover*.91));starField.visible=starMat.opacity>.006;
     air.material.uniforms.opacity.value=1-density;air.visible=density<.998;
-    clouds.visible=opacity>0;
-    if(!clouds.visible) {if(previous!=='space') pool.forEach(p=>{p.visible=false;});previous='space';return {air:density,immersion:0,cover};}
-    weatherMat.uniforms.strength.value=.36;
+    const immersion=upper.update(camera,alt,opacity,now,revision);
+    if(opacity<=0) {if(previous!=='space') pool.forEach(p=>{p.visible=false;});previous='space';return {air:density,immersion,cover};}
     const [lon,lat]=geographic(camera.position.x,camera.position.y,camera.position.z);
     const step=.105;
     const j=Math.floor((lat+90)/step), columns=row=>Math.max(8,Math.round(360/step*Math.cos(((row+.5)*step-90)*radians)/8)*8);
@@ -147,12 +128,7 @@ export function atmosphere(scene,image,wx,solar,cloudsAt,field,small) {
       p.visible=p.material.opacity>.001;
       p.material.color.setRGB(.10+.90*light.lit,.14+.86*light.lit,.23+.77*light.lit);
     }
-    let immersion=0;
-    if(alt<16) {
-      const [,,high,w]=cloudsAt(lon,lat);
-      immersion=(w*high+(1-w)*backgroundCloud(lon,lat))*.30*opacity*Math.exp(-(((alt-9.4)/2.3)**2));
-    }
     return {air:density,immersion,cover};
   }
-  return {update,dispose(){cloudTex.dispose();for(const p of pool) p.material.map=null;puffs.forEach(t=>t.dispose());}};
+  return {update,dispose(){for(const p of pool) p.material.map=null;puffs.forEach(t=>t.dispose());}};
 }

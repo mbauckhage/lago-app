@@ -8,10 +8,40 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 
+def watch_cloud_draws(page):
+    page.add_init_script("""{window.renders=0;window.cloudDraws={};const gl=WebGL2RenderingContext.prototype,
+      tags=new WeakMap(),active=new WeakMap(),link=gl.linkProgram,use=gl.useProgram,clear=gl.clear;
+      gl.linkProgram=function(p){link.call(this,p);const src=this.getAttachedShaders(p).map(s=>this.getShaderSource(s)).join(' ');
+        const name=src.match(/#define SHADER_NAME (AtlasCloud\\w+)/)?.[1];
+        if(name)tags.set(p,{p,name,alpha:this.getUniformLocation(p,'wxOpacity')})};
+      gl.useProgram=function(p){active.set(this,tags.get(p));return use.apply(this,arguments)};
+      gl.clear=function(){if(this.canvas.matches?.('.viewport')&&!this.getParameter(this.DRAW_FRAMEBUFFER_BINDING)){
+        window.renders++;window.cloudDraws={};window.upperCalls=0}return clear.apply(this,arguments)};
+      for(const method of ['drawElements','drawElementsInstanced']){
+        const draw=gl[method];gl[method]=function(...args){
+          const s=active.get(this);
+          if(s)window.cloudDraws[s.name]=s.alpha?this.getUniform(s.p,s.alpha):1;
+          if(s?.name!=='AtlasCloudHigh')return draw.apply(this,args);
+          window.upperCalls++;
+          if(!window.captureUpper)return draw.apply(this,args);
+          window.captureUpper=false;
+          const count=args[4],origins=new Float32Array(count*3),last=this.getParameter(this.COPY_READ_BUFFER_BINDING);
+          this.bindBuffer(this.COPY_READ_BUFFER,this.getVertexAttrib(this.getAttribLocation(s.p,'origin'),this.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
+          this.getBufferSubData(this.COPY_READ_BUFFER,0,origins);this.bindBuffer(this.COPY_READ_BUFFER,last);
+          const heights=Array.from({length:count},(_,i)=>Math.round(1000*(Math.hypot(origins[i*3],6371+origins[i*3+1],origins[i*3+2])-6371)));
+          const w=this.drawingBufferWidth,h=this.drawingBufferHeight,before=new Uint8Array(w*h*4),after=new Uint8Array(w*h*4);
+          this.readPixels(0,0,w,h,this.RGBA,this.UNSIGNED_BYTE,before);draw.apply(this,args);this.readPixels(0,0,w,h,this.RGBA,this.UNSIGNED_BYTE,after);
+          let changed=0;for(let i=0;i<before.length;i+=4)if(Math.abs(before[i]-after[i])+Math.abs(before[i+1]-after[i+1])+Math.abs(before[i+2]-after[i+2])>6)changed++;
+          window.upperResult={heights,count,triangles:args[1]*count/3,changed};
+        }
+      }}""")
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence",type=Path)
     parser.add_argument("--fog-only",action="store_true",help="Check only the fog layer at a fixed camera position")
+    parser.add_argument("--upper-only",action="store_true",help="Check high-cloud pixels, altitude and draw budget without replaying the tour")
     args=parser.parse_args()
     if args.evidence: args.evidence.mkdir(exist_ok=True,parents=True)
     url="http://127.0.0.1:5183/?view=race"
@@ -30,7 +60,8 @@ def main():
                 else: values=[17,74,85,55,47,131]
                 frame.extend(values)
         tops=bytes(top if frame[k]==28 else 255 for top in (38,18,255,255) for k in range(0,len(frame),6))
-        return dict(version=1,start=stamp,issuedAt=stamp,hours=4,pointCount=5,usedPoints=5,values=encoded(frame*4),fogTops=encoded(tops))
+        heights=bytes(z for z in (76,108,255,255) for _ in range(35))
+        return dict(version=1,start=stamp,issuedAt=stamp,hours=4,pointCount=5,usedPoints=5,values=encoded(frame*4),fogTops=encoded(tops),upperHeights=encoded(heights))
     f=forecast()
     # This positive POH fixture is exclusively for the test browser. No fixture
     # endpoint or weather override exists in the app or the local demo middleware.
@@ -42,7 +73,7 @@ def main():
     radar=dict(version=1,rain=radar_grid(69),hail=radar_grid(93),hailStatus="available",rainStatus="available")
     with sync_playwright() as pw:
         b=pw.chromium.launch(channel="chromium")
-        ctx=b.new_context(**pw.devices["Pixel 7"],reduced_motion="reduce" if args.fog_only else "no-preference");page=ctx.new_page()
+        ctx=b.new_context(**pw.devices["Pixel 7"],reduced_motion="reduce" if args.fog_only or args.upper_only else "no-preference");page=ctx.new_page()
         page.clock.set_fixed_time(initial)
         errors=[];images=[];page.on("pageerror",lambda e: errors.append(str(e)))
         page.on("request",lambda r:images.append(urlsplit(r.url).path) if r.resource_type=="image" else None)
@@ -69,17 +100,37 @@ def main():
             window.fogMetres=(Math.hypot(p[0],p[1]+6371,p[2])-6371)*1000/1.45;}
             return draw.apply(this,arguments)};
         }""")
+        if args.upper_only:watch_cloud_draws(page)
         page.goto(url,wait_until="networkidle")
-        if not args.fog_only:page.get_by_role("button",name="Flug überspringen").tap()
+        if not (args.fog_only or args.upper_only):page.get_by_role("button",name="Flug überspringen").tap()
         page.wait_for_selector('[data-phase="overview"]')
         wide=page.locator(".atlas-label").count();assert wide<=6,wide
         def place(name,expected,record=True):
             page.locator("summary.weather-line").tap()
             page.get_by_role("button",name=f"Wetter in {name} zeigen").tap()
             page.wait_for_selector(f'[data-weather="{expected}"]')
-            page.wait_for_timeout(400)
-            assert page.locator(".locator svg").get_attribute("aria-description")==f"Kameraposition: {name}"
+            assert not errors,errors
+            page.locator(f'.locator svg[aria-description="Kameraposition: {name}"]').wait_for()
             if record and args.evidence: page.screenshot(path=args.evidence/f"fixture-{name}.jpg",quality=82,scale="css")
+        if args.upper_only:
+            assert page.evaluate("!cloudDraws.AtlasCloudHigh")
+            place("Rapperswil","Regen",False)
+            for _ in range(4): page.get_by_role("button",name="Verkleinern").tap()
+            page.wait_for_timeout(1200)
+            page.locator("summary.weather-line").tap()
+            for hour,metres in enumerate([7600,10800,9000]):
+                page.clock.set_fixed_time(initial+timedelta(hours=hour))
+                page.evaluate("window.captureUpper=true;document.dispatchEvent(new Event('visibilitychange'))")
+                page.wait_for_function("!window.captureUpper")
+                result=page.evaluate("window.upperResult")
+                assert metres in result["heights"] and result["changed"]>100,result
+                assert page.evaluate("upperCalls===1") and result["count"]<=49,result
+                page.locator(".weather-card").get_by_text("Höhe der hohen Wolken unbekannt" if hour==2 else f"Schwerpunkt ca. {metres/1000} km",exact=False).wait_for()
+                print(f"High layer: {metres} m MSL, {result['count']} instances, {result['triangles']} triangles, {result['changed']} visibly changed pixels")
+            page.get_by_role("button",name="Ganze Strecke zeigen").tap()
+            page.wait_for_function("Number(document.querySelector('.flight').dataset.distance)>240 && !cloudDraws.AtlasCloudHigh")
+            assert not errors,errors
+            b.close();return
         place("Genève","Nebel")
         # With the exact same camera, the hourly top moves from above to below the eye.
         mist="Number(document.querySelector('.mist').style.opacity)"
@@ -156,16 +207,7 @@ def main():
         landscape=b.new_context(viewport={"width":844,"height":390},device_scale_factor=2,is_mobile=True,has_touch=True,reduced_motion="reduce")
         side=landscape.new_page();side.clock.set_fixed_time(initial);online=False
         # Inspect actual indexed WebGL submissions, not just the published camera range.
-        side.add_init_script("""window.renders=0;window.cloudDraws={};const gl=WebGL2RenderingContext.prototype;
-          const tags=new WeakMap(),active=new WeakMap(),link=gl.linkProgram,use=gl.useProgram,draw=gl.drawElements,clear=gl.clear;
-          gl.linkProgram=function(p){link.call(this,p);const src=this.getAttachedShaders(p).map(s=>this.getShaderSource(s)).join(' ');
-            const name=src.match(/#define SHADER_NAME (AtlasCloud\\w+)/)?.[1];
-            if(name)tags.set(p,{p,name,alpha:this.getUniformLocation(p,'wxOpacity')})};
-          gl.useProgram=function(p){active.set(this,tags.get(p));return use.apply(this,arguments)};
-          gl.drawElements=function(){const s=active.get(this);if(s)window.cloudDraws[s.name]=s.alpha?this.getUniform(s.p,s.alpha):1;
-            return draw.apply(this,arguments)};
-          gl.clear=function(){if(this.canvas.matches?.('.viewport')&&!this.getParameter(this.DRAW_FRAMEBUFFER_BINDING)){
-            window.renders++;window.cloudDraws={}}return clear.apply(this,arguments)};""")
+        watch_cloud_draws(side)
         side.on("pageerror",lambda e: errors.append(str(e)))
         def replay(r,data):
             if online:r.fulfill(json=data)
