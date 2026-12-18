@@ -72,7 +72,8 @@ export function setupPlusOnes(app, { db, member, validId, missing, invalid, erro
     const { rowCount } = await client.query(`
       INSERT INTO event_plus_one_requests(event_id,requester_id,companion_id,guest_name)
       VALUES ($1,$2,$3,$4)
-      ON CONFLICT (event_id,requester_id) DO UPDATE SET companion_id=excluded.companion_id,
+      ON CONFLICT (event_id,requester_id) DO UPDATE SET
+        id=DEFAULT, companion_id=excluded.companion_id,
         guest_name=excluded.guest_name,status='pending' WHERE event_plus_one_requests.status='declined'
     `, [eventId, requesterId, memberId ?? null, memberId === undefined ? guestName : null]);
     if (!rowCount) throw error(409, 'Du hast bereits eine offene oder angenommene Anfrage.');

@@ -68,7 +68,7 @@ async function submit(selection, requestId) {
       <ul v-else class="m-0 grid list-none gap-3 p-0">
         <li v-for="request in pending" :key="request.id" class="grid gap-1 border-t border-line pt-3">
           <strong class="wrap-anywhere">{{ request.name }}</strong>
-          <span class="text-sm text-muted wrap-anywhere">Begleitung von {{ request.requester }}</span>
+          <span class="text-sm text-muted wrap-anywhere">{{ request.companionType === 'member' ? 'Lago-Mitglied' : 'Externer Gast' }} · Begleitung von {{ request.requester }}</span>
           <div class="flex flex-wrap gap-2">
             <AppButton variant="primary" :disabled="saving" @click="submit({ status: 'accepted' }, request.id)">Annehmen</AppButton>
             <AppButton variant="soft" :disabled="saving" @click="submit({ status: 'declined' }, request.id)">Ablehnen</AppButton>

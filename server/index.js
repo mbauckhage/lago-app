@@ -303,6 +303,7 @@ app.get('/api/events', async req => {
         FROM event_plus_one_requests p WHERE p.event_id=e.id AND p.status='accepted' AND p.companion_id IS NULL) AS "externalGuests",
       CASE WHEN e.plus_one_enabled AND NOT e.cancelled THEN (
         SELECT coalesce(json_agg(json_build_object('id', p.id, 'requester', m.name,
+          'companionType', CASE WHEN p.companion_id IS NULL THEN 'external' ELSE 'member' END,
           'name', coalesce(c.name, p.guest_name), 'status', p.status) ORDER BY p.id), '[]'::json)
         FROM event_plus_one_requests p JOIN members m ON m.id=p.requester_id LEFT JOIN members c ON c.id=p.companion_id
         WHERE p.event_id=e.id AND (p.requester_id=$1 OR (
