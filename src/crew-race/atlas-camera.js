@@ -51,7 +51,7 @@ export function flightCamera(rail,field,home) {
     return pose;
   }
   function entry(t) {
-    const q=ease(t), range=32*(19400/32)**(1-q);
+    const q=ease(t), range=32*(28000/32)**(1-q);
     const look=home.clone();look.y-=radius*(1-ease(clamp(t/.54,0,1)));
     const bearing=2.74+angleDelta(2.74,startAz)*ease(clamp((t-.04)/.86,0,1));
     const eye=home.clone().add(polar(range,bearing,mix(1.0,.96,q)));

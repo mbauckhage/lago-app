@@ -10,7 +10,8 @@ const canvas = ref(null), surface = ref(null);
 const course = createRaceCourse(), places = coursePlaces(course);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const abort = new AbortController();
-let scene, pendingFocus = null;
+const minimumLoadingMs = 2000;
+let scene, ready = false, pendingFocus = null;
 const vMapAnchor={
   mounted(el,{value}) {scene?.bindAnnotation(value,el);},
   beforeUnmount(el,{value}) {scene?.bindAnnotation(value,null);}
@@ -61,7 +62,7 @@ function endControlTap(event) {
 }
 
 function focus(id) {
-  if (scene) scene.focus(id);
+  if (ready) scene.focus(id);
   else pendingFocus=id;
   canvas.value?.focus({preventScroll:true});
 }
@@ -84,6 +85,7 @@ function failed(error) {
   emit('unavailable');
 }
 onMounted(async()=>{
+  const loadingStarted = performance.now();
   try {
     const [{createRaceScene},{loadAtlas}] = await Promise.all([import('../crew-race/race-scene.js'),import('../crew-race/earth-atlas.js')]);
     abort.signal.throwIfAborted();
@@ -93,8 +95,12 @@ onMounted(async()=>{
       onView: state=>{ view.value=state; }, onLost:()=>failed('WebGL-Kontext verloren')
     });
     scene.updateRows(props.standings,props.routeEnd);
+    const remaining = minimumLoadingMs - (performance.now() - loadingStarted);
+    if (remaining > 0) await new Promise(resolve=>setTimeout(resolve,remaining));
+    abort.signal.throwIfAborted();
+    ready = true;
     if (pendingFocus!==null) scene.focus(pendingFocus);
-    else if (!motion.matches) scene.replay(1000);
+    else if (!motion.matches) scene.replay();
     scene.setActive(props.active);
     void loadBuildingPlaces();
     motion.addEventListener('change',reducedChanged);
@@ -104,7 +110,7 @@ watch([()=>props.standings,()=>props.routeEnd],([rows,end])=>scene?.updateRows(r
 watch(() => props.standings, () => {
   if (scene) void loadBuildingPlaces();
 });
-watch(()=>props.active,value=>scene?.setActive(value));
+watch(()=>props.active,value=>{ if (ready) scene.setActive(value); });
 onBeforeUnmount(()=>{ abort.abort();motion.removeEventListener('change',reducedChanged);scene?.dispose(); });
 defineExpose({ focus });
 </script>
@@ -126,7 +132,11 @@ defineExpose({ focus });
       </button>
     </div>
     <div class="mist" :style="{opacity:view.immersion||0}" aria-hidden="true"></div>
-    <progress v-if="view.kind === 'loading'" class="loading" aria-label="Schweizer Relief wird geladen"></progress>
+    <div v-if="view.kind === 'loading'" class="loading" role="status">
+      <span class="loading-globe" aria-hidden="true"></span>
+      <span class="loading-orbit" aria-hidden="true"></span>
+      <span class="sr-only">Schweizer Relief wird geladen</span>
+    </div>
     <template v-else>
       <aside class="locator" aria-label="Positionskarte">
         <svg viewBox="55 55 1460 940" role="img" aria-label="Schweizer Rennstrecke mit Fahrerpositionen, Norden oben"
@@ -171,7 +181,43 @@ defineExpose({ focus });
 .viewport:active { cursor:grabbing; }
 .viewport:focus-visible { outline:2px solid #ffc38c; outline-offset:-3px; }
 .mist { pointer-events:none; background:radial-gradient(ellipse at 42% 42%,#fff5de,#d8e6e5); }
-.loading { position:absolute; top:50%; left:50%; width:5rem; height:.25rem; transform:translateX(-50%); }
+.loading {
+  position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  color:var(--color-on-wash);
+}
+.loading-globe {
+  position:relative; display:block; width:2.75rem; aspect-ratio:1;
+  border:1px solid currentColor; border-radius:50%;
+  background:radial-gradient(circle at 30% 25%,var(--color-line),var(--color-surface) 72%);
+  box-shadow:0 0 .85rem var(--color-wash);
+}
+.loading-globe::before,.loading-globe::after {
+  content:''; position:absolute; inset:0; border:1px solid currentColor; border-radius:50%;
+}
+.loading-globe::before { transform:scaleY(.42); opacity:.55; }
+.loading-globe::after { animation:loading-rotation 1.6s linear infinite; }
+.loading-orbit {
+  position:absolute; inset:-.45rem; border-radius:50%;
+  border:1px solid var(--color-line);
+  animation:loading-orbit 2.4s linear infinite;
+}
+.loading-orbit::before {
+  content:''; position:absolute; top:-3px; left:calc(50% - 2px);
+  width:4px; height:4px; border-radius:50%; background:currentColor;
+  box-shadow:0 0 .35rem currentColor;
+}
+@keyframes loading-orbit {
+  from { transform:rotate(-35deg); }
+  to { transform:rotate(325deg); }
+}
+@keyframes loading-rotation {
+  from { transform:rotateY(30deg); }
+  to { transform:rotateY(210deg); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .loading-globe::after { animation:none; transform:scaleX(.48); }
+  .loading-orbit { animation:none; transform:rotate(-35deg); }
+}
 .tour,.extent,.locator { background:#152d38ee; border:1px solid #d2e0d363; border-radius:4px; }
 .locator { position:absolute; top:1rem; z-index:2; right:var(--edge); width:var(--mini-width); padding:.38rem .48rem; pointer-events:none; }
 .locator svg { display:block; width:100%; height:auto; }
