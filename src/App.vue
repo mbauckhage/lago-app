@@ -344,14 +344,20 @@ async function updateCrew() {
   const [groups, rows] = await Promise.all([api('/me/groups?details=1&crew=1'), api('/members?crew=1')]);
   if (request !== crewRequest || account !== me.value?.id) return;
   crewRoster.value = {
-    groups: groups.map(group => ({
-      ...group,
-      memberCount: rows.filter(person => person.groups.includes(group.id)).length
-    })),
+    groups: groups.map(group => {
+      const racers = rows.filter(person => person.groups.includes(group.id));
+      return { ...group, racers, memberCount: racers.length };
+    }),
     members: rows
   };
   selectedCrewId.value = requestedRace && groups.length === 1 ? groups[0].id : activeCrewId.value;
   requestedRace = false;
+}
+
+function setCrewCover({ id, photo }) {
+  const group = crewRoster.value?.groups.find(item => item.id === id);
+  if (group) group.photo = photo;
+  refreshCrewRace();
 }
 
 function refreshCrewRace() {
@@ -1141,7 +1147,7 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew ref="crewView" v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+          <Crew ref="crewView" :api="api" :admin="me?.admin" @cover="setCrewCover" v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
             :viewer-id="me?.id"
             :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
             :scroll-root="content" @select="selectCrew" @open="showMember" @race-season-change="refreshCrewRace" />
