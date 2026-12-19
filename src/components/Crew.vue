@@ -1,10 +1,14 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { DateTime } from 'luxon';
+import CrewCoverEditor from './CrewCoverEditor.vue';
 import Icon from '../Icon.vue';
 import crewPanorama from '../crew-race/assets/mobile/alpine-chart.png';
 import AppAvatar from './ui/AppAvatar.vue';
 
 const props = defineProps({
+  api: Function,
+  admin: Boolean,
   groups: { type: Array, default: () => [] },
   groupId: { type: String, default: null },
   members: { type: Array, default: () => [] },
@@ -13,7 +17,8 @@ const props = defineProps({
   unavailable: Boolean,
   scrollRoot: { type: Object, default: null }
 });
-const emit = defineEmits(['open', 'select', 'race-season-change']);
+const emit = defineEmits(['cover', 'open', 'select', 'race-season-change']);
+const CrewCourse = defineAsyncComponent(() => import('./CrewCourse.vue'));
 const CrewRace = defineAsyncComponent(() => import('./CrewRace.vue'));
 const showMembers = defineModel('showMembers', { type: Boolean });
 const activeGroup = computed(() => props.groups.find(group => group.id === props.groupId));
@@ -23,15 +28,34 @@ const canObserve = 'IntersectionObserver' in window;
 const visibleMembers = computed(() => canObserve ? players.value.slice(0, visibleCount.value) : players.value);
 const sentinel = ref(null);
 let observer;
+const editing = ref(null);
+const today = () => DateTime.now().setZone('Europe/Zurich');
+const date = ref(today());
+let clock;
+onMounted(() => {
+  clock = setInterval(() => {
+    const next = today();
+    if (!next.hasSame(date.value, 'day')) {
+      if (next.year !== date.value.year && !activeGroup.value) emit('race-season-change');
+      date.value = next;
+    }
+  }, 60000);
+});
+onUnmounted(() => clearInterval(clock));
 const menu = ref(null);
 const backButton = ref(null);
+
+function editCover(group, event) {
+  const tile = event.currentTarget.closest('.crew-tile');
+  editing.value = { group, ratio: tile.clientWidth / tile.clientHeight };
+}
 
 async function chooseCrew(id) {
   const previous = props.groupId;
   emit('select', id);
   await nextTick();
   if (id) backButton.value?.focus();
-  else menu.value?.querySelectorAll('button')[props.groups.findIndex(group => group.id === previous)]?.focus();
+  else menu.value?.querySelectorAll('.crew-open')[props.groups.findIndex(group => group.id === previous)]?.focus();
 }
 
 defineExpose({ back: () => chooseCrew(null) });
@@ -68,23 +92,25 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
       <Icon name="prev" />
     </button>
     <div v-else-if="groups.length" ref="menu" class="grid gap-3">
-      <button v-for="group in groups" :key="group.id" type="button"
-        class="relative isolate flex min-h-[206px] w-full min-w-0 items-end overflow-hidden rounded-2xl border border-line bg-panel p-4 text-left text-white hover:border-brand sm:min-h-[232px] sm:p-5"
-        @click="chooseCrew(group.id)">
-        <img :src="crewPanorama" alt="" class="pointer-events-none absolute inset-0 -z-20 size-full object-cover object-center">
-        <span aria-hidden="true" class="crew-panorama-shade pointer-events-none absolute inset-0 -z-10"></span>
-        <AppAvatar v-if="group.photo" :name="group.name" :photo="group.photo" aria-hidden="true"
-          class="absolute end-4 top-4 size-11! ring-1 ring-white/35" />
-        <span class="grid min-w-0 gap-1">
-          <strong class="text-[clamp(22px,5vw,38px)] leading-tight font-extrabold tracking-[-.04em] wrap-anywhere">{{ group.name }}</strong>
-          <span class="text-[13px] text-[#c5e3f2]">
-            {{ group.memberCount }} {{ group.memberCount === 1 ? 'Mitglied' : 'Mitglieder' }}
+      <div v-for="group in groups" :key="group.id" class="crew-tile relative">
+        <button type="button" class="crew-open relative isolate flex w-full items-end overflow-hidden rounded-2xl border border-line bg-panel text-left text-white hover:border-brand"
+          @click="chooseCrew(group.id)">
+          <img :src="group.photo || crewPanorama" alt="" class="absolute inset-0 -z-20 size-full object-cover">
+          <span class="crew-panorama-shade absolute inset-0 -z-10"></span>
+          <span class="crew-info grid min-w-0 gap-1">
+            <strong class="font-extrabold tracking-[-.04em] wrap-anywhere">{{ group.name }}</strong>
+            <span class="text-[13px] text-[#c5e3f2]">{{ group.memberCount }} {{ group.memberCount === 1 ? 'Mitglied' : 'Mitglieder' }}</span>
+            <span class="mt-2 flex items-center gap-1 text-xs font-bold text-[#d9f1fc]">Karte öffnen <Icon name="next" class="size-3.5!" /></span>
           </span>
-          <span class="mt-2 flex items-center gap-1.5 text-xs font-bold text-[#d9f1fc]">
-            Karte öffnen <Icon name="next" class="size-3.5!" />
-          </span>
-        </span>
-      </button>
+          <CrewCourse v-if="group.racers?.length" :members="group.racers" :date="date" />
+        </button>
+        <button v-if="admin" type="button" :aria-label="group.name + ' – Titelbild bearbeiten'"
+          class="absolute top-3 right-3 grid size-11 place-items-center rounded-full border border-white/35 bg-black/50 text-white backdrop-blur-md"
+          @click="editCover(group, $event)">
+          <Icon name="edit" />
+        </button>
+      </div>
+      <CrewCoverEditor v-if="admin && editing" v-bind="editing" :api="api" @close="editing = null" @saved="emit('cover', $event)" />
     </div>
 
     <CrewRace v-if="activeGroup" :key="groupId" :group-id="groupId" :show-members="showMembers" :members="players"
@@ -123,6 +149,10 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
 </template>
 
 <style scoped>
+.crew-tile { container-type: inline-size; }
+.crew-open { min-height: clamp(220px, 66cqw, 300px); padding: 68px 0 16px; }
+.crew-info { width: 40%; padding-left: 3.5cqw; }
+.crew-info strong { font-size: clamp(19px, 5.4cqw, 36px); line-height: 1.1; }
 .crew-panorama-shade {
   background: linear-gradient(0deg, #122b3cf5 6%, #122b3ca8 44%, transparent 83%);
 }

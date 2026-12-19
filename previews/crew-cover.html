@@ -1,0 +1,149 @@
+<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Lago · Crew-Titelbilder</title>
+<style>
+*{box-sizing:border-box}body{background:#080f1b;color:white;font:15px system-ui;margin:0;padding:32px 14px}main{max-width:900px;margin:auto}header,footer,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}small{color:#80ceff;letter-spacing:2px;font-weight:800}h1,h2{letter-spacing:-.045em;margin:8px 0}p{color:#adc0d5;line-height:1.5}button,label{background:#172437;color:white;border:none;font:600 14px system-ui;cursor:pointer;padding:12px 15px;border-radius:14px}button:hover,label:hover{background:#2d435e}.on{background:#1268ea}nav{margin:24px auto;justify-content:center}nav button{flex:auto}section{margin:32px auto 20px;container-type:inline-size;max-width:780px;transition:max-width .25s}.mobile{max-width:358px}article{position:relative;overflow:hidden;border-radius:19px;height:340px;background:#12263c;box-shadow:0 15px 45px #0005;isolation:isolate}
+.photo,.shade{position:absolute;inset:0;z-index:-1}.photo{background-size:cover;background-position:center 28%}.shade{background:linear-gradient(transparent 33%,#04102166 50%,#031125ef)}
+.edit{position:absolute;right:12px;top:12px;width:44px;height:44px;padding:10px;border-radius:50%;background:#061528aa;border:1px solid #fff5;backdrop-filter:blur(12px);z-index:3}
+footer{position:absolute;bottom:0;width:100%;padding:20px}strong{font-size:clamp(23px,5cqw,36px);letter-spacing:-.05em;display:block}sub{font-size:13px;color:#d9edff}.link{font-weight:700;font-size:13px}.track{position:absolute;bottom:79px;left:4%;width:92%;height:100px}.track svg{overflow:visible;filter:drop-shadow(0 2px 4px #00132a)}.track b{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;border-radius:50%;border:2px solid white;background:#1855ba;width:31px;height:31px;font-size:11px;box-shadow:0 3px 8px #00142e88}.track b:last-child{background:#e73951}
+.v1 .photo{right:42%}.v1 .shade{background:linear-gradient(transparent 60%,#061326da),linear-gradient(90deg,transparent 47%,#10253c 59%)}.v1 .track{left:61%;width:34%;height:146px;bottom:92px}
+.v2 .track{background:#07172baf;backdrop-filter:blur(12px);outline:1px solid #fff4;left:48%;width:48%;bottom:32px;height:98px;border-radius:18px}.v2 footer{display:block;width:46%;bottom:9px}.v2 .link{margin-top:12px}
+.v3 .track{bottom:0;height:91px;width:100%;left:0;background:#132942}.v3 footer{bottom:91px}.v3 .photo,.v3 .shade{bottom:91px}
+.v4 .track{height:53%;bottom:22%;opacity:0}.v4.show .track{opacity:1}.v4.show .shade{background:#031329aa;backdrop-filter:blur(4px)}#toggle{display:none;background:#031329ba;position:absolute;top:12px;left:12px}.v4 #toggle{display:block}
+@container(max-width:520px){article{height:278px}footer{padding:15px}.track{height:65px;bottom:68px}.track b{width:25px;height:25px;font-size:10px}.v1 .track{height:130px;bottom:67px}.v1 .photo{right:40%}.v2 .track{height:74px;bottom:20px}.v2 footer{bottom:3px;width:50%}.v3 .track{height:76px}.v3 footer,.v3 .photo,.v3 .shade{bottom:76px}}
+aside{max-width:620px;text-align:center;margin:32px auto}dialog{background:#101f32;color:white;border:1px solid #30435a;border-radius:20px;width:min(94vw,540px)}dialog::backdrop{background:#010915cc}canvas{width:100%;touch-action:none;cursor:grab}input{width:100%;margin:16px 0}dialog .row{justify-content:start;margin:12px 0}label{display:inline-block}
+.v0 .track{width:44%;height:auto;aspect-ratio:2;left:auto;right:5%;bottom:30px}
+.v0 .track svg{position:absolute;inset:0;stroke-linejoin:round}
+.v0 footer{display:block;width:48%}.v0 .link{margin-top:9px}
+.v0 .shade{background:linear-gradient(transparent 32%,#02112570 53%,#021125ed)}
+@container(max-width:520px){.v0 .track{width:48%;bottom:22px}.v0 footer{padding-right:0}.v0 strong{font-size:21px}.v0 .track b{width:23px;height:23px}}
+#styles{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}#styles button{font-size:13px;background:transparent;color:#abc1d9;border:1px solid #293c53;padding:9px 12px;border-radius:25px}#styles .on{color:#a9daff;background:#163354;border-color:#459eed}
+#styles[hidden],#legend{display:none}
+.v0 .track{right:7%;width:47%;bottom:43px}
+.v0 .track b.player{--accent:#236be3;width:10px;height:10px;background:var(--accent);box-shadow:0 1px 4px #0009}
+.v0 .track b.player:last-child{--accent:#eb334c}
+.player span{display:flex;align-items:center;gap:4px;position:absolute;white-space:nowrap;font-size:clamp(11px,1.9cqw,14px);line-height:1.2;bottom:10px;padding:3px 7px;background:var(--accent);border-radius:10px;box-shadow:0 2px 5px #0005}
+.player.down span{bottom:auto;top:10px}
+.player i{font-style:normal}
+[data-mode="0"] .player span:after{content:"";background:inherit;width:6px;height:6px;position:absolute;bottom:-2px;left:calc(50% - 3px);transform:rotate(45deg)}
+[data-mode="0"] .player.down span:after{top:-2px}
+[data-mode="1"] .player span{background:none;padding:0;text-shadow:0 1px 3px black,0 0 6px #04132c,0 0 10px #000;box-shadow:none;font-weight:800;bottom:9px}
+[data-mode="1"] .player.down span{bottom:auto;top:9px}
+[data-mode="1"] .player:last-child span{color:#ffb4b9}
+[data-mode="2"] .player span{background:#09162aea;padding:2px 6px 2px 2px;border:1px solid #ffffff55;border-radius:20px}
+.player img{width:1.7em;height:1.7em;border-radius:50%;object-fit:cover}
+[data-mode="2"] .player:last-child span{background:#be1836}
+[data-mode="3"] .player span{background:#f6fbff;color:#091c33;border-radius:5px;padding:0 5px 0 0;overflow:hidden}
+.player i{background:var(--accent);padding:4px;color:white}
+article[data-mode="4"] .track b.player{width:22px;height:22px}
+[data-mode="4"] #legend{position:absolute;bottom:0;display:flex;justify-content:space-evenly;background:#081831dc;width:100%;padding:12px 0;font-size:clamp(11px,2cqw,14px);font-weight:650}
+#legend em{color:#88c6ff;font-style:normal;margin-right:3px}#legend span:first-child em{color:#ff6478}
+[data-mode="4"] footer{bottom:40px}
+article[data-mode="4"] .track{bottom:60px}
+@container(max-width:520px){
+.v0 .track{right:9%;width:48%;bottom:40px}
+.v0 footer{padding-left:11px;width:42%}.v0 strong{font-size:5.45cqw}
+.player span{font-size:10.5px;padding:3px 5px}
+[data-mode="2"] .player span{font-size:10px;gap:2px;padding-right:4px}
+.player:nth-child(4) span{transform:translateX(7px)}
+.player:nth-child(6) span{transform:translateX(6px)}
+}
+.v0{height:clamp(220px,66cqw,300px)}
+main:has(section.mobile) + dialog input[type=range]{display:none}
+@media(width < 640px){dialog input[type=range]{display:none}}
+.crop-frame { position: relative; overflow: hidden; border-radius: 12px; }
+.crop-frame canvas { display: block; }
+.crop-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(#ffffff9c 0 0) 33.333% 0 / 1px 100%,
+    linear-gradient(#ffffff9c 0 0) 66.667% 0 / 1px 100%,
+    linear-gradient(#ffffff9c 0 0) 0 33.333% / 100% 1px,
+    linear-gradient(#ffffff9c 0 0) 0 66.667% / 100% 1px;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 1px #0008);
+}
+</style>
+<main><header><div><small>LAGO &nbsp; / &nbsp; DESIGNSTUDIE</small><h1>Crew-Titelbilder</h1></div><div id=sizes><button>Desktop</button> <button>Mobile</button></div></header><nav></nav>
+<div id="styles" aria-label="Vornamen"></div><section><article><div class=photo></div><div class=shade></div><button id=toggle>Strecke zeigen</button><button aria-label="Titelbild bearbeiten" class=edit><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linejoin=round><path d="M4 16 16 4Q18 2 20 4T20 8L8 20 3 21Z M14 6 18 10"/></svg></button><div class=track></div><footer><div><strong>Lago Nostre</strong><sub>5 Mitglieder</sub></div><div class=link>Karte öffnen ›</div></footer><div id="legend"></div></article></section>
+<aside><h2></h2><p id=desc></p><p style="font-size:13px">Mit dem Stift kannst du das Bild für alle Entwürfe ändern.<br>Beispielrennen · Rot markiert die Führung.</p></aside></main>
+<dialog><h2>Titelbild bearbeiten</h2><div class=row><label>Foto auswählen<input hidden type=file accept="image/*"></label></div><div class="crop-frame"><canvas></canvas></div><input aria-label=Zoom type=range min=1 max=4 step=.01 value=1><header><button id=cancel>Abbrechen</button><button class=on id=save>Speichern</button></header></dialog>
+<script type="module">
+import {createRaceCourse} from '../src/crew-race/illustration.js'
+const course=createRaceCourse()
+const progress=[0,.16,.29,.48,.66,.92]
+const points=course.prefix(progress.at(-1))
+const bounds=[0,1].map(i=>points.map(p=>p[i]))
+const [west,north]=bounds.map(a=>Math.min(...a))
+const [width,height]=bounds.map((a,i)=>Math.max(...a)-[west,north][i])
+const project=(x,y)=>[(x-west)*100/width,(y-north)*100/height]
+let last
+const route=points.filter(([x,y],i)=>{
+ if(i && i<points.length-1 && Math.hypot(x-last[0],y-last[1])<15)return false
+ last=[x,y]
+ return true
+}).map(([x,y])=>project(x,y).map(n=>n.toFixed(2)).join(',')).join(' L')
+
+const $=s=>document.querySelector(s),card=$('article'),track=$('.track'),photo=$('.photo'),modal=$('dialog'),canvas=$('canvas'),zoom=$('[type=range]'),img=new Image(),original='lago-crew-beispiel.jpg'
+const names=['Panorama','Doppelbild','Glasfenster','Rennleiste','Fotomodus'],details=['Die Originalstrecke ab Rapperswil bis zur Spitze des Beispielrennens (92 %). Der weisse Punkt markiert den Start.','Das Gruppenfoto bleibt links. Rechts nutzt die Strecke die volle Höhe für eine kompakte Schleife.','Ein kleines, halbtransparentes Fenster bündelt das Rennen neben dem Crew-Namen.','Eine eigene Leiste unter dem Foto zeigt die Reihenfolge vom Start bis zur Spitze.','Das Foto steht im Mittelpunkt. Mit «Strecke zeigen» blendest du das Rennen über dem abgedunkelten Bild ein.']
+let v=0,saved=original,x,y,drag
+photo.style.backgroundImage='url('+saved+')'
+const players=['Dino','Lena','Julia','Mischa','Anna']
+const variants=['Sprechblasen','Freie Schrift','Mini-Porträts','Rangschilder','Rangliste']
+const notes=['Farbige Namen zeigen mit einer kleinen Spitze auf die Position.','Die Namen stehen direkt am Streckenpunkt. Ein Schatten sorgt für Kontrast.','Das Profilfoto steht direkt neben dem Vornamen.','Die Zahl vor dem Vornamen zeigt den aktuellen Rang.','Nur die Ränge liegen auf der Strecke. Die Vornamen stehen unten in Rennreihenfolge.']
+let mode=0
+variants.forEach((name,k)=>{
+ const button=document.createElement('button')
+ button.textContent=name
+ button.onclick=()=>{mode=k;choose(0)}
+ $('#styles').append(button)
+})
+function choose(i){
+ $('#styles').hidden=i!==0
+ card.dataset.mode=i===0?mode:''
+ ;[...$('#styles').children].forEach((button,k)=>button.classList.toggle('on',mode===k))
+ $('#legend').innerHTML=players.slice().reverse().map((name,k)=>'<span><em>'+(k+1)+'</em>'+name+'</span>').join('')
+
+v=i;card.className='v'+i;$('#toggle').textContent='Strecke zeigen'
+$('aside h2').textContent=names[i];$('#desc').textContent=details[i]
+document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('on',i===j))
+if(i===0){$('aside h2').textContent=variants[mode];$('#desc').textContent=notes[mode]}
+const d=['M'+route,'M13 90 Q5 60 36 66 T83 73 Q99 34 66 40 T19 32 Q13 5 76 12','M10 75 Q23 15 42 47 T73 61 L88 22','M6 50 H94','M7 77 C28 99 10 13 32 20 S45 88 62 69 S64 9 92 27'][i]
+track.innerHTML='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="'+d+'" fill="none" stroke="#cef4ff" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>'
+const path=track.querySelector('path')
+;['•','DB','LN','JS','MB','AK'].forEach((s,j)=>{let p=path.getPointAtLength(path.getTotalLength()*[0,.15,.36,.55,.78,1][j]),b=document.createElement('b');if(i===0){const pose=course.pose(progress[j]);const [x,y]=project(pose.x,pose.y);p={x,y}}b.textContent=s;b.style='left:'+p.x+'%;top:'+p.y+'%;'+(j?'':'width:10px;height:10px;font-size:0');if(!i&&j){
+ const rank=6-j
+ b.className='player'+([2,3].includes(j)?' down':'')
+ b.title=players[j-1]
+ b.textContent=mode===4?rank:''
+ if(mode!==4){
+ const label=document.createElement('span')
+ if(mode===2){
+ const avatar=document.createElement('div')
+ avatar.style='width:1.7em;height:1.7em;border-radius:50%;background:url('+original+') '+['20% 46%','38% 14%','48% 56%','64% 20%','75% 56%'][j-1]+' / 540% auto'
+ label.append(avatar)
+ }
+ if(mode===3){const number=document.createElement('i');number.textContent=rank;label.append(number)}
+ label.append(players[j-1]);b.append(label)
+ }
+}
+track.append(b)})
+}
+names.forEach((n,i)=>{let b=document.createElement('button');b.textContent='0'+(i+1)+'  '+n;b.onclick=()=>choose(i);$('nav').append(b)})
+const sizes=document.querySelectorAll('#sizes button')
+sizes.forEach((b,i)=>b.onclick=()=>{$('section').classList.toggle('mobile',!!i);sizes.forEach(a=>a.classList.toggle('on',a===b))})
+sizes[innerWidth<600?1:0].click();choose(0)
+$('#toggle').onclick=e=>e.target.textContent=card.classList.toggle('show')?'Foto zeigen':'Strecke zeigen'
+function draw(){let w=canvas.width,h=canvas.height,k=Math.max(w/img.width,h/img.height)*zoom.value,W=k*img.width,H=k*img.height;x=Math.max(w-W,Math.min(0,x??(w-W)/2));y=Math.max(h-H,Math.min(0,y??(h-H)*.28));canvas.getContext('2d').drawImage(img,x,y,W,H)}
+img.onload=()=>{zoom.value=1;x=y=null;draw()}
+$('.edit').onclick=()=>{canvas.width=1560;canvas.height=Math.round(1560*photo.clientHeight/photo.clientWidth);img.src=saved;modal.showModal()}
+$('[type=file]').onchange=e=>{if(e.target.files.length)img.src=URL.createObjectURL(e.target.files[0]);e.target.value=''}
+zoom.oninput=()=>{let k=+zoom.value/(+zoom.dataset.last||1);x=(x-canvas.width/2)*k+canvas.width/2;y=(y-canvas.height/2)*k+canvas.height/2;zoom.dataset.last=zoom.value;draw()}
+img.addEventListener('load',()=>zoom.dataset.last=1)
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,x,y]}
+canvas.onpointermove=e=>{if(!drag)return;let k=canvas.width/canvas.clientWidth;x=drag[2]+(e.clientX-drag[0])*k;y=drag[3]+(e.clientY-drag[1])*k;draw()}
+canvas.onlostpointercapture=()=>drag=null
+$('#cancel').onclick=()=>modal.close()
+$('#save').onclick=()=>{saved=canvas.toDataURL('image/jpeg',.93);photo.style.backgroundImage='url('+saved+')';modal.close()}
+</script></html>

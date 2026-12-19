@@ -20,6 +20,10 @@ test('crew names and IDs never select a different menu layout or map', async t =
   const groups = [{ id: 'Lago Nostre', name: 'Nord', memberCount: 1 }, { id: 'other', name: 'Süd', memberCount: 3 }];
   const render = props => renderToString(createSSRApp({ render: () => h(Crew, props) }));
   const menu = await render({ groups });
+  assert.doesNotMatch(menu, /Titelbild bearbeiten/);
+  const adminMenu = await render({ admin: true, groups: [{ ...groups[0], photo: 'crew.jpg' }] });
+  assert.match(adminMenu, /Nord – Titelbild bearbeiten/);
+  assert.match(adminMenu, /src="crew.jpg"/);
   assert.match(menu, /Nord/);
   assert.match(menu, /Süd/);
   assert.match(menu, /Nord<\/strong>.*?>1 Mitglied<\/span>/);
