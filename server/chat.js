@@ -1,3 +1,9 @@
+import emojiData from 'emojibase-data/en/compact.json' with { type: 'json' };
+
+const supportedReactions = new Set(emojiData.flatMap(emoji => [
+  emoji.unicode, ...(emoji.skins ?? []).map(skin => skin.unicode)
+]));
+
 export function setupChat(app, db, member, missing, invalid) {
   const path = '/api/events/:id/chat';
   const accessible = `SELECT e.id FROM events e WHERE e.id=$1 AND
@@ -13,32 +19,75 @@ export function setupChat(app, db, member, missing, invalid) {
   app.get(path, async req => {
     const params = await keys(req);
     const before = req.query.before === undefined ? null : Number(req.query.before);
-    if (before !== null && !validId(before)) throw invalid('Ungültige Nachricht.');
+    const from = req.query.from === undefined ? null : Number(req.query.from);
+    if ((before !== null && !validId(before)) || (from !== null && !validId(from)) ||
+        (before !== null && from !== null)) throw invalid('Ungültige Nachricht.');
     const { rows } = await db.query(`
       SELECT ARRAY(SELECT row_to_json(history) FROM (
-        SELECT m.id, m.body, m.sent_at, m.sender_id, a.name
+        SELECT m.id, m.body, m.sent_at, m.sender_id, a.name,
+          CASE WHEN original.id IS NOT NULL THEN json_build_object(
+            'id', original.id, 'name', author.name, 'body', left(original.body, 160)
+          ) END AS reply_to,
+          ARRAY(SELECT json_build_object('emoji', r.emoji, 'count', count(*)::int,
+            'mine', bool_or(r.member_id=$2))
+            FROM chat_reactions r WHERE r.message_id=m.id GROUP BY r.emoji ORDER BY r.emoji) AS reactions
         FROM chat_messages m JOIN members a ON a.id=m.sender_id
-        WHERE m.event_id=allowed.id AND ($3::int IS NULL OR m.id<$3)
-        ORDER BY m.id DESC LIMIT 51
-      ) history) AS messages FROM (${accessible}) allowed`, [...params, before]);
+        LEFT JOIN chat_messages original ON original.id=m.reply_to_id AND original.event_id=m.event_id
+        LEFT JOIN members author ON author.id=original.sender_id
+        WHERE m.event_id=allowed.id AND ($3::int IS NULL OR m.id<$3) AND ($4::int IS NULL OR m.id>=$4)
+        ORDER BY m.id DESC LIMIT (CASE WHEN $4::int IS NULL THEN 51 END)
+      ) history) AS messages FROM (${accessible}) allowed`, [...params, before, from]);
     if (!rows.length) throw missing();
     const messages = rows[0].messages;
-    return { messages: messages.slice(0, 50).reverse(), more: messages.length > 50 };
+    return from === null
+      ? { messages: messages.slice(0, 50).reverse(), more: messages.length > 50 }
+      : { messages: messages.reverse() };
   });
 
   app.post(path, async req => {
     const params = await keys(req);
     const body = typeof req.body?.body === 'string' && req.body.body.trim();
     const key = req.body?.client_id;
-    if (!body || body.length > 4000 || typeof key !== 'string' ||
+    const replyTo = req.body?.reply_to_id ?? null;
+    if ((replyTo !== null && !validId(replyTo)) || !body || body.length > 4000 || typeof key !== 'string' ||
         !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key)) throw invalid('Ungültige Nachricht.');
     // Serialize sends per event so read cursors follow commit order.
     const result = await db.query(`WITH allowed AS (${accessible} FOR UPDATE)
-      INSERT INTO chat_messages(event_id,sender_id,body,client_id)
-      SELECT id,$2,$3,$4 FROM allowed ON CONFLICT(event_id,sender_id,client_id)
-      DO UPDATE SET client_id=excluded.client_id RETURNING id`, [...params, body, key]);
+      INSERT INTO chat_messages(event_id,sender_id,body,client_id,reply_to_id)
+      SELECT id,$2,$3,$4,$5 FROM allowed
+      WHERE $5::int IS NULL OR EXISTS(SELECT FROM chat_messages WHERE event_id=allowed.id AND id=$5)
+      ON CONFLICT(event_id,sender_id,client_id)
+      DO UPDATE SET client_id=excluded.client_id RETURNING id`, [...params, body, key, replyTo]);
     if (!result.rowCount) throw missing();
     return result.rows[0];
+  });
+
+  app.put(path + '/:messageId/reaction', async req => {
+    const params = await keys(req);
+    const id = Number(req.params.messageId);
+    const emoji = req.body?.emoji;
+    if (!validId(id) || (emoji !== null && (typeof emoji !== 'string' || !supportedReactions.has(emoji)))) {
+      throw invalid('Ungültige Reaktion.');
+    }
+    const { rows: [result] } = await db.query(`WITH allowed AS (${accessible}), target AS (
+      SELECT m.id FROM allowed JOIN chat_messages m ON m.event_id=allowed.id AND m.id=$3
+    ), saved AS (
+      INSERT INTO chat_reactions(message_id,member_id,emoji)
+      SELECT id,$2,$4 FROM target WHERE $4::text IS NOT NULL
+      ON CONFLICT(message_id,member_id) DO UPDATE SET emoji=excluded.emoji
+      WHERE chat_reactions.emoji<>excluded.emoji RETURNING message_id
+    ), removed AS (
+      DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM target)
+      AND member_id=$2 AND $4 IS NULL RETURNING message_id
+    ), participants AS (
+      SELECT member_id FROM event_guests WHERE event_id=$1
+      UNION SELECT member_id FROM event_hosts WHERE event_id=$1
+    )
+    SELECT EXISTS(SELECT FROM target) AS allowed,
+      (SELECT count(pg_notify('lago_changes', member_id::text)) FROM participants
+        WHERE EXISTS(SELECT FROM saved) OR EXISTS(SELECT FROM removed)) AS signals`, [...params, id, emoji]);
+    if (!result.allowed) throw missing();
+    return { ok: true };
   });
 
   app.put(path + '/read', async req => {

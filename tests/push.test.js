@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import * as webpush from 'web-push';
 import Fastify from 'fastify';
-import { setupPush, validSubscription } from '../server/push.js';
+import { queueReleasePush, setupPush, validSubscription } from '../server/push.js';
 
 const keys = webpush.generateVAPIDKeys();
 const subscription = { endpoint: 'https://web.push.apple.com/test', keys: { p256dh: keys.publicKey, auth: Buffer.alloc(16).toString('base64url') } };
@@ -114,6 +114,18 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
     await db.query('UPDATE members SET push_updates=false WHERE id=2');
     await deliver();
     assert.deepEqual(deliveries, []);
+    await db.query('UPDATE members SET approved=false WHERE id=3');
+    await queueReleasePush(pool, 1);
+    assert.equal((await db.query("SELECT 1 FROM push_jobs WHERE kind='release'")).rowCount, 0);
+    await Promise.all([queueReleasePush(pool, 2), queueReleasePush(pool, 2)]);
+    assert.deepEqual((await db.query("SELECT member_id,release_version FROM push_jobs WHERE kind='release'")).rows,
+      [{ member_id: 1, release_version: 2 }]);
+    await deliver();
+    assert.deepEqual(deliveries, [[subscription.endpoint + 1, 'Eine neue Version ist da. Schau, was neu ist.', undefined]]);
+    assert.equal(links.at(-1), '/');
+    await queueReleasePush(pool, 1);
+    await queueReleasePush(pool, 2);
+    assert.equal((await db.query("SELECT 1 FROM push_jobs WHERE kind='release'")).rowCount, 0);
     const stored = (await db.query('SELECT public_key FROM push_config')).rows[0].public_key;
     assert.equal(stored, config.publicKey);
   } finally {

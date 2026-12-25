@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS members (
 );
 
 ALTER TABLE members ADD COLUMN IF NOT EXISTS calendar_prompt_seen boolean NOT NULL DEFAULT false;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS onboarding_stage text NOT NULL DEFAULT 'profile' CHECK (onboarding_stage IN ('profile', 'tour', 'complete'));
+UPDATE members SET onboarding_stage='complete' WHERE onboarding_stage='tour';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS owner boolean NOT NULL DEFAULT false CHECK (NOT owner OR (admin AND approved));
 CREATE UNIQUE INDEX IF NOT EXISTS members_single_owner ON members(owner) WHERE owner;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS birthday date;
@@ -317,17 +319,31 @@ ALTER TABLE push_jobs ALTER COLUMN event_id DROP NOT NULL;
 ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS registration_id integer REFERENCES members ON DELETE CASCADE;
 ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS deleted_event_id integer;
 ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS deleted_event_title text;
+CREATE TABLE IF NOT EXISTS push_release_state (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  version integer NOT NULL
+);
+INSERT INTO push_release_state (version) VALUES (1) ON CONFLICT DO NOTHING;
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS release_version integer;
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='push_jobs'::regclass AND conname='push_jobs_target_check') THEN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conrelid='push_jobs'::regclass AND conname='push_jobs_target_check'
+      AND pg_get_constraintdef(oid) LIKE '%release_version%'
+  ) THEN
     ALTER TABLE push_jobs DROP CONSTRAINT IF EXISTS push_jobs_check;
+    ALTER TABLE push_jobs DROP CONSTRAINT IF EXISTS push_jobs_target_check;
     ALTER TABLE push_jobs ADD CONSTRAINT push_jobs_target_check CHECK (
-      (deleted_event_id IS NULL AND deleted_event_title IS NULL AND (
-        (kind = 'registration' AND registration_id IS NOT NULL AND event_id IS NULL)
-        OR (kind <> 'registration' AND registration_id IS NULL AND event_id IS NOT NULL)
+      (kind = 'release' AND release_version IS NOT NULL AND event_id IS NULL
+        AND registration_id IS NULL AND deleted_event_id IS NULL AND deleted_event_title IS NULL)
+      OR (kind <> 'release' AND release_version IS NULL AND (
+        (deleted_event_id IS NULL AND deleted_event_title IS NULL AND (
+          (kind = 'registration' AND registration_id IS NOT NULL AND event_id IS NULL)
+          OR (kind <> 'registration' AND registration_id IS NULL AND event_id IS NOT NULL)
+        ))
+        OR (kind = 'cancelled' AND event_id IS NULL AND registration_id IS NULL
+          AND deleted_event_id IS NOT NULL AND deleted_event_title IS NOT NULL)
       ))
-      OR (kind = 'cancelled' AND event_id IS NULL AND registration_id IS NULL
-        AND deleted_event_id IS NOT NULL AND deleted_event_title IS NOT NULL)
     );
   END IF;
 END;
@@ -448,6 +464,14 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   UNIQUE(event_id, sender_id, client_id)
 );
 CREATE INDEX IF NOT EXISTS chat_history ON chat_messages(event_id, id);
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_id integer REFERENCES chat_messages ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS chat_replies ON chat_messages(reply_to_id) WHERE reply_to_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS chat_reactions (
+  message_id integer NOT NULL REFERENCES chat_messages ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  emoji text NOT NULL,
+  PRIMARY KEY(message_id, member_id)
+);
 CREATE TABLE IF NOT EXISTS chat_reads (
   event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
