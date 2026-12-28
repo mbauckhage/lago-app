@@ -56,6 +56,9 @@ const profilePhoto = ref(null);
 const ready = ref(false);
 const localSignIn = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const linkParams = new URLSearchParams(location.search);
+const resetToken = ref(new URLSearchParams(location.hash.slice(1)).get('passwort'));
+if (resetToken.value !== null) history.replaceState(history.state, '', location.pathname + location.search);
+const resetScreen = ref(resetToken.value === null ? '' : 'confirm');
 const requestedEvent = Number(linkParams.get('event'));
 const requestedMembers = ref(linkParams.get('view') === 'members');
 let requestedRace = linkParams.get('view') === 'race';
@@ -66,7 +69,7 @@ try {
 } catch { /* Storage can be unavailable in private browsing. */ }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const playingIntro = ref(firstOpening && !requestedEvent && !requestedMembers.value && !requestedRace && !reducedMotion.matches);
+const playingIntro = ref(firstOpening && !resetScreen.value && !requestedEvent && !requestedMembers.value && !requestedRace && !reducedMotion.matches);
 const slowStartup = ref(false);
 const openingImageLoaded = ref(false);
 const openingDuration = 16500;
@@ -93,6 +96,8 @@ onUnmounted(() => {
   reducedMotion.removeEventListener('change', motionChanged);
 });
 const signingUp = ref(false);
+const resetEmail = ref('');
+const resetNotice = ref('');
 const tab = ref('Feed');
 const headerTitle = computed(() => me.value?.approved && ['Calendar', 'Crew', 'Profile'].includes(tab.value) ? tabs[tab.value] : 'Lago Nostre');
 const confirmedEvents = ref([]);
@@ -607,6 +612,7 @@ async function openLinkTarget() {
 }
 
 function authenticate(form) {
+  resetNotice.value = '';
   const fields = Object.fromEntries(new FormData(form));
   return run(async () => {
     me.value = await api(signingUp.value ? '/register' : '/login', 'POST', fields);
@@ -614,6 +620,38 @@ function authenticate(form) {
       if (!(requestedMembers.value && me.value.admin)) await updateFeed();
       await openLinkTarget();
     }
+  });
+}
+
+function openPasswordReset(email = '') {
+  resetToken.value = null;
+  resetEmail.value = email;
+  resetScreen.value = 'request';
+  resetNotice.value = '';
+  error.value = '';
+}
+
+function closePasswordReset() {
+  resetScreen.value = '';
+  resetToken.value = null;
+  error.value = '';
+}
+
+function requestPasswordReset() {
+  return run(async () => {
+    await api('/password-reset/request', 'POST', { email: resetEmail.value });
+    resetScreen.value = 'sent';
+  });
+}
+
+function confirmPasswordReset(form) {
+  const { password, confirmation } = Object.fromEntries(new FormData(form));
+  return run(async () => {
+    if (password !== confirmation) throw new Error('Die Passwörter stimmen nicht überein.');
+    await api('/password-reset/confirm', 'POST', { token: resetToken.value, password });
+    me.value = null;
+    closePasswordReset();
+    resetNotice.value = 'Dein Passwort wurde geändert. Melde dich mit deinem neuen Passwort an.';
   });
 }
 
@@ -1016,7 +1054,7 @@ function resetCalendar() {
             </i>
           </AppButton>
         </template>
-        <AppButton v-else-if="me?.approved && !fullPage" variant="primary" :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
+        <AppButton v-else-if="!resetScreen && me?.approved && !fullPage" variant="primary" :disabled="busy" @click="editEvent()"><Icon name="plus" /> Neuer Termin</AppButton>
       </div>
     </header>
 
@@ -1038,9 +1076,36 @@ function resetCalendar() {
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
         <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
 
+        <section v-else-if="resetScreen" class="mx-auto mt-[clamp(20px,7vh,80px)] max-w-[420px]">
+          <h1>{{ resetScreen === 'confirm' ? 'Neues Passwort setzen' : 'Passwort zurücksetzen' }}</h1>
+          <form v-if="resetScreen === 'request'" @submit.prevent="requestPasswordReset">
+            <p class="mt-0 mb-5 text-sm leading-[1.45] text-muted">Gib die E-Mail-Adresse deines Kontos ein. Wir senden dir einen Link zum Zurücksetzen.</p>
+            <FormField>E-Mail-Adresse<input v-model="resetEmail" type="email" autocomplete="username" maxlength="254" required></FormField>
+            <AppButton variant="primary" :disabled="busy" type="submit">Link anfordern</AppButton>
+          </form>
+          <p v-else-if="resetScreen === 'sent'" class="mt-0 mb-5 text-sm leading-[1.45] text-muted" role="status">
+            Falls zu dieser E-Mail-Adresse ein Konto besteht, erhältst du einen Link. Prüfe auch deinen Spam-Ordner.
+          </p>
+          <template v-else>
+            <form @submit.prevent="confirmPasswordReset($event.currentTarget)">
+              <FormField>Neues Passwort<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></FormField>
+              <FormField>Passwort wiederholen<input name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></FormField>
+              <p class="text-[13px] leading-[1.4] text-muted">Verwende mindestens 12 Zeichen.</p>
+              <AppButton variant="primary" :disabled="busy" type="submit">Passwort speichern</AppButton>
+            </form>
+            <AppButton variant="plain" class="mt-2.5 !px-0" :disabled="busy" @click="openPasswordReset()">Neuen Link anfordern</AppButton>
+          </template>
+          <div>
+            <AppButton variant="plain" class="mt-2.5 !px-0" :disabled="busy" @click="closePasswordReset">
+              {{ me ? 'Zurück zu Lago Nostre' : 'Zurück zur Anmeldung' }}
+            </AppButton>
+          </div>
+        </section>
+
         <section v-else-if="!me" class="mx-auto mt-[clamp(20px,7vh,80px)] max-w-[420px]">
           <h1>{{ signingUp ? 'Bei Lago Nostre registrieren' : 'Willkommen bei Lago Nostre' }}</h1>
           <p class="mt-0 mb-5 text-sm leading-[1.45] text-muted">{{ signingUp ? 'Die Administration prüft dein Konto vor der Freigabe.' : 'Melde dich an, um mit der Lago-Gruppe Pläne zu machen.' }}</p>
+          <p v-if="resetNotice" role="status" class="mb-5 text-sm leading-[1.45]">{{ resetNotice }}</p>
           <form @submit.prevent="authenticate($event.currentTarget)">
             <FormField v-if="signingUp">Anzeigename<input name="name" autocomplete="nickname" maxlength="35" required></FormField>
             <FormField>E-Mail-Adresse<input name="email" :type="localSignIn && !signingUp ? 'text' : 'email'"
@@ -1049,8 +1114,10 @@ function resetCalendar() {
               :minlength="signingUp ? 12 : undefined" maxlength="128" required></FormField>
             <p v-if="signingUp" class="text-[13px] leading-[1.4] text-muted">Verwende mindestens 12 Zeichen.</p>
             <AppButton variant="primary" :disabled="busy" type="submit">{{ signingUp ? 'Konto erstellen' : 'Anmelden' }}</AppButton>
+            <AppButton v-if="!signingUp" variant="plain" class="ml-3" :disabled="busy"
+              @click="openPasswordReset($event.currentTarget.form.elements.email.value)">Passwort vergessen?</AppButton>
           </form>
-          <AppButton variant="plain" class="mt-2.5 !px-0" @click="signingUp = !signingUp; error = ''">
+          <AppButton variant="plain" class="mt-2.5 !px-0" @click="signingUp = !signingUp; error = ''; resetNotice = ''">
             {{ signingUp ? 'Zurück zur Anmeldung' : 'Konto erstellen' }}
           </AppButton>
         </section>
@@ -1238,7 +1305,7 @@ function resetCalendar() {
       </div>
     </main>
 
-    <nav v-if="me?.approved && !fullPage && chatKeyboardPadding === null" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
+    <nav v-if="!resetScreen && me?.approved && !fullPage && chatKeyboardPadding === null" class="border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Hauptnavigation">
       <div class="mx-auto w-full max-w-[580px] page-gutter flex min-h-[68px] items-center justify-around">
         <AppTab v-for="(label, name) in availableTabs" :key="name" :active="tab === name" :icon="name.toLowerCase()"
           :unread-count="name === 'Chat' ? unreadChatCount : undefined"

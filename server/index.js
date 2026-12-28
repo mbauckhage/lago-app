@@ -9,6 +9,7 @@ import { setupLive } from './live.js';
 import { queueReleasePush, setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
 import { setupOnboarding } from './onboarding.js';
+import { setupPasswordReset } from './password-reset.js';
 import { seedDevelopment } from './development-data.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
@@ -31,6 +32,8 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const statuses = ['Going', 'Maybe', 'Declined'];
 const zone = 'Europe/Zurich';
 const clean = value => typeof value === 'string' ? value.trim() : '';
+const validEmail = address => address.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address);
+const validPassword = password => typeof password === 'string' && password.length >= 12 && password.length <= 128;
 const error = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const invalid = message => error(400, message);
 const missing = () => error(404, 'Dieser Termin ist nicht verfügbar.');
@@ -112,10 +115,14 @@ function sessionToken(req) {
   return req.headers.cookie?.match(/(?:^|;\s*)lago_session=([a-f0-9]{64})(?:;|$)/)?.[1];
 }
 
-async function signIn(reply, id) {
+async function signIn(reply, { id, password }) {
   const session = token();
   const seconds = 60 * 60 * 24 * 30;
-  await db.query('INSERT INTO sessions VALUES ($1,$2,$3)', [hash(session), id, new Date(Date.now() + seconds * 1000)]);
+  const result = await db.query(`
+    INSERT INTO sessions (token,member_id,expires)
+    SELECT $1,id,$3 FROM members WHERE id=$2 AND password=$4 FOR UPDATE
+  `, [hash(session), id, new Date(Date.now() + seconds * 1000), password]);
+  if (!result.rowCount) throw error(401, 'Melde dich erneut an.');
   reply.header('Set-Cookie', sessionCookie(session, seconds));
 }
 
@@ -143,6 +150,7 @@ setupChat(app, db, member, missing, invalid);
 setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
 setupOnboarding(app, db, member, invalid);
+setupPasswordReset(app, db, { token, hash, passwordRecord, validEmail, validPassword, invalid, clearSession: () => sessionCookie('', 0) });
 if (crewEnabled) setupCrewHomes(app, db, member, error);
 if (crewEnabled) setupRaceWeather(app, member);
 if (crewEnabled) setupCrewScoring(app, db, member, error);
@@ -158,15 +166,15 @@ app.post('/api/register', async (req, reply) => {
   const { email, password, name } = req.body ?? {};
   const address = clean(email).toLowerCase();
   const displayName = clean(name);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || address.length > 254) throw invalid('Gib eine gültige E-Mail-Adresse ein.');
-  if (typeof password !== 'string' || password.length < 12 || password.length > 128) throw invalid('Verwende ein Passwort mit 12 bis 128 Zeichen.');
+  if (!validEmail(address)) throw invalid('Gib eine gültige E-Mail-Adresse ein.');
+  if (!validPassword(password)) throw invalid('Verwende ein Passwort mit 12 bis 128 Zeichen.');
   if (!displayName || displayName.length > 35) throw invalid('Gib einen Anzeigenamen mit höchstens 35 Zeichen ein.');
   const { rows: [user] } = await db.query(
     'INSERT INTO members (email,password,name,calendar_token) VALUES ($1,$2,$3,$4) ON CONFLICT (email) DO NOTHING RETURNING *',
     [address, await passwordRecord(password), displayName, token()]
   );
   if (!user) throw error(409, 'Für diese E-Mail-Adresse gibt es bereits ein Konto. Melde dich an.');
-  await signIn(reply, user.id);
+  await signIn(reply, user);
   return reply.code(201).send(account(user));
 });
 
@@ -177,7 +185,7 @@ app.post('/api/login', async (req, reply) => {
   if (localDevelopment && loopbackHosts.includes(req.hostname) && address === 'admin' && password === 'admin') {
     const owner = await localOwner(db);
     if (owner) {
-      await signIn(reply, owner.id);
+      await signIn(reply, owner);
       return account(owner);
     }
   }
@@ -185,7 +193,7 @@ app.post('/api/login', async (req, reply) => {
   const [salt, expected] = (user?.password ?? `${'0'.repeat(64)}:${'0'.repeat(128)}`).split(':');
   const actual = await derive(password, salt, 64);
   if (!user || !timingSafeEqual(actual, Buffer.from(expected, 'hex'))) throw error(401, 'Die E-Mail-Adresse oder das Passwort ist falsch.');
-  await signIn(reply, user.id);
+  await signIn(reply, user);
   return account(user);
 });
 
