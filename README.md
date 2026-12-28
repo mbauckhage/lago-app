@@ -11,6 +11,8 @@ Lago is a private web app for the Lago friends group. The first implementation u
 
 The server prepares the database schema at startup. Local sign-in opens the existing owner account or creates one if needed. If you configure an initial administrator’s email and a password of at least 12 characters, the server creates that account on first boot. Changing the configured password later does not reset an existing administrator’s password.
 
+To enable **Passwort vergessen?**, set `LAGO_PUBLIC_ORIGIN` to the deployment’s public HTTPS origin, `LAGO_RESET_FROM` to a sender on a verified Resend domain, and `RESEND_API_KEY` to a sending key. Use the origin of the environment that owns the member database. Disable click tracking on the sending domain so reset links go straight to Lago. For local testing, a loopback HTTP origin is accepted outside production. [Resend email API](https://resend.com/docs/api-reference/emails/send-email)
+
 For development, run `./start.sh` and open [Lago with live reload](http://127.0.0.1:5173). Press Ctrl+C to stop the API and frontend. For hosting behind HTTPS, set `NODE_ENV=production`, `HOST=0.0.0.0`, and the database and administrator settings through the host. The site uses the host-provided `PORT` if set.
 
 To check onboarding without modifying accounts, start Vite on port 5187 and run `python scripts/check-onboarding.py`. The Playwright check uses a mocked API. `node --test tests/onboarding.test.js` checks API validation; set `DATABASE_URL` to a test PostgreSQL database to also exercise persisted progress in an isolated schema.
