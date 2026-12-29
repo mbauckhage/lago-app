@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { sceneDay } from '../src/crew-race/sun.js';
-import { racePreview, raceProgress } from '../src/crew-race/standings.js';
+import { promoScores } from '../vite.config.js';
+import { racePreview, raceProgress, raceStandings } from '../src/crew-race/standings.js';
 import assert from 'node:assert/strict';
 import { createRaceCourse, project, unproject } from '../src/crew-race/illustration.js';
 import { Box3,Group,Matrix4,PerspectiveCamera,Vector3 } from 'three';
@@ -579,4 +580,29 @@ test('only the test domain shows 15 February race distances', () => {
       assert.equal(raceProgress(date, racePreview(host, config)), 350 / daysInYear);
     }
   }
+});
+
+test('promo totals match the four scoring categories only on test', t => {
+  const host = 'test.lagonostre.ch';
+  t.after(() => {
+    delete globalThis.__LAGO_RACE_PREVIEW__;
+    delete globalThis.location;
+  });
+  globalThis.__LAGO_RACE_PREVIEW__ = { host, scores: promoScores };
+  globalThis.location = { hostname: host };
+  const members = Object.keys(promoScores).map(Number).map(id => ({
+    id, name: String(id), race_year: 2026, race_points: id
+  }));
+  const standings = () => raceStandings(members, { year: 2026 }, 0.125);
+  for (const { points, breakdown } of standings()) {
+    const [attendance, hosting, driving, missed] = breakdown;
+    assert.equal(attendance + hosting + driving + missed, points);
+    assert.ok(attendance % 5 === 0 && hosting % 6 === 0 && driving % 2 === 0);
+    assert.ok(missed <= 0 && missed % 4 === 0);
+    assert.ok(driving / 2 <= attendance / 5 + hosting / 6);
+  }
+  members.find(m => m.id === 12).race_hosting_points = 12;
+  assert.deepEqual(standings().find(r => r.id === 12).breakdown, [0, 12, 0, 0]);
+  globalThis.location.hostname = 'lagonostre.ch';
+  assert.deepEqual(standings()[0].breakdown, [0, 0, 0, 0]);
 });
