@@ -1,13 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "highlights": [
     {
-      "title": "Mitfahrgelegenheiten planen",
-      "description": "Biete in den Termindetails freie Plätze an oder frage nach einer Mitfahrt. Fahrer können Abholorte und Abholzeiten mit ihren Mitfahrenden teilen."
-    },
-    {
-      "title": "Abgesagte Termine löschen",
-      "description": "Als Gastgeber kannst du einen abgesagten Termin mitsamt Chat und Antworten endgültig für alle löschen."
+      "title": "Passwort zurücksetzen",
+      "description": "Wähle bei der Anmeldung «Passwort vergessen?», um per E-Mail einen Link zum Zurücksetzen zu erhalten."
     }
   ]
 }
