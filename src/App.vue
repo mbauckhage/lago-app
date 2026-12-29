@@ -1037,8 +1037,8 @@ function resetCalendar() {
       <div v-else class="app-header-content mx-auto w-full page-gutter flex items-center justify-between pb-2 [&_button]:flex [&_button]:items-center [&_button]:gap-[5px]"
         :class="widePage ? 'max-w-[960px]' : 'max-w-[580px]'">
         <span data-install-focus tabindex="-1" class="min-w-0 wrap-anywhere text-[25px] font-[780] tracking-[-.04em]">
-          <img v-if="!crewDetailPage && headerTitle === 'Lago Nostre'" src="/lago-wordmark.png" alt="Lago Nostre"
-            width="99" height="54" class="block h-[54px] w-auto max-w-full object-contain object-left">
+          <img v-if="!crewDetailPage && headerTitle === 'Lago Nostre'" src="/lago-wordmark.png?v=3" alt="Lago Nostre"
+            width="126" height="40" class="block h-[40px] w-auto max-w-full object-contain object-left">
           <template v-else>{{ crewDetailPage ? activeCrew.name : headerTitle }}</template>
         </span>
         <button v-if="crewDetailPage" type="button"
