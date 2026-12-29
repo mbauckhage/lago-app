@@ -1,5 +1,7 @@
 import { clamp,ease,normal,radians,wrap } from './geodesy.js';
 
+import { racePreview } from './standings.js';
+
 const dayMs=86400000;
 const swissClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Zurich',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 
@@ -20,10 +22,15 @@ export function sunHeight(direction,up) {
   return {sine,lit:ease(clamp((sine+.052)/.19,0,1)),night:1-ease(clamp((sine+.12)/.16,0,1))};
 }
 
-export function sceneDay() {
+export function sceneDay(preview = racePreview()) {
+  // February in Zurich is UTC+1. Keep the real season and live weather clock.
+  const fixed = preview ? Date.UTC(Number(new Intl.DateTimeFormat('en', {
+    timeZone:'Europe/Zurich', year:'numeric'
+  }).format(Date.now())), 0, preview.ordinal, preview.utcHour) : null;
   let mode='now',phase=0,frozen=null,lastMinute=-1,localMinutes=0;
   function sample(now) {
     if(mode==='held') return frozen;
+    now = fixed ?? now;
     const minute=Math.floor(now/60000);
     if(minute!==lastMinute) {
       const [h,m]=swissClock.format(now).split(':').map(Number);

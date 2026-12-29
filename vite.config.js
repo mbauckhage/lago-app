@@ -14,6 +14,10 @@ const testAppIcons = {
 };
 
 export default defineConfig(({ mode }) => ({
+  define: {
+    'globalThis.__LAGO_RACE_PREVIEW__': JSON.stringify(process.env.RAILWAY_ENVIRONMENT_NAME === 'test'
+      ? { host: 'test.lagonostre.ch', ordinal: 46, utcHour: 16 } : null)
+  },
   plugins: [vue(), tailwindcss(), mode === 'race-demo' && raceDemo(), process.env.RAILWAY_ENVIRONMENT_NAME === 'test' && testAppIcons],
   optimizeDeps: { include: ['@mapbox/vector-tile','pbf'] },
   server: { proxy: mode === 'race-demo' ? {} : { '/api': 'http://127.0.0.1:3000', '/calendar': 'http://127.0.0.1:3000' } }
