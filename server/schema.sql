@@ -18,6 +18,10 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS owner boolean NOT NULL DEFAULT fals
 CREATE UNIQUE INDEX IF NOT EXISTS members_single_owner ON members(owner) WHERE owner;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS birthday date;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS nicknames text[] NOT NULL DEFAULT '{}';
+ALTER TABLE members ADD COLUMN IF NOT EXISTS password_reset_digest text;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS password_reset_requested_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS members_password_reset_digest ON members(password_reset_digest)
+  WHERE password_reset_digest IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS crew_race_points (
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
@@ -31,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
   expires timestamptz NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sessions_member_id ON sessions(member_id);
 
 CREATE TABLE IF NOT EXISTS lago_groups (
   id text PRIMARY KEY,
