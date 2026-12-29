@@ -8,7 +8,7 @@
   "background_color": "#233f50",
   "theme_color": "#233f50",
   "icons": [
-    { "src": "/lago-test-192.png?v=2", "sizes": "192x192", "type": "image/png" },
-    { "src": "/lago-test-512.png?v=2", "sizes": "512x512", "type": "image/png" }
+    { "src": "/lago-test-192.png?v=3", "sizes": "192x192", "type": "image/png" },
+    { "src": "/lago-test-512.png?v=3", "sizes": "512x512", "type": "image/png" }
   ]
 }
