@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { raceProgress } from '../src/crew-race/standings.js';
 import assert from 'node:assert/strict';
 import { createRaceCourse, project, unproject } from '../src/crew-race/illustration.js';
 import { Box3,Group,Matrix4,PerspectiveCamera,Vector3 } from 'three';
@@ -554,5 +555,15 @@ test('globe navigation preserves geography beyond the Alps and across the antime
     nav.set(ll,100,Math.PI,1.1);nav.pan(-300,0,600);
     const a=nav.pose(.016).anchor, shifted=geographic(a.x,a.y,a.z);
     assert.ok(Math.abs(angleDelta(shifted[0]*Math.PI/180,ll[0]*Math.PI/180))>.004);
+  }
+});
+
+test('only the test domain shows 15 February race distances', () => {
+  for (const daysInYear of [365, 366]) {
+    const date = { ordinal: 350, daysInYear };
+    assert.equal(raceProgress(date, 'test.lagonostre.ch'), 46 / daysInYear);
+    for (const host of ['lagonostre.ch', 'www.lagonostre.ch', 'localhost', 'test.lagonostre.ch.example']) {
+      assert.equal(raceProgress(date, host), 350 / daysInYear);
+    }
   }
 });

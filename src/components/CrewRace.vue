@@ -16,7 +16,7 @@ const emit = defineEmits(['season-change']);
 const today = () => DateTime.now().setZone('Europe/Zurich');
 const date = ref(today());
 const tunnelDemo = import.meta.env.DEV && import.meta.env.MODE === 'race-demo' && new URLSearchParams(location.search).get('demo') === 'tunnels';
-const dayProgress = computed(() => tunnelDemo ? 301 / 365 : date.value.ordinal / date.value.daysInYear);
+const demoProgress = tunnelDemo ? 301 / 365 : undefined;
 const canvas = ref(null);
 const leaderboard = ref(null);
 const flight = ref(null);
@@ -25,7 +25,7 @@ const useFlight = computed(() => !fallback.value);
 const sheetOpen = ref(false);
 const following = ref(null);
 import { pointColumns, raceStandings } from '../crew-race/standings.js';
-const standings = computed(() => raceStandings(props.members, date.value, dayProgress.value));
+const standings = computed(() => raceStandings(props.members, date.value, demoProgress));
 
 const tickerDuration = computed(() => 12 + standings.value.length * 3);
 
