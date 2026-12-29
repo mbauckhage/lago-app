@@ -12,7 +12,7 @@ self.addEventListener('push', event => {
   event.waitUntil(Promise.all([
     updateAppBadge(data.badgeCount),
     self.registration.showNotification(data.title || 'Lago Nostre', {
-      body: data.body || 'Es gibt Neuigkeiten in Lago Nostre.', icon: '/lago-192.png',
+      body: data.body || 'Es gibt Neuigkeiten in Lago Nostre.', icon: '/lago-192.png?v=2',
       tag: data.tag, data: { url: data.url || '/' }
     })
   ]));
