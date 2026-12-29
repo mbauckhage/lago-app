@@ -1016,7 +1016,7 @@ function resetCalendar() {
             :style="{ animationDuration: `${openingDuration - 500}ms` }"></div>
         </div>
       </div>
-      <span class="mt-3 text-sm">Lago Nostre wird geöffnet…</span>
+      <span class="mt-3 text-sm">Lago* wird geöffnet</span>
     </div>
     <button v-if="playingIntro && ready" type="button"
       class="mt-4 min-h-11 rounded-xl bg-panel px-4 text-[13px] font-medium text-muted hover:bg-control hover:text-ink"
@@ -1078,7 +1078,7 @@ function resetCalendar() {
         widePage ? 'max-w-[960px]' : 'max-w-[580px]'
       ]">
         <p v-if="error" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ error }}</p>
-        <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago Nostre wird geöffnet…</p>
+        <p v-if="!ready" class="text-[13px] leading-[1.4] text-muted" role="status">Lago* wird geöffnet</p>
 
         <section v-else-if="resetScreen" class="mx-auto mt-[clamp(20px,7vh,80px)] max-w-[420px]">
           <h1>{{ resetScreen === 'confirm' ? 'Neues Passwort setzen' : 'Passwort zurücksetzen' }}</h1>
