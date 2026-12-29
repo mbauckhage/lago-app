@@ -14,6 +14,7 @@ export function raceProgress(date, preview = racePreview()) {
 }
 
 export function raceStandings(members, date, dayProgress = raceProgress(date)) {
+  const scores = racePreview()?.scores;
   const sorted = members.map(member => ({
     id: member.id, name: member.name,
     points: member.race_year === date.year ? member.race_points ?? 0 : 0,
@@ -24,6 +25,10 @@ export function raceStandings(members, date, dayProgress = raceProgress(date)) {
   const leader = sorted[0]?.points ?? 0;
   let rank = 0;
   return sorted.map((racer, index) => {
+    const demo = scores?.[racer.points];
+    if (demo && racer.breakdown.reduce((sum, value) => sum + value, 0) !== racer.points) {
+      racer.breakdown = demo;
+    }
     if (index === 0 || racer.points !== sorted[index - 1].points) rank = index + 1;
     return { ...racer, rank, progress: dayProgress * (leader > 0 ? Math.max(0, racer.points / leader) : Number(racer.points === leader)) };
   });
