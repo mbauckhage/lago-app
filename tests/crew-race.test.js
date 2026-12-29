@@ -1,5 +1,6 @@
 import { test } from 'node:test';
-import { raceProgress } from '../src/crew-race/standings.js';
+import { sceneDay } from '../src/crew-race/sun.js';
+import { racePreview, raceProgress } from '../src/crew-race/standings.js';
 import assert from 'node:assert/strict';
 import { createRaceCourse, project, unproject } from '../src/crew-race/illustration.js';
 import { Box3,Group,Matrix4,PerspectiveCamera,Vector3 } from 'three';
@@ -559,11 +560,23 @@ test('globe navigation preserves geography beyond the Alps and across the antime
 });
 
 test('only the test domain shows 15 February race distances', () => {
+  const config = { host: 'test.lagonostre.ch', ordinal: 46, utcHour: 16 };
+  const preview = racePreview(config.host, config);
+  assert.equal(racePreview(config.host, null), null);
+  const clock = sceneDay(preview);
+  const now = Date.UTC(2026, 6, 1, 10);
+  assert.equal(sceneDay(null).sample(now).time, '12:00');
+  assert.equal(clock.sample(now).time, '17:00');
+  clock.begin();
+  clock.advance(1, 4);
+  assert.equal(clock.sample(now).time, '23:00');
+  clock.live();
+  assert.equal(clock.sample(now).time, '17:00');
   for (const daysInYear of [365, 366]) {
     const date = { ordinal: 350, daysInYear };
-    assert.equal(raceProgress(date, 'test.lagonostre.ch'), 46 / daysInYear);
+    assert.equal(raceProgress(date, preview), 46 / daysInYear);
     for (const host of ['lagonostre.ch', 'www.lagonostre.ch', 'localhost', 'test.lagonostre.ch.example']) {
-      assert.equal(raceProgress(date, host), 350 / daysInYear);
+      assert.equal(raceProgress(date, racePreview(host, config)), 350 / daysInYear);
     }
   }
 });

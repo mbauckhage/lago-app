@@ -5,9 +5,12 @@ export const pointColumns = [
   { key: 'driving', label: 'Fahrdienst', icon: 'car' },
   { key: 'no_show', label: 'Nichterscheinen', icon: 'close' }
 ];
-export function raceProgress(date, hostname = globalThis.location?.hostname) {
-  const ordinal = hostname === 'test.lagonostre.ch' ? 31 + 15 : date.ordinal;
-  return ordinal / date.daysInYear;
+export function racePreview(hostname = globalThis.location?.hostname, config = globalThis.__LAGO_RACE_PREVIEW__) {
+  return config && config.host === hostname ? config : null;
+}
+
+export function raceProgress(date, preview = racePreview()) {
+  return (preview?.ordinal ?? date.ordinal) / date.daysInYear;
 }
 
 export function raceStandings(members, date, dayProgress = raceProgress(date)) {
