@@ -1,9 +1,4 @@
 {
   "version": 2,
-  "highlights": [
-    {
-      "title": "Passwort zurücksetzen",
-      "description": "Wähle bei der Anmeldung «Passwort vergessen?», um per E-Mail einen Link zum Zurücksetzen zu erhalten."
-    }
-  ]
+  "highlights": []
 }
