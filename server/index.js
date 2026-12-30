@@ -630,7 +630,7 @@ app.get('/calendar/:file', async (req, reply) => {
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 if (existsSync(dist)) await app.register(serveStatic, { root: dist });
 app.addHook('onReady', async () => {
-  const { version } = JSON.parse(readFileSync(new URL('../src/release-notes.json', import.meta.url), 'utf8'));
-  await queueReleasePush(db, version);
+  const { version, highlights } = JSON.parse(readFileSync(new URL('../src/release-notes.json', import.meta.url), 'utf8'));
+  if (highlights.length) await queueReleasePush(db, version);
 });
 await app.listen({ port: Number(process.env.PORT || 3000), host });
