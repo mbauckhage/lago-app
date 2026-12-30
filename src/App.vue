@@ -325,7 +325,7 @@ function movePageBack(distance) {
 }
 
 const edgeBackAction = computed(() => {
-  if (modalOpen.value) return () => dialog.value?.close();
+  if (modalOpen.value) return sheet.value === 'delete-account' && busy.value ? null : () => dialog.value?.close();
   if (!me.value?.approved) return null;
   if (memberProfile.value) return closeMember;
   if (detailEventId.value !== null) return closeEventDetails;
@@ -655,25 +655,48 @@ function confirmPasswordReset(form) {
   });
 }
 
+async function currentPushSubscription() {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration('/');
+    return await registration?.pushManager?.getSubscription();
+  } catch { /* The account can be removed independently of browser push support. */ }
+}
+
+function clearAccount() {
+  dialog.value?.close();
+  me.value = null;
+  detailEventId.value = null;
+  confirmedEvents.value = [];
+  members.value = [];
+  inviteGroups.value = [];
+  profileError.value = '';
+  memberProfile.value = null;
+  settingsPage.value = null;
+  draft.value = null;
+  tab.value = 'Feed';
+  signingUp.value = false;
+  resetNotice.value = '';
+}
+
 function signOut() {
   return run(async () => {
-    let subscription;
-    if ('serviceWorker' in navigator) {
-      const registration = await navigator.serviceWorker.getRegistration('/');
-      subscription = await registration?.pushManager?.getSubscription();
-    }
+    const subscription = await currentPushSubscription();
     await api('/logout', 'POST', { endpoint: subscription?.endpoint });
+    clearAccount();
     await subscription?.unsubscribe().catch(() => {});
-    dialog.value?.close();
-    me.value = null;
-    detailEventId.value = null;
-    confirmedEvents.value = [];
-    members.value = [];
-    profileError.value = '';
-    memberProfile.value = null;
-    tab.value = 'Feed';
-    signingUp.value = false;
   });
+}
+
+function deleteAccount(form) {
+  const password = new FormData(form).get('password');
+  const accountId = me.value?.id;
+  return run(async () => {
+    const subscription = await currentPushSubscription();
+    await api('/me', 'DELETE', { accountId, password });
+    clearAccount();
+    resetNotice.value = 'Dein Konto wurde gelöscht. Du kannst mit derselben E-Mail-Adresse ein neues Konto erstellen.';
+    void subscription?.unsubscribe().catch(() => {});
+  }, sheetError);
 }
 
 async function promptCalendarSubscription() {
@@ -1132,6 +1155,7 @@ function resetCalendar() {
           <div class="flex flex-wrap items-center gap-2">
             <AppButton variant="primary" :disabled="busy" @click="run(async () => { await loadAccount(); await openLinkTarget(); })">Freigabe prüfen</AppButton>
             <AppButton variant="plain" :disabled="busy" @click="signOut">Abmelden</AppButton>
+            <AppButton v-if="!me.owner" variant="danger-plain" :disabled="busy" @click="openSheet('delete-account')">Konto löschen</AppButton>
           </div>
         </section>
 
@@ -1245,7 +1269,10 @@ function resetCalendar() {
                 </div>
               </section>
             </div>
-            <AppButton variant="danger-plain" class="justify-self-start" :disabled="busy" @click="openSheet('sign-out')">Abmelden</AppButton>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <AppButton variant="danger-plain" :disabled="busy" @click="openSheet('sign-out')">Abmelden</AppButton>
+              <AppButton v-if="!me.owner" variant="danger-plain" :disabled="busy" @click="openSheet('delete-account')">Konto löschen</AppButton>
+            </div>
           </div>
 
           <section v-else-if="settingsPage === 'profile'" class="rounded-2xl border border-line bg-panel px-4 pb-4">
@@ -1317,8 +1344,8 @@ function resetCalendar() {
       </div>
     </nav>
 
-    <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'">
-      <template #title>{{ sheet === 'delete-event' ? 'Für alle Beteiligten löschen?'
+    <AppSheet ref="dialog" @close="modalOpen = false" :vertical-scroll-only="sheet === 'editor'" :lock-dismiss="sheet === 'delete-account' && busy">
+      <template #title>{{ sheet === 'delete-account' ? 'Konto endgültig löschen?' : sheet === 'delete-event' ? 'Für alle Beteiligten löschen?'
           : sheet === 'editor' ? (draft?.id ? 'Termin bearbeiten' : 'Neuer Termin')
           : sheet === 'subscribe-calendar' ? 'Lago zum eigenen Kalender hinzufügen?' : sheet === 'sign-out' ? 'Von Lago abmelden?' : sheet === 'reset-calendar' ? 'Kalenderlink zurücksetzen?' : 'Diesen Termin absagen?' }}</template>
       <p v-if="sheetError" class="mb-3.5 rounded-xl bg-danger-wash px-4 py-3.5 text-sm leading-[1.45] text-danger" role="alert">{{ sheetError }}</p>
@@ -1400,6 +1427,18 @@ function resetCalendar() {
       <CalendarSubscription v-else-if="sheet === 'subscribe-calendar'" :url="calendarUrl">
         <AppButton variant="plain" @click="dialog.close()">Später</AppButton>
       </CalendarSubscription>
+
+      <form v-else-if="sheet === 'delete-account' && modalOpen" @submit.prevent="deleteAccount($event.currentTarget)">
+        <p>Dein Profil, deine Crew-Punkte, Antworten, Fahrgemeinschaften und Chatnachrichten werden unwiderruflich gelöscht.</p>
+        <p>Termine, die du alleine organisierst, werden für alle gelöscht. Gemeinsame Termine bleiben bei den anderen Gastgebern bestehen. Deine E-Mail-Adresse wird wieder frei.</p>
+        <FormField>Aktuelles Passwort
+          <input name="password" type="password" autocomplete="current-password" maxlength="128" :disabled="busy" required>
+        </FormField>
+        <div class="flex flex-wrap items-center gap-2">
+          <AppButton variant="soft" :disabled="busy" @click="dialog.close()">Abbrechen</AppButton>
+          <AppButton variant="danger" type="submit" :disabled="busy">{{ busy ? 'Wird gelöscht…' : 'Konto endgültig löschen' }}</AppButton>
+        </div>
+      </form>
 
       <template v-else-if="sheet === 'sign-out'">
         <p>Du kannst dich jederzeit wieder anmelden.</p>
