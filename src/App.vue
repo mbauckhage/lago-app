@@ -37,6 +37,7 @@ import Crew from './components/Crew.vue';
 
 const installApp = ref(null);
 const pushOccupied = ref(true);
+const pushInstallBlocked = ref(false);
 const pushSettings = ref(null);
 const pushSetupMessage = ref('');
 const inviteGroups = ref([]);
@@ -1455,13 +1456,13 @@ function resetCalendar() {
     </AppSheet>
     <div class="pointer-events-none fixed bottom-[calc(79px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-[20px] bg-ink px-[15px] py-[9px] text-[13px] font-bold text-surface empty:p-0" role="status">{{ notice }}</div>
   </div>
-  <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" :account-id="me.id" :enabled="me.push_updates" />
+  <PushSettings v-if="me?.approved" ref="pushSettings" :key="me.id" @occupied="pushOccupied = $event" @install-blocked="pushInstallBlocked = $event" :account-id="me.id" :enabled="me.push_updates" />
   <Onboarding v-if="ready && onboardingActive" :key="me.id" :account="me" :api="api" :app-error="error"
     :eligible="onboardingEligible" :save-photo="(value, id) => patchProfile('photo', value, id)"
     @account="onboardingProfileSaved"
     @signout="signOut" />
   <WhatsNew v-if="me?.approved" :key="me.id" :account-id="me.id" :eligible="whatsNewEligible" />
-  <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !onboardingActive && !showOpening && !busy && !error && !pushOccupied && tab === 'Feed' && !memberProfile" />
+  <InstallApp ref="installApp" :eligible="ready && !!me?.approved && !onboardingActive && !showOpening && !busy && !error && !pushInstallBlocked && !modalOpen && !fullPage && !requestedMembers && !resetScreen && tab === 'Feed'" />
 </template>
 
 <style scoped>

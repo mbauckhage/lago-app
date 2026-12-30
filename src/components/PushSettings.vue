@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppButton from './ui/AppButton.vue';
 const props = defineProps({ accountId: Number, enabled: Boolean });
-const emit = defineEmits(['occupied']);
+const emit = defineEmits(['occupied', 'install-blocked']);
 const onboarding = ref(false);
 const promptKey = `lago-push-prompt:${props.accountId}`;
 function dismiss() {
@@ -11,6 +11,7 @@ function dismiss() {
 }
 const loading = ref(true);
 const busy = ref(false);
+const requestingPermission = ref(false);
 const active = ref(false);
 const problem = ref('');
 const permission = ref(typeof Notification === 'undefined' ? 'default' : Notification.permission);
@@ -18,6 +19,7 @@ const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform 
 const installed = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const supported = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 watch([loading, busy, onboarding], () => emit('occupied', loading.value || busy.value || onboarding.value), { immediate: true });
+watch([onboarding, requestingPermission], () => emit('install-blocked', onboarding.value || requestingPermission.value), { immediate: true });
 watch(() => props.enabled, enabled => { if (!enabled) onboarding.value = false; });
 let registration;
 let publicKey;
@@ -72,7 +74,11 @@ async function enable(automatic = false) {
   problem.value = '';
   try {
     // Invoke before any await to preserve the activation button's user gesture.
-    if (Notification.permission !== 'granted') await Notification.requestPermission();
+    if (Notification.permission !== 'granted') {
+      requestingPermission.value = true;
+      try { await Notification.requestPermission(); }
+      finally { requestingPermission.value = false; }
+    }
     permission.value = Notification.permission;
     if (permission.value !== 'granted') {
       if (permission.value === 'denied') dismiss();
