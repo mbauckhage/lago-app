@@ -14,9 +14,9 @@ const title = computed(() => installed.value ? 'Lago ist bereits installiert' : 
 let history = readHistory();
 let automatic = false;
 let offered = false;
+let opening = false;
 let trigger;
 let timer;
-let lastInteraction = Date.now();
 const icon = document.querySelector('link[rel="apple-touch-icon"]')?.href || '/lago-192.png';
 function saveDismissal() {
   if (!automatic) return;
@@ -35,13 +35,23 @@ function restoreFocus() {
   else document.querySelector('[data-install-focus]')?.focus();
 }
 async function open(fromAutomatic = false) {
-  if (dialog.value?.open) return;
+  if (opening || dialog.value?.open) return;
+  opening = true;
   trigger = fromAutomatic ? document.querySelector('[data-install-focus]') : document.activeElement;
   automatic = fromAutomatic;
   guide.value = false;
   problem.value = '';
   await nextTick();
+  if (!dialog.value) { opening = false; return; }
+  if (fromAutomatic && (!canOffer() || isBlocked())) {
+    opening = false;
+    automatic = false;
+    checkInvitation();
+    return;
+  }
   dialog.value.showModal();
+  if (fromAutomatic) offered = true;
+  opening = false;
   dialog.value.focus();
 }
 defineExpose({ open: () => open(false) });
@@ -62,26 +72,41 @@ async function install() {
     problem.value = 'Die Installation konnte nicht geöffnet werden. Folge dieser Anleitung.';
   } finally { pending.value = false; }
 }
-function interaction() { lastInteraction = Date.now(); }
-function checkIdle() {
-  if (!props.eligible) { lastInteraction = Date.now(); return; }
-  if (offered || installed.value || platform.embedded || !platform.mobile || !invitationDue(history)) return;
-  if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) {
-    lastInteraction = Date.now(); return;
+function canOffer() {
+  return props.eligible && !offered && !installed.value && platform.mobile
+    && !platform.embedded && invitationDue(history);
+}
+function isBlocked() {
+  const active = document.activeElement;
+  return document.visibilityState !== 'visible' || document.querySelector('dialog[open]')
+    || active?.matches('input, textarea, select') || active?.isContentEditable;
+}
+function checkInvitation() {
+  clearTimeout(timer);
+  if (opening || !canOffer() || document.visibilityState !== 'visible') return;
+  if (isBlocked()) {
+    // Low-frequency fallback for a dialog or editable field holding focus.
+    timer = setTimeout(checkInvitation, 4000);
+    return;
   }
-  if (Date.now() - lastInteraction < 8000) return;
-  offered = true;
   open(true);
 }
-watch(() => props.eligible, () => { lastInteraction = Date.now(); });
-watch(installed, value => { if (value) close(false); });
+watch(() => props.eligible, checkInvitation, { flush: 'post' });
+watch(installed, value => {
+  if (value) close(false);
+  checkInvitation();
+}, { flush: 'post' });
 onMounted(() => {
-  for (const event of ['pointerdown', 'keydown', 'scroll', 'touchstart']) document.addEventListener(event, interaction, { capture: true, passive: true });
-  timer = setInterval(checkIdle, 1000);
+  document.addEventListener('visibilitychange', checkInvitation);
+  document.addEventListener('close', checkInvitation, true);
+  document.addEventListener('focusin', checkInvitation);
+  checkInvitation();
 });
 onUnmounted(() => {
-  clearInterval(timer);
-  for (const event of ['pointerdown', 'keydown', 'scroll', 'touchstart']) document.removeEventListener(event, interaction, true);
+  clearTimeout(timer);
+  document.removeEventListener('visibilitychange', checkInvitation);
+  document.removeEventListener('close', checkInvitation, true);
+  document.removeEventListener('focusin', checkInvitation);
 });
 </script>
 
