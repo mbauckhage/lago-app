@@ -26,6 +26,7 @@ export async function setupLive(app, db, member, deliver) {
       client.once('error', disconnected);
       client.on('notification', ({ payload }) => {
         if (payload === 'push') return void deliver();
+        if (payload === 'refresh-all') return refreshAll();
         if (payload?.startsWith('role:')) {
           for (const stream of streams.get(Number(payload.slice(5))) ?? []) stream.write('event: role\ndata: refresh\n\n');
           return;
