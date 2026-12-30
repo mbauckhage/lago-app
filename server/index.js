@@ -10,6 +10,7 @@ import { queueReleasePush, setupPush } from './push.js';
 import { setupAdmin } from './admin.js';
 import { setupOnboarding } from './onboarding.js';
 import { setupPasswordReset } from './password-reset.js';
+import { setupAccountDeletion } from './account-deletion.js';
 import { seedDevelopment } from './development-data.js';
 import serveStatic from '@fastify/static';
 import pg from 'pg';
@@ -140,8 +141,8 @@ async function member(req, access = 'approved', connection = db) {
 }
 
 function account(user) {
-  const { id, name, approved, admin, photo, birthday, nicknames, email_updates, push_updates, calendar_prompt_seen, calendar_token, onboarding_stage } = user;
-  return { id, name, approved, admin, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames } : {}), email_updates, push_updates, calendar_prompt_seen, onboarding_stage, calendar_token: approved ? calendar_token : null };
+  const { id, name, approved, admin, owner, photo, birthday, nicknames, email_updates, push_updates, calendar_prompt_seen, calendar_token, onboarding_stage } = user;
+  return { id, name, approved, admin, owner, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames } : {}), email_updates, push_updates, calendar_prompt_seen, onboarding_stage, calendar_token: approved ? calendar_token : null };
 }
 
 const deliver = await setupPush(app, db, member, invalid);
@@ -151,6 +152,7 @@ setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
 setupOnboarding(app, db, member, invalid);
 setupPasswordReset(app, db, { token, hash, passwordRecord, validEmail, validPassword, invalid, clearSession: () => sessionCookie('', 0) });
+setupAccountDeletion(app, db, { member, error, clearSession: () => sessionCookie('', 0) });
 if (crewEnabled) setupCrewHomes(app, db, member, error);
 if (crewEnabled) setupRaceWeather(app, member);
 if (crewEnabled) setupCrewScoring(app, db, member, error);
