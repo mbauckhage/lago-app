@@ -112,6 +112,8 @@ Web Push VAPID keys are generated once and stored in PostgreSQL, independently i
 
 ## Home Screen installation
 
+New Home Screen installations default to the name «Lago» in production and «Lago Test» in the Railway test environment. Both the web app manifest and Apple mobile web app title specify the matching name.
+
 Approved mobile browser users receive an installation invitation after the main feed and opening animation have loaded, following eight seconds without interaction. It waits while the app is busy, a dialog or notification activation is open, an input is focused, or the page is hidden. It never opens automatically on desktop, in standalone apps or detected embedded browsers. The «Lago als App» settings screen provides device-specific instructions through a Lago-styled dropdown and uses the native install prompt when available, including after two automatic dismissals.
 
 The invitation uses a dimmed native dialog, centred on desktop and a rounded bottom sheet with a decorative handle on mobile. It shows the app icon, «Jetzt als App», a short benefit, and full-width primary and «Später» actions. The primary action invokes a captured native install prompt, or «So geht’s» switches to the manual guide in place. Native rejection counts as dismissal. X, backdrop, Escape, «Später» and guide completion each dismiss the current offer once. Dismissals are stored per browser: the next automatic offer waits 30 days; after two dismissals automatic offers stop. Settings visits do not reset or increment this count. Storage restrictions retain the policy for the current session.
