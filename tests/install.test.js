@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 
 const listeners = new Map();
 const storage = new Map();
+let displayMode = 'browser';
 globalThis.window = {
-  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  matchMedia: query => ({ matches: query === `(display-mode: ${displayMode})`, addEventListener() {} }),
   addEventListener: (name, callback) => listeners.set(name, callback)
 };
 globalThis.localStorage = {
@@ -29,6 +30,33 @@ test('platform detection includes iPad desktop mode and embedded browsers', () =
   assert.equal(platformInfo({ userAgent: 'Android; wv) AppleWebKit Chrome Mobile Safari' }).embedded, true);
   assert.equal(platformInfo({ userAgent: 'Android Chrome Mobile Safari' }).android, true);
   assert.equal(platformInfo({ userAgent: 'iPhone AppleWebKit CriOS Mobile' }).embedded, false);
+});
+
+test('installed state is detected at startup on iOS and Android without a native prompt', async () => {
+  const originalListeners = new Map(listeners);
+  Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+  try {
+    const ios = await import('../src/install.js?ios-standalone');
+    assert.equal(ios.installed.value, true);
+    assert.equal(ios.installPrompt.value, null);
+  } finally {
+    delete navigator.standalone;
+  }
+  try {
+    displayMode = 'standalone';
+    const android = await import('../src/install.js?android-standalone');
+    assert.equal(android.installed.value, true);
+    assert.equal(android.installPrompt.value, null);
+    displayMode = 'fullscreen';
+    assert.equal(android.isStandalone(), true);
+    displayMode = 'browser';
+    assert.equal(android.isStandalone(), false);
+  } finally {
+    displayMode = 'browser';
+    // Restore the original module listeners for the following native-prompt test.
+    listeners.clear();
+    for (const [name, callback] of originalListeners) listeners.set(name, callback);
+  }
 });
 
 test('invalid storage is ignored and native confirmation persists suppression', () => {
