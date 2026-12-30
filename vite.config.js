@@ -9,7 +9,9 @@ const testAppIcons = {
     return html
       .replace('/lago-favicon.png', '/lago-test-favicon.png')
       .replace('/lago-apple-touch.png', '/lago-test-apple-touch.png')
-      .replace('/manifest.webmanifest', '/manifest-test.webmanifest');
+      .replace('/manifest.webmanifest', '/manifest-test.webmanifest')
+      .replace('name="apple-mobile-web-app-title" content="Lago"', 'name="apple-mobile-web-app-title" content="Lago Test"')
+      .replace('<title>Lago</title>', '<title>Lago Test</title>');
   }
 };
 

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Lago Nostre",
+  "name": "Lago",
   "lang": "de-CH",
-  "short_name": "Lago Nostre",
+  "short_name": "Lago",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#233f50",
