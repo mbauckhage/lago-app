@@ -29,8 +29,11 @@ export function setupChat(app, db, member, missing, invalid) {
             'id', original.id, 'name', author.name, 'body', left(original.body, 160)
           ) END AS reply_to,
           ARRAY(SELECT json_build_object('emoji', r.emoji, 'count', count(*)::int,
-            'mine', bool_or(r.member_id=$2))
-            FROM chat_reactions r WHERE r.message_id=m.id GROUP BY r.emoji ORDER BY r.emoji) AS reactions
+            'mine', bool_or(r.member_id=$2),
+            'members', json_agg(json_build_object('id', reactor.id, 'name', reactor.name)
+              ORDER BY lower(reactor.name), reactor.id))
+            FROM chat_reactions r JOIN members reactor ON reactor.id=r.member_id
+            WHERE r.message_id=m.id GROUP BY r.emoji ORDER BY r.emoji) AS reactions
         FROM chat_messages m JOIN members a ON a.id=m.sender_id
         LEFT JOIN chat_messages original ON original.id=m.reply_to_id AND original.event_id=m.event_id
         LEFT JOIN members author ON author.id=original.sender_id
@@ -70,7 +73,7 @@ export function setupChat(app, db, member, missing, invalid) {
       throw invalid('Ungültige Reaktion.');
     }
     const { rows: [result] } = await db.query(`WITH allowed AS (${accessible}), target AS (
-      SELECT m.id FROM allowed JOIN chat_messages m ON m.event_id=allowed.id AND m.id=$3
+      SELECT m.id, m.sender_id FROM allowed JOIN chat_messages m ON m.event_id=allowed.id AND m.id=$3
     ), saved AS (
       INSERT INTO chat_reactions(message_id,member_id,emoji)
       SELECT id,$2,$4 FROM target WHERE $4::text IS NOT NULL
@@ -82,10 +85,16 @@ export function setupChat(app, db, member, missing, invalid) {
     ), participants AS (
       SELECT member_id FROM event_guests WHERE event_id=$1
       UNION SELECT member_id FROM event_hosts WHERE event_id=$1
+    ), queued AS (
+      INSERT INTO push_jobs(event_id,member_id,kind,reaction_member_id,reaction_emoji)
+      SELECT $1,target.sender_id,'reaction',$2,$4 FROM saved JOIN target ON target.id=saved.message_id
+      WHERE target.sender_id<>$2 AND EXISTS(SELECT 1 FROM participants WHERE member_id=target.sender_id)
+      RETURNING id
     )
     SELECT EXISTS(SELECT FROM target) AS allowed,
       (SELECT count(pg_notify('lago_changes', member_id::text)) FROM participants
-        WHERE EXISTS(SELECT FROM saved) OR EXISTS(SELECT FROM removed)) AS signals`, [...params, id, emoji]);
+        WHERE EXISTS(SELECT FROM saved) OR EXISTS(SELECT FROM removed)) AS signals,
+      (SELECT pg_notify('lago_changes', 'push') WHERE EXISTS(SELECT FROM queued)) AS push_signal`, [...params, id, emoji]);
     if (!result.allowed) throw missing();
     return { ok: true };
   });
