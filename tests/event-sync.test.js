@@ -88,12 +88,26 @@ test('live invitations, group permissions and access removal across sessions', {
     assert.equal((await api(1, reaction, 'PUT', { emoji: '👍' })).status, 200);
     await Promise.all([host(), guest(), both()]);
     const reactions = async (index, query = '') => (await (await api(index, chat + query)).json()).messages[0].reactions;
-    assert.deepEqual(await reactions(0), [{ emoji: '👍', count: 1, mine: false }]);
-    assert.deepEqual(await reactions(1, '?from=' + sent.id), [{ emoji: '👍', count: 1, mine: true }]);
+    const groupMember = { id: 2, name: 'group' };
+    const bothMember = { id: 3, name: 'both' };
+    const thumbs = { emoji: '👍', count: 1, mine: false, members: [groupMember] };
+    assert.deepEqual(await reactions(0), [thumbs]);
+    assert.deepEqual(await reactions(1, '?from=' + sent.id), [{ ...thumbs, mine: true }]);
+    assert.equal((await api(2, reaction, 'PUT', { emoji: '👍' })).status, 200);
+    await Promise.all([host(), guest(), both()]);
+    assert.deepEqual(await reactions(0), [{ ...thumbs, count: 2, members: [bothMember, groupMember] }]);
     assert.equal((await api(1, reaction, 'PUT', { emoji: '👋🏽' })).status, 200);
     await Promise.all([host(), guest(), both()]);
-    assert.deepEqual(await reactions(0), [{ emoji: '👋🏽', count: 1, mine: false }]);
+    const groups = await reactions(0);
+    assert.deepEqual(groups.find(group => group.emoji === '👋🏽'), {
+      emoji: '👋🏽', count: 1, mine: false, members: [groupMember]
+    });
+    assert.deepEqual(groups.find(group => group.emoji === '👍'), { ...thumbs, members: [bothMember] });
+    assert.equal((await api(3, chat)).status, 404);
     assert.equal((await api(1, reaction, 'PUT', { emoji: null })).status, 200);
+    await Promise.all([host(), guest(), both()]);
+    assert.deepEqual(await reactions(1), [{ ...thumbs, members: [bothMember] }]);
+    assert.equal((await api(2, reaction, 'PUT', { emoji: null })).status, 200);
     await Promise.all([host(), guest(), both()]);
     assert.deepEqual(await reactions(1), []);
     assert.equal((await feed(0)).unread, 0);
