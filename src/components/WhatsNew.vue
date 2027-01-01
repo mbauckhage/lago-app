@@ -37,7 +37,7 @@ onUnmounted(() => document.removeEventListener('visibilitychange', showIfDue));
 
 <template>
   <AppSheet ref="sheet">
-    <template #title>Was ist neu?<span v-if="release.releaseName"> · {{ release.releaseName }}</span></template>
+    <template #title>Was ist neu?</template>
     <ul class="my-2 divide-y divide-line">
       <li v-for="highlight in release.highlights" :key="highlight.title" class="py-3">
         <h3 class="text-base font-bold">{{ highlight.title }}</h3>
@@ -45,5 +45,6 @@ onUnmounted(() => document.removeEventListener('visibilitychange', showIfDue));
       </li>
     </ul>
     <AppButton variant="primary" class="mt-3 w-full" @click="sheet.close()">Verstanden</AppButton>
+    <p v-if="release.releaseName" class="mt-3 mb-0 text-center text-xs text-muted">Version {{ release.releaseName }}</p>
   </AppSheet>
 </template>
