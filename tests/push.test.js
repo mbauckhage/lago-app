@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import * as webpush from 'web-push';
 import Fastify from 'fastify';
-import { queueReleasePush, setupPush, validSubscription } from '../server/push.js';
+import { pushPayload, queueReleasePush, setupPush, validSubscription } from '../server/push.js';
+import { setupChat } from '../server/chat.js';
 
 const keys = webpush.generateVAPIDKeys();
 const subscription = { endpoint: 'https://web.push.apple.com/test', keys: { p256dh: keys.publicKey, auth: Buffer.alloc(16).toString('base64url') } };
@@ -14,6 +15,17 @@ test('subscription validation rejects unsafe destinations and malformed keys', (
     assert.ok(!validSubscription({ ...subscription, endpoint }));
   }
   assert.ok(!validSubscription({ ...subscription, keys: {} }));
+});
+
+test('reaction push names the reactor, emoji and event and opens chat', () => {
+  const payload = pushPayload({
+    id: 8, kind: 'reaction', event_id: 2, title: 'Lunch', deleted_event_id: null,
+    reaction_name: 'Guest', reaction_emoji: '👍'
+  }, 1);
+  assert.deepEqual(payload, {
+    title: 'Lago Nostre', body: 'Guest hat mit 👍 auf deine Nachricht in «Lunch» reagiert.',
+    tag: 'reaction-8', url: '/?event=2&view=chat', badgeCount: 1
+  });
 });
 
 test('push routes, persistent keys and event queue', { skip: !process.env.DATABASE_URL }, async () => {
@@ -34,6 +46,9 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
       return { id: Number(req.headers['x-member']) };
     };
     pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: '-c search_path=' + schema });
+    setupChat(app, pool, member,
+      () => Object.assign(new Error('Not found'), { statusCode: 404 }),
+      message => Object.assign(new Error(message), { statusCode: 400 }));
     const deliveries = [];
     const links = [];
     const deliver = await setupPush(app, pool, member, message => Object.assign(new Error(message), { statusCode: 400 }),
@@ -86,15 +101,51 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
     await deliver();
     assert.deepEqual(deliveries, [[subscription.endpoint + 2, 'Termin aktualisiert: Lunch', 0]]);
     async function sendChat(sender) {
-      await db.query("INSERT INTO chat_messages(event_id,sender_id,client_id,body) VALUES (2,$1,gen_random_uuid(),'Hallo!')", [sender]);
+      const { rows: [message] } = await db.query("INSERT INTO chat_messages(event_id,sender_id,client_id,body) VALUES (2,$1,gen_random_uuid(),'Hallo!') RETURNING id", [sender]);
+      return message.id;
     }
     deliveries.length = 0;
-    await sendChat(2);
-    await sendChat(1);
+    const guestMessage = await sendChat(2);
+    const hostMessage = await sendChat(1);
     await deliver();
     assert.deepEqual(deliveries, [1, 2].map(id => [subscription.endpoint + id, 'Neue Chatnachricht: Lunch', 0]));
     assert.deepEqual(links.slice(-2), ['/?event=2&view=chat', '/?event=2&view=chat']);
     deliveries.length = 0;
+
+    const react = (memberId, messageId, emoji) => app.inject({
+      method: 'PUT', url: '/api/events/2/chat/' + messageId + '/reaction',
+      headers: { 'x-member': String(memberId) }, payload: { emoji }
+    });
+    assert.equal((await react(3, hostMessage, '👍')).statusCode, 404);
+    assert.equal((await react(1, hostMessage, '👍')).statusCode, 200); // own message
+    assert.equal((await react(2, hostMessage, '👍')).statusCode, 200);
+    assert.equal((await react(2, hostMessage, '👍')).statusCode, 200); // retry
+    assert.equal((await react(1, guestMessage, '❤️')).statusCode, 200);
+    const reactionJobs = async () => (await db.query(
+      "SELECT member_id, reaction_member_id, reaction_emoji FROM push_jobs WHERE kind='reaction' ORDER BY id"
+    )).rows;
+    assert.deepEqual(await reactionJobs(), [
+      { member_id: 1, reaction_member_id: 2, reaction_emoji: '👍' },
+      { member_id: 2, reaction_member_id: 1, reaction_emoji: '❤️' }
+    ]);
+    await deliver();
+    assert.deepEqual(deliveries, [
+      [subscription.endpoint + 1, 'Guest hat mit 👍 auf deine Nachricht in «Lunch» reagiert.', 0],
+      [subscription.endpoint + 2, 'Host hat mit ❤️ auf deine Nachricht in «Lunch» reagiert.', 0]
+    ]);
+    assert.deepEqual(links.slice(-2), ['/?event=2&view=chat', '/?event=2&view=chat']);
+    deliveries.length = 0;
+    assert.equal((await react(2, hostMessage, '😂')).statusCode, 200); // change
+    assert.equal((await react(1, guestMessage, null)).statusCode, 200); // remove
+    assert.deepEqual(await reactionJobs(), [
+      { member_id: 1, reaction_member_id: 2, reaction_emoji: '😂' }
+    ]);
+    await deliver();
+    assert.deepEqual(deliveries, [[subscription.endpoint + 1, 'Guest hat mit 😂 auf deine Nachricht in «Lunch» reagiert.', 0]]);
+    deliveries.length = 0;
+    assert.equal((await react(2, hostMessage, '😮')).statusCode, 200);
+    assert.equal((await react(1, guestMessage, '🙏')).statusCode, 200); // re-add
+
     await sendChat(2);
     await sendChat(1);
     await db.query('UPDATE members SET push_updates=false WHERE id=1');

@@ -330,6 +330,9 @@ CREATE TABLE IF NOT EXISTS push_release_state (
 );
 INSERT INTO push_release_state (version) VALUES (1) ON CONFLICT DO NOTHING;
 ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS release_version integer;
+-- Reaction notifications retain the emoji and the sender identity until delivery.
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS reaction_member_id integer REFERENCES members ON DELETE CASCADE;
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS reaction_emoji text;
 DO $$
 BEGIN
   IF NOT EXISTS (
