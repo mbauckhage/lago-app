@@ -68,7 +68,7 @@ test('live invitations, group permissions and access removal across sessions', {
       assert.deepEqual(rows.map(row => row.title), index === 3 ? [] : ['Dinner']);
     }
     const chat = '/events/1/chat';
-    const message = { client_id: '77346d2b-32fd-4927-9ff1-83cf5239658c', body: 'Bis später!' };
+    const message = { client_id: '77346d2b-32fd-4927-9ff1-83cf5239658c', body: 'Bis später! https://example.com/plan?a=1&b=2#treffpunkt\nwww.example.org.' };
     const feed = async index => (await (await api(index, '/events')).json())[0];
     assert.deepEqual(await (await api(1, chat)).json(), { messages: [], more: false });
     assert.equal((await api(3, chat, 'POST', message)).status, 404);
@@ -98,12 +98,13 @@ test('live invitations, group permissions and access removal across sessions', {
     assert.deepEqual(await reactions(1), []);
     assert.equal((await feed(0)).unread, 0);
     assert.equal((await feed(1)).unread, 0);
-    const reply = { client_id: 'fed17095-223d-4500-a518-14feca1fdfef', body: 'Bis dann!', reply_to_id: sent.id };
+    const reply = { client_id: 'fed17095-223d-4500-a518-14feca1fdfef', body: 'https://example.com/antwort?next=%2Fchat#start', reply_to_id: sent.id };
     assert.equal((await api(1, chat, 'POST', { ...reply, reply_to_id: 999 })).status, 404);
     const replied = await (await api(1, chat, 'POST', reply)).json();
     await Promise.all([host(), guest(), both()]);
     assert.deepEqual(await (await api(1, chat, 'POST', reply)).json(), replied);
     const history = (await (await api(0, chat)).json()).messages;
+    assert.equal(history[1].body, reply.body);
     assert.deepEqual(history[1].reply_to, { id: sent.id, name: 'host', body: message.body });
 
     assert.equal((await api(1, '/events/1/rsvp', 'PUT', { status: 'Going' })).status, 200);

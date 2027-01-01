@@ -1,4 +1,10 @@
 {
-  "version": 2,
-  "highlights": []
+  "version": 3,
+  "releaseName": "1.2",
+  "highlights": [
+    {
+      "title": "Links im Chat",
+      "description": "Du kannst Links in Chatnachrichten teilen und direkt öffnen. Sie bleiben im Chatverlauf erhalten."
+    }
+  ]
 }

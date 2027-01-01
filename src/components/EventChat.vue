@@ -2,6 +2,7 @@
 import { chatReactions } from '../../shared/chat-reactions.js';
 import vHorizontalSwipe from '../horizontal-swipe.js';
 import { memberColor } from '../member-color.js';
+import { chatLinkParts } from '../chat-links.js';
 import { computed, nextTick, shallowRef, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../Icon.vue';
 import PageHeader from './ui/PageHeader.vue';
@@ -70,7 +71,7 @@ function startPress(event, message) {
   cancelPress();
   heldMessageId = null;
   if (event.pointerType !== 'touch' || !event.isPrimary || props.detailsOpen ||
-      event.target.closest('button')) return;
+      event.target.closest('button, a')) return;
   const { clientX, clientY, currentTarget } = event;
   const timer = setTimeout(() => {
     press = null;
@@ -303,13 +304,15 @@ onUnmounted(() => {
             ]"
             :style="{ transform: draggedMessageId === message.id ? 'translateX(' + dragOffset + 'px)' : 'translateX(0)' }"
             @pointerdown="startPress($event, message)" @pointermove="movePress" @pointerup="cancelPress" @pointercancel="cancelPress"
-            @contextmenu="event => { if (press || heldMessageId === message.id || event.pointerType === 'touch') event.preventDefault(); }">
+            @contextmenu="event => { if (!event.target.closest('a') && (press || heldMessageId === message.id || event.pointerType === 'touch')) event.preventDefault(); }">
             <strong :style="{ color: memberColor(message.sender_id) }" class="block text-xs wrap-anywhere">{{ message.name }}</strong>
             <blockquote v-if="message.reply_to" class="my-1 min-w-0 rounded border-l-2 border-brand bg-black/15 px-2 py-1 text-xs">
               <strong class="block truncate">{{ message.reply_to.name }}</strong>
               <p class="m-0 line-clamp-2 whitespace-pre-wrap wrap-anywhere text-muted">{{ message.reply_to.body }}</p>
             </blockquote>
-            <p class="m-0 whitespace-pre-wrap wrap-anywhere">{{ message.body }}</p>
+            <p class="m-0 whitespace-pre-wrap wrap-anywhere"><template v-for="(part, index) in chatLinkParts(message.body)" :key="index"><a
+              v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer" data-no-horizontal-swipe
+              class="chat-link text-on-wash underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-brand">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
             <time class="block text-right text-[11px] text-muted" :datetime="message.sent_at">{{ time.format(new Date(message.sent_at)) }}</time>
             <div v-if="message.reactions.length" class="flex flex-wrap gap-1" aria-label="Reaktionen">
               <button v-for="reaction in message.reactions" :key="reaction.emoji" type="button" data-no-horizontal-swipe
@@ -386,6 +389,10 @@ onUnmounted(() => {
   .chat-bubble {
     -webkit-touch-callout: none;
     user-select: none;
+  }
+
+  .chat-link {
+    -webkit-touch-callout: default;
   }
 }
 
