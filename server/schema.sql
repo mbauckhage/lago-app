@@ -119,6 +119,12 @@ CREATE TABLE IF NOT EXISTS responses (
   PRIMARY KEY (event_id, member_id)
 );
 
+CREATE TABLE IF NOT EXISTS event_views (
+  event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  PRIMARY KEY (event_id, member_id)
+);
+
 CREATE TABLE IF NOT EXISTS event_attendance (
   event_id integer PRIMARY KEY REFERENCES events ON DELETE CASCADE,
   host_ids integer[] NOT NULL,

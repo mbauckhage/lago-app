@@ -129,6 +129,21 @@ const unreadChatCount = computed(() => events.value.reduce((total, event) => tot
 const chatId = ref(null);
 const chatOpenedFromOverview = ref(false);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
+// Opening either the details or chat marks the invitation seen across browsers.
+watch(() => {
+  const active = detailEvent.value ?? (tab.value === 'Chat' ? chatEvent.value : null);
+  return active?.unseen ? active.id : null;
+}, async id => {
+  if (!id || !me.value?.approved) return;
+  const session = eventSession;
+  try {
+    await api('/events/' + id + '/seen', 'PUT');
+    if (session !== eventSession) return;
+    appliedFeed = requestedFeed + 1;
+    confirmedEvents.value = confirmedEvents.value.map(row => row.id === id ? { ...row, unseen: false } : row);
+    void updateFeed().catch(() => {});
+  } catch { /* Leave unseen on failure so opening again retries. */ }
+});
 const inbox = computed(() => [...events.value].sort((a, b) =>
   (b.latest_message?.id ?? 0) - (a.latest_message?.id ?? 0) || b.id - a.id));
 const modalOpen = ref(false);
