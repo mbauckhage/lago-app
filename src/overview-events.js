@@ -1,5 +1,8 @@
 export function overviewEvents(events, now) {
   return events.filter(event => !event.finished).sort((a, b) => {
+    const aUnseen = a.unseen === true && !a.status && !a.mine;
+    const bUnseen = b.unseen === true && !b.status && !b.mine;
+    if (aUnseen !== bUnseen) return aUnseen ? -1 : 1;
     const aRunning = a.startsAt <= now;
     const bRunning = b.startsAt <= now;
     if (aRunning !== bRunning) return aRunning ? -1 : 1;

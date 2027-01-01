@@ -67,6 +67,16 @@ test('live invitations, group permissions and access removal across sessions', {
       }
       assert.deepEqual(rows.map(row => row.title), index === 3 ? [] : ['Dinner']);
     }
+    const eventSeen = async index => (await (await api(index, '/events')).json())[0].unseen;
+    assert.equal(await eventSeen(0), false);
+    assert.equal(await eventSeen(1), true);
+    assert.equal(await eventSeen(2), true);
+    assert.equal((await api(3, '/events/1/seen', 'PUT')).status, 404);
+    assert.equal((await api(1, '/events/1/seen', 'PUT')).status, 200);
+    await guest();
+    assert.equal(await eventSeen(1), false);
+    assert.equal(await eventSeen(2), true);
+    assert.equal((await api(1, '/events/1/seen', 'PUT')).status, 200);
     const chat = '/events/1/chat';
     const message = { client_id: '77346d2b-32fd-4927-9ff1-83cf5239658c', body: 'Bis später! https://example.com/plan?a=1&b=2#treffpunkt\nwww.example.org.' };
     const feed = async index => (await (await api(index, '/events')).json())[0];
