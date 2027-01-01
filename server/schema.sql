@@ -119,6 +119,12 @@ CREATE TABLE IF NOT EXISTS responses (
   PRIMARY KEY (event_id, member_id)
 );
 
+CREATE TABLE IF NOT EXISTS event_views (
+  event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
+  member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
+  PRIMARY KEY (event_id, member_id)
+);
+
 CREATE TABLE IF NOT EXISTS event_attendance (
   event_id integer PRIMARY KEY REFERENCES events ON DELETE CASCADE,
   host_ids integer[] NOT NULL,
@@ -330,6 +336,9 @@ CREATE TABLE IF NOT EXISTS push_release_state (
 );
 INSERT INTO push_release_state (version) VALUES (1) ON CONFLICT DO NOTHING;
 ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS release_version integer;
+-- Reaction notifications retain the emoji and the sender identity until delivery.
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS reaction_member_id integer REFERENCES members ON DELETE CASCADE;
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS reaction_emoji text;
 DO $$
 BEGIN
   IF NOT EXISTS (

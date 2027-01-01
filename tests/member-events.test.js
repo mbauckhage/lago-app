@@ -47,3 +47,18 @@ test('a finished event stays in the month grid and day agenda after leaving the 
   assert.deepEqual(month.agenda(null), [past]);
   assert.deepEqual(overviewEvents(events, Date.parse('2026-12-18')), []);
 });
+
+test('unseen invitations precede seen events without changing the date order within each group', () => {
+  const scheduled = [
+    { id: 1, startsAt: 110, unseen: false },
+    { id: 2, startsAt: 400, unseen: true },
+    { id: 3, startsAt: 200, unseen: true },
+    { id: 4, startsAt: 80, unseen: false },
+    { id: 5, startsAt: 50, unseen: true, finished: true },
+    { id: 6, startsAt: 120, unseen: true, status: 'Going' },
+    { id: 7, startsAt: 130, unseen: true, mine: true }
+  ];
+  assert.deepEqual(overviewEvents(scheduled, 100).map(e => e.id), [3, 2, 4, 1, 6, 7]);
+  scheduled[2].unseen = false;
+  assert.deepEqual(overviewEvents(scheduled, 100).map(e => e.id), [2, 4, 1, 6, 7, 3]);
+});

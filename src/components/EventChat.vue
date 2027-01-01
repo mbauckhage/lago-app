@@ -6,6 +6,7 @@ import { chatLinkParts } from '../chat-links.js';
 import { computed, nextTick, shallowRef, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../Icon.vue';
 import PageHeader from './ui/PageHeader.vue';
+import ChatReactionDetails from './ChatReactionDetails.vue';
 
 const props = defineProps({ event: Object, me: Object, api: Function, detailsOpen: Boolean, backLabel: String });
 const emit = defineEmits(['back', 'details', 'swipe']);
@@ -17,6 +18,9 @@ const composer = ref(null);
 const replyTo = ref(null);
 const actionsFor = ref(null);
 const reactionDialog = ref(null);
+const reactionDetails = ref(null);
+const reactionDetailsFor = ref(null);
+const reactionDetailsMessage = computed(() => messages.value.find(message => message.id === reactionDetailsFor.value));
 const closePickerButton = ref(null);
 const anchor = ref(null);
 const fullPicker = ref(false);
@@ -214,6 +218,16 @@ function reply(message) {
   composer.value?.focus();
 }
 
+async function showReactionDetails(message, emoji, trigger) {
+  trigger.focus({ preventScroll: true });
+  error.value = '';
+  reactionDetailsFor.value = message.id;
+  await nextTick();
+  if (reactionDetailsFor.value !== message.id) return;
+  if (props.detailsOpen) reactionDetailsFor.value = null;
+  else reactionDetails.value?.show(emoji);
+}
+
 async function react(message, emoji) {
   if (reacting.value !== null) return;
   reacting.value = message.id;
@@ -229,7 +243,7 @@ async function react(message, emoji) {
 
 function moveSwipe(distance, target) {
   const id = Number(target.closest('[data-chat-message]')?.dataset.chatMessage);
-  if (!id || actionsFor.value !== null || heldMessageId === id || props.detailsOpen || distance <= 0) {
+  if (!id || actionsFor.value !== null || reactionDetailsFor.value !== null || heldMessageId === id || props.detailsOpen || distance <= 0) {
     draggedMessageId.value = null;
     dragOffset.value = 0;
     return;
@@ -246,7 +260,7 @@ function swipe(direction, target) {
   const bubble = target.closest('[data-chat-message]');
   if (bubble) {
     const message = messages.value.find(row => row.id === Number(bubble.dataset.chatMessage));
-    if (message && heldMessageId !== message.id && actionsFor.value === null) reply(message);
+    if (message && heldMessageId !== message.id && actionsFor.value === null && reactionDetailsFor.value === null) reply(message);
   } else {
     emit('swipe', direction);
   }
@@ -259,7 +273,7 @@ function resume() { if (!document.hidden) refresh(); }
 watch(() => props.event, () => refresh(), { immediate: true });
 watch(() => [props.event.unread, props.detailsOpen], markRead);
 watch(() => props.detailsOpen, open => {
-  if (open) closeActions();
+  if (open) { closeActions(); reactionDetails.value?.close(); }
 });
 onMounted(() => {
   document.addEventListener('visibilitychange', resume);
@@ -318,8 +332,8 @@ onUnmounted(() => {
               <button v-for="reaction in message.reactions" :key="reaction.emoji" type="button" data-no-horizontal-swipe
                 class="inline-flex min-h-8 items-center gap-1 rounded-full border px-2 text-sm"
                 :class="reaction.mine ? 'border-brand bg-brand/15' : 'border-line bg-black/15'"
-                :aria-label="(chatReactions[reaction.emoji] ?? reaction.emoji) + ', ' + reaction.count" :aria-pressed="reaction.mine"
-                :disabled="reacting !== null" @click="react(message, reaction.emoji)">
+                :aria-label="'Reaktionen anzeigen: ' + (chatReactions[reaction.emoji] ?? reaction.emoji) + ', ' + reaction.count + (reaction.mine ? ', eigene Reaktion' : '')"
+                aria-haspopup="dialog" @click="showReactionDetails(message, reaction.emoji, $event.currentTarget)">
                   <span aria-hidden="true" class="text-[11px] leading-none">{{ reaction.emoji }}</span>
                   {{ reaction.count }}
                 </button>
@@ -342,6 +356,8 @@ onUnmounted(() => {
       <button type="submit" aria-label="Nachricht senden" :disabled="!draft.trim() || sending" class="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-on-brand disabled:opacity-45"><Icon name="send" /></button>
     </form>
     <Teleport to="body">
+      <ChatReactionDetails ref="reactionDetails" :message="reactionDetailsMessage" :me="me" :busy="reacting !== null" :error="error"
+        @close="reactionDetailsFor = null" @react="reactionDetailsMessage && react(reactionDetailsMessage, $event)" />
       <dialog ref="reactionDialog" v-horizontal-swipe="pickerBack" aria-label="Auf Nachricht reagieren"
         class="chat-reaction-dialog fixed m-0 max-w-[calc(100%-1rem)] overflow-y-auto rounded-2xl border border-line bg-panel p-0 text-ink shadow-xl"
         :style="pickerPosition" @pointerdown="recordBackdropPress" @click.self="dismissBackdrop" @cancel.prevent="closeActions">
