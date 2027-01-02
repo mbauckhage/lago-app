@@ -145,9 +145,9 @@ function account(user) {
   return { id, name, approved, admin, owner, photo, crewEnabled, ...(crewEnabled && approved ? { birthday, nicknames } : {}), email_updates, push_updates, calendar_prompt_seen, onboarding_stage, calendar_token: approved ? calendar_token : null };
 }
 
-const deliver = await setupPush(app, db, member, invalid);
+const deliver = await setupPush(app, db, member, invalid, undefined, crewEnabled);
 await setupLive(app, db, member, deliver);
-setupChat(app, db, member, missing, invalid);
+setupChat(app, db, member, () => error(404, 'Dieser Chat ist nicht verfügbar.'), invalid, crewEnabled);
 setupCarpools(app, db, member, { error, missing, invalid, validId, clean });
 setupAdmin(app, db, member, error, crewEnabled, validatePhoto);
 setupOnboarding(app, db, member, invalid);
