@@ -2,6 +2,7 @@
 import vHorizontalSwipe from './horizontal-swipe.js';
 import { memberColor } from './member-color.js';
 import { calendarMonth, overviewEvents } from './overview-events.js';
+import { chatInbox, latestReaction, unreadActivity } from './chat-activity.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { readPhoto } from './photos.js';
@@ -125,7 +126,7 @@ const detailEventId = ref(null);
 const detailEvent = computed(() => events.value.find(event => event.id === detailEventId.value));
 const detailHeading = ref(null);
 let detailReturnScroll = 0;
-const unreadChatCount = computed(() => events.value.reduce((total, event) => total + (event.unread ?? 0), 0));
+const unreadChatCount = computed(() => events.value.reduce((total, event) => total + unreadActivity(event), 0));
 const chatId = ref(null);
 const chatOpenedFromOverview = ref(false);
 const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
@@ -144,8 +145,7 @@ watch(() => {
     void updateFeed().catch(() => {});
   } catch { /* Leave unseen on failure so opening again retries. */ }
 });
-const inbox = computed(() => [...events.value].sort((a, b) =>
-  (b.latest_message?.id ?? 0) - (a.latest_message?.id ?? 0) || b.id - a.id));
+const inbox = computed(() => chatInbox(events.value));
 const modalOpen = ref(false);
 function openChat(event, fromOverview = false) {
   memberProfile.value = null;
@@ -502,7 +502,7 @@ async function updateFeed() {
   if (!chatEvent.value) chatId.value = null;
 }
 
-watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.finished && !event.status).length : 0,
+watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.finished && !event.status).length + unreadChatCount.value : 0,
   count => { void updateAppBadge(count); }, { immediate: true });
 
 watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
@@ -1220,8 +1220,15 @@ function resetCalendar() {
             <button v-for="event in inbox" :key="event.id" class="flex min-h-20 w-full items-center gap-3 border-b border-line py-3 text-left" @click="openChat(event)">
               <img v-if="event.photo" :src="event.photo" alt="" class="size-12 shrink-0 rounded-xl object-cover">
               <span v-else class="grid size-12 shrink-0 place-content-center rounded-xl bg-panel text-center leading-tight"><strong>{{ event.date.slice(8) }}</strong><small>{{ labelDate(event.date, { month: 'short' }) }}</small></span>
-              <span class="min-w-0 flex-1"><strong class="block truncate">{{ event.title }}</strong><small class="block truncate text-muted"><template v-if="event.latest_message"><span :style="{ color: memberColor(event.latest_message.sender_id) }">{{ event.latest_message.sender }}</span>: {{ event.latest_message.body }}</template><template v-else>Noch keine Nachrichten</template></small></span>
-              <UnreadBadge :count="event.unread" /><Icon name="next" />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate" :class="unreadActivity(event) ? 'font-bold' : 'font-normal'">{{ event.title }}</span>
+                <small class="block truncate text-muted">
+                  <template v-if="latestReaction(event)"><span :style="{ color: memberColor(latestReaction(event).sender_id) }">{{ latestReaction(event).sender }}</span> reagierte mit {{ latestReaction(event).emoji }}</template>
+                  <template v-else-if="event.latest_message"><span :style="{ color: memberColor(event.latest_message.sender_id) }">{{ event.latest_message.sender }}</span>: {{ event.latest_message.body }}</template>
+                  <template v-else>Noch keine Nachrichten</template>
+                </small>
+              </span>
+              <UnreadBadge :count="unreadActivity(event)" /><Icon name="next" />
             </button>
           </section>
         </template>
@@ -1252,7 +1259,7 @@ function resetCalendar() {
             <img v-else-if="event.photo" class="size-12 rounded-[10px] bg-wash object-cover" :src="event.photo" alt="">
             <span v-else class="grid size-12 shrink-0 place-content-center rounded-xl bg-panel text-center leading-tight"><strong>{{ event.date.slice(8) }}</strong><small>{{ labelDate(event.date, { month: 'short' }) }}</small></span>
             <span class="min-w-0 flex-1 [&_strong]:block [&_strong]:wrap-anywhere [&_small]:mt-1 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_small]:wrap-anywhere"><strong>{{ event.title }}</strong><small>{{ labelDate(event.date) }} · {{ event.birthday ? 'Mitgliederprofil öffnen' : `${event.time} · ${event.cancelled ? 'Abgesagt' : event.mine ? 'Von dir organisiert' : responseLabel(event.status)}` }}</small></span>
-            <template v-if="!event.birthday"><UnreadBadge :count="event.unread" /></template><Icon name="next" />
+            <template v-if="!event.birthday"><UnreadBadge :count="unreadActivity(event)" /></template><Icon name="next" />
           </button>
           <p v-if="!calendarEvents.length" class="text-[13px] leading-[1.4] text-muted">{{ day ? 'Keine Termine an diesem Tag.' : 'Keine Termine in diesem Monat.' }}</p>
         </template>

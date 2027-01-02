@@ -1,4 +1,5 @@
 <script setup>
+import { unreadActivity } from '../chat-activity.js';
 import vHorizontalSwipe from '../horizontal-swipe.js';
 import { computed, useId } from 'vue';
 import { memberEvents } from '../member-events.js';
@@ -64,7 +65,7 @@ function navigateTabs(event, index) {
             <div class="p-2 sm:p-3">
               <strong class="block text-sm leading-snug wrap-anywhere sm:text-lg">{{ event.title }}</strong>
               <span class="mt-1 block text-xs text-muted wrap-anywhere">{{ labelDate(event.date, { day: 'numeric', month: 'short' }) }} · {{ event.time }}</span>
-              <UnreadBadge :count="event.unread" /><span v-if="event.cancelled" class="mt-1 block text-xs text-danger">Abgesagt</span>
+              <UnreadBadge :count="unreadActivity(event)" /><span v-if="event.cancelled" class="mt-1 block text-xs text-danger">Abgesagt</span>
             </div>
           </button>
         </div>

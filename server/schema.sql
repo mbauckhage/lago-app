@@ -486,6 +486,11 @@ CREATE TABLE IF NOT EXISTS chat_reactions (
   emoji text NOT NULL,
   PRIMARY KEY(message_id, member_id)
 );
+-- Existing reactions are already seen; only new or changed reactions create activity.
+ALTER TABLE chat_reactions ADD COLUMN IF NOT EXISTS activity_id uuid;
+ALTER TABLE chat_reactions ADD COLUMN IF NOT EXISTS reacted_at timestamptz;
+ALTER TABLE chat_reactions ADD COLUMN IF NOT EXISTS unseen boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS chat_reaction_unseen ON chat_reactions(message_id) WHERE unseen;
 CREATE TABLE IF NOT EXISTS chat_reads (
   event_id integer NOT NULL REFERENCES events ON DELETE CASCADE,
   member_id integer NOT NULL REFERENCES members ON DELETE CASCADE,
