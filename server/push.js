@@ -89,9 +89,21 @@ export async function setupPush(app, db, member, invalid, sendNotification = web
       for (const job of rows) {
         const eventDeleted = job.deleted_event_id !== null;
         const { rows: subscriptions } = await client.query(`SELECT s.*, (
-          SELECT count(*)::integer FROM event_guests g JOIN events e ON e.id=g.event_id
-          WHERE g.member_id=$1 AND NOT e.cancelled AND NOT EXISTS
-            (SELECT 1 FROM responses r WHERE r.event_id=g.event_id AND r.member_id=g.member_id)
+          WITH accessible AS (
+            SELECT event_id FROM event_guests WHERE member_id=$1
+            UNION SELECT event_id FROM event_hosts WHERE member_id=$1
+          )
+          SELECT (
+            (SELECT count(*) FROM event_guests g JOIN events e ON e.id=g.event_id
+              WHERE g.member_id=$1 AND NOT e.cancelled AND coalesce(e.ends_at,e.starts_at)>now() AND NOT EXISTS
+                (SELECT 1 FROM responses r WHERE r.event_id=g.event_id AND r.member_id=g.member_id))
+            + (SELECT count(*) FROM chat_messages cm JOIN accessible a ON a.event_id=cm.event_id
+              LEFT JOIN chat_reads cr ON cr.event_id=cm.event_id AND cr.member_id=$1
+              WHERE cm.sender_id<>$1 AND cm.id>coalesce(cr.last_id,0))
+            + (SELECT count(*) FROM chat_reactions r JOIN chat_messages cm ON cm.id=r.message_id
+              JOIN accessible a ON a.event_id=cm.event_id
+              WHERE cm.sender_id=$1 AND r.member_id<>$1 AND r.unseen)
+          )::integer
         ) AS badge_count FROM push_subscriptions s JOIN members m ON m.id=s.member_id
           WHERE m.id=$1 AND m.approved AND m.push_updates AND (
             $3='release' OR ($3='registration' AND m.admin) OR $4::boolean OR

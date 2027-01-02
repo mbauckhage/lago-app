@@ -39,12 +39,16 @@ export function setupChat(app, db, member, missing, invalid) {
         LEFT JOIN members author ON author.id=original.sender_id
         WHERE m.event_id=allowed.id AND ($3::int IS NULL OR m.id<$3) AND ($4::int IS NULL OR m.id>=$4)
         ORDER BY m.id DESC LIMIT (CASE WHEN $4::int IS NULL THEN 51 END)
-      ) history) AS messages FROM (${accessible}) allowed`, [...params, before, from]);
+      ) history) AS messages,
+      ARRAY(SELECT r.activity_id FROM chat_reactions r JOIN chat_messages m ON m.id=r.message_id
+        WHERE m.event_id=allowed.id AND m.sender_id=$2 AND r.member_id<>$2 AND r.unseen
+        ORDER BY r.reacted_at, r.activity_id LIMIT 500) AS "reactionIds"
+      FROM (${accessible}) allowed`, [...params, before, from]);
     if (!rows.length) throw missing();
-    const messages = rows[0].messages;
+    const { messages, reactionIds } = rows[0];
     return from === null
-      ? { messages: messages.slice(0, 50).reverse(), more: messages.length > 50 }
-      : { messages: messages.reverse() };
+      ? { messages: messages.slice(0, 50).reverse(), more: messages.length > 50, reactionIds }
+      : { messages: messages.reverse(), reactionIds };
   });
 
   app.post(path, async req => {
@@ -75,9 +79,10 @@ export function setupChat(app, db, member, missing, invalid) {
     const { rows: [result] } = await db.query(`WITH allowed AS (${accessible}), target AS (
       SELECT m.id, m.sender_id FROM allowed JOIN chat_messages m ON m.event_id=allowed.id AND m.id=$3
     ), saved AS (
-      INSERT INTO chat_reactions(message_id,member_id,emoji)
-      SELECT id,$2,$4 FROM target WHERE $4::text IS NOT NULL
-      ON CONFLICT(message_id,member_id) DO UPDATE SET emoji=excluded.emoji
+      INSERT INTO chat_reactions(message_id,member_id,emoji,activity_id,reacted_at,unseen)
+      SELECT id,$2,$4,gen_random_uuid(),clock_timestamp(),sender_id<>$2 FROM target WHERE $4::text IS NOT NULL
+      ON CONFLICT(message_id,member_id) DO UPDATE SET emoji=excluded.emoji,
+        activity_id=excluded.activity_id,reacted_at=excluded.reacted_at,unseen=excluded.unseen
       WHERE chat_reactions.emoji<>excluded.emoji RETURNING message_id
     ), removed AS (
       DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM target)
@@ -95,6 +100,26 @@ export function setupChat(app, db, member, missing, invalid) {
       (SELECT count(pg_notify('lago_changes', member_id::text)) FROM participants
         WHERE EXISTS(SELECT FROM saved) OR EXISTS(SELECT FROM removed)) AS signals,
       (SELECT pg_notify('lago_changes', 'push') WHERE EXISTS(SELECT FROM queued)) AS push_signal`, [...params, id, emoji]);
+    if (!result.allowed) throw missing();
+    return { ok: true };
+  });
+
+  app.put(path + '/reactions/read', async req => {
+    const params = await keys(req);
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every(id =>
+      typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))) {
+      throw invalid('Ungültige Reaktionen.');
+    }
+    // Match the exact activity revisions received by this device. A newer change
+    // to the same reaction must remain unread even if it races with this request.
+    const { rows: [result] } = await db.query(`WITH allowed AS (${accessible}), cleared AS (
+      UPDATE chat_reactions r SET unseen=false FROM chat_messages m, allowed
+      WHERE r.message_id=m.id AND m.event_id=allowed.id AND m.sender_id=$2 AND r.member_id<>$2
+        AND r.unseen AND r.activity_id=ANY($3::uuid[]) RETURNING r.activity_id
+    )
+    SELECT EXISTS(SELECT FROM allowed) AS allowed,
+      (SELECT pg_notify('lago_changes',$2::text) WHERE EXISTS(SELECT FROM cleared)) AS signal`, [...params, ids]);
     if (!result.allowed) throw missing();
     return { ok: true };
   });

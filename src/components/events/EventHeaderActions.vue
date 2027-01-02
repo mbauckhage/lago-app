@@ -1,4 +1,5 @@
 <script setup>
+import { unreadActivity } from '../../chat-activity.js';
 import Icon from '../../Icon.vue';
 import UnreadBadge from '../UnreadBadge.vue';
 import EventShare from './EventShare.vue';
@@ -14,7 +15,7 @@ defineEmits(['chat']);
       @click="$emit('chat')">
       <span class="sr-only">Chat</span>
       <Icon name="chat" aria-hidden="true" />
-      <UnreadBadge :count="event.unread" compact class="absolute top-0 right-0" />
+      <UnreadBadge :count="unreadActivity(event)" compact class="absolute top-0 right-0" />
     </button>
     <EventShare :event="event" />
   </div>

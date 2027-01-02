@@ -357,6 +357,12 @@ app.get('/api/events', async req => {
         FROM event_hosts eh JOIN members hm ON hm.id=eh.member_id WHERE eh.event_id=e.id), '[]'::json) AS hosts,
       (SELECT count(*)::int FROM chat_messages m WHERE m.event_id=e.id AND m.sender_id<>$1
         AND m.id>coalesce(cr.last_id,0)) AS unread,
+      (SELECT count(*)::int FROM chat_reactions r JOIN chat_messages m ON m.id=r.message_id
+        WHERE m.event_id=e.id AND m.sender_id=$1 AND r.member_id<>$1 AND r.unseen) AS unread_reactions,
+      (SELECT json_build_object('emoji',r.emoji,'sender',a.name,'sender_id',a.id,'reacted_at',r.reacted_at)
+        FROM chat_reactions r JOIN chat_messages m ON m.id=r.message_id JOIN members a ON a.id=r.member_id
+        WHERE m.event_id=e.id AND m.sender_id=$1 AND r.member_id<>$1 AND r.reacted_at IS NOT NULL
+        ORDER BY r.reacted_at DESC, r.activity_id DESC LIMIT 1) AS latest_reaction,
       (SELECT json_build_object('id',m.id,'body',left(m.body,120),'sent_at',m.sent_at,'sender',a.name,'sender_id',m.sender_id)
         FROM chat_messages m JOIN members a ON a.id=m.sender_id WHERE m.event_id=e.id
         ORDER BY m.id DESC LIMIT 1) AS latest_message,
