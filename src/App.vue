@@ -1,8 +1,8 @@
 <script setup>
 import vHorizontalSwipe from './horizontal-swipe.js';
-import { memberColor } from './member-color.js';
+import ChatInbox from './components/ChatInbox.vue';
 import { calendarMonth, overviewEvents } from './overview-events.js';
-import { chatInbox, latestReaction, unreadActivity } from './chat-activity.js';
+import { chatInbox, unreadActivity } from './chat-activity.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue';
 import { DateTime } from 'luxon';
 import { readPhoto } from './photos.js';
@@ -62,6 +62,7 @@ const resetToken = ref(new URLSearchParams(location.hash.slice(1)).get('passwort
 if (resetToken.value !== null) history.replaceState(history.state, '', location.pathname + location.search);
 const resetScreen = ref(resetToken.value === null ? '' : 'confirm');
 const requestedEvent = Number(linkParams.get('event'));
+const requestedCrewChat = linkParams.get('view') === 'chat' && linkParams.get('crew');
 const requestedMembers = ref(linkParams.get('view') === 'members');
 let requestedRace = linkParams.get('view') === 'race';
 let firstOpening = true;
@@ -71,7 +72,7 @@ try {
 } catch { /* Storage can be unavailable in private browsing. */ }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const playingIntro = ref(firstOpening && !resetScreen.value && !requestedEvent && !requestedMembers.value && !requestedRace && !reducedMotion.matches);
+const playingIntro = ref(firstOpening && !resetScreen.value && !requestedEvent && !requestedCrewChat && !requestedMembers.value && !requestedRace && !reducedMotion.matches);
 const slowStartup = ref(false);
 const openingImageLoaded = ref(false);
 const openingDuration = 16500;
@@ -126,10 +127,23 @@ const detailEventId = ref(null);
 const detailEvent = computed(() => events.value.find(event => event.id === detailEventId.value));
 const detailHeading = ref(null);
 let detailReturnScroll = 0;
-const unreadChatCount = computed(() => events.value.reduce((total, event) => total + unreadActivity(event), 0));
+const crewChats = ref([]);
+const crewChatsById = computed(() => new Map(crewChats.value.map(chat => [chat.id, chat])));
+const unreadChatCount = computed(() => [...events.value, ...crewChats.value].reduce((total, event) => total + unreadActivity(event), 0));
 const chatId = ref(null);
 const chatOpenedFromOverview = ref(false);
-const chatEvent = computed(() => events.value.find(event => event.id === chatId.value));
+const fromCrewTile = ref(false);
+const chatEvent = computed(() => typeof chatId.value === 'string'
+  ? crewChatsById.value.get(chatId.value)
+  : events.value.find(event => event.id === chatId.value));
+
+function openCrewChat(id) {
+  const chat = crewChatsById.value.get(id);
+  if (!chat) return;
+  openChat(chat);
+  fromCrewTile.value = true;
+}
+
 // Opening either the details or chat marks the invitation seen across browsers.
 watch(() => {
   const active = detailEvent.value ?? (tab.value === 'Chat' ? chatEvent.value : null);
@@ -151,6 +165,7 @@ function openChat(event, fromOverview = false) {
   memberProfile.value = null;
   profileOrigins.length = 0;
   detailEventId.value = null;
+  fromCrewTile.value = false;
   chatOpenedFromOverview.value = fromOverview;
   chatId.value = event.id;
   tab.value = 'Chat';
@@ -162,15 +177,23 @@ function openChatFromDetails(event) {
 }
 
 function showChatInbox() {
+  fromCrewTile.value = false;
   chatId.value = null;
   chatOpenedFromOverview.value = false;
 }
 
 function swipeToChatInbox(direction) {
-  if (direction > 0) showChatInbox();
+  if (direction <= 0) return;
+  if (fromCrewTile.value) return closeChat();
+  showChatInbox();
 }
 
 async function closeChat() {
+  if (fromCrewTile.value) {
+    showChatInbox();
+    tab.value = 'Crew';
+    return;
+  }
   const returnEventId = chatOpenedFromOverview.value ? chatId.value : null;
   showChatInbox();
   if (returnEventId === null) return;
@@ -179,6 +202,7 @@ async function closeChat() {
   await nextTick();
   detailHeading.value?.focus({ preventScroll: true });
 }
+
 
 async function openEventDetails(event) {
   detailReturnScroll = content.value.scrollTop;
@@ -489,7 +513,10 @@ async function updateFeed() {
   const session = eventSession;
   const account = me.value?.id;
   const request = ++requestedFeed;
-  const rows = await api('/events');
+  const [rows, chatResult] = await Promise.all([
+    api('/events'),
+    crewEnabled.value ? api('/crew-chats').catch(problem => ({ problem })) : []
+  ]);
   if (session !== eventSession || account !== me.value?.id || request < appliedFeed) return;
   appliedFeed = request;
   if (loadedAccount === account) {
@@ -499,7 +526,11 @@ async function updateFeed() {
   }
   loadedAccount = account;
   confirmedEvents.value = rows;
-  if (!chatEvent.value) chatId.value = null;
+  if (chatResult.problem) {
+    if (tab.value === 'Chat' || tab.value === 'Crew') error.value = chatResult.problem.message;
+    if ([401, 403, 404].includes(chatResult.problem.status)) crewChats.value = [];
+  } else crewChats.value = chatInbox(chatResult);
+  if (!chatEvent.value) showChatInbox();
 }
 
 watch(() => me.value?.approved ? events.value.filter(event => !event.mine && !event.cancelled && !event.finished && !event.status).length + unreadChatCount.value : 0,
@@ -551,6 +582,8 @@ watch(() => me.value?.approved && me.value.id, (account, previous, cleanup) => {
   window.addEventListener('online', resume);
   cleanup(() => {
     eventSession++;
+    crewChats.value = [];
+    showChatInbox();
     pendingEventChanges.clear();
     eventWrites.clear();
     source.close();
@@ -604,6 +637,12 @@ onMounted(async () => {
 });
 
 async function openLinkTarget() {
+  if (requestedCrewChat && me.value?.approved) {
+    const chat = crewChatsById.value.get(requestedCrewChat);
+    if (chat) openChat(chat);
+    else tab.value = 'Chat';
+    return;
+  }
   if (requestedRace && me.value?.approved && crewEnabled.value) {
     tab.value = 'Crew';
     return;
@@ -1215,22 +1254,7 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="tab === 'Chat'">
-          <section v-if="!chatEvent">
-            <p v-if="!inbox.length" class="text-sm text-muted">Sobald du zu einem Termin eingeladen bist oder selbst einen erstellst, erscheint hier der Chat.</p>
-            <button v-for="event in inbox" :key="event.id" class="flex min-h-20 w-full items-center gap-3 border-b border-line py-3 text-left" @click="openChat(event)">
-              <img v-if="event.photo" :src="event.photo" alt="" class="size-12 shrink-0 rounded-xl object-cover">
-              <span v-else class="grid size-12 shrink-0 place-content-center rounded-xl bg-panel text-center leading-tight"><strong>{{ event.date.slice(8) }}</strong><small>{{ labelDate(event.date, { month: 'short' }) }}</small></span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate" :class="unreadActivity(event) ? 'font-bold' : 'font-normal'">{{ event.title }}</span>
-                <small class="block truncate text-muted">
-                  <template v-if="latestReaction(event)"><span :style="{ color: memberColor(latestReaction(event).sender_id) }">{{ latestReaction(event).sender }}</span> reagierte mit {{ latestReaction(event).emoji }}</template>
-                  <template v-else-if="event.latest_message"><span :style="{ color: memberColor(event.latest_message.sender_id) }">{{ event.latest_message.sender }}</span>: {{ event.latest_message.body }}</template>
-                  <template v-else>Noch keine Nachrichten</template>
-                </small>
-              </span>
-              <UnreadBadge :count="unreadActivity(event)" /><Icon name="next" />
-            </button>
-          </section>
+          <ChatInbox v-if="!chatEvent" :crews="crewChats" :events="inbox" :label-date="labelDate" @open="openChat" />
         </template>
 
         <template v-else-if="tab === 'Calendar'">
@@ -1265,7 +1289,7 @@ function resetCalendar() {
         </template>
 
         <template v-else-if="crewEnabled && tab === 'Crew'">
-          <Crew ref="crewView" :api="api" :admin="me?.admin" @cover="setCrewCover" v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
+          <Crew ref="crewView" :chats="crewChatsById" @chat="openCrewChat" :api="api" :admin="me?.admin" @cover="setCrewCover" v-model:show-members="crewShowingMembers" :groups="crewRoster?.groups" :group-id="activeCrewId" :members="crewMembers"
             :viewer-id="me?.id"
             :loading="!crewRoster && !error" :unavailable="!crewRoster && !!error"
             :scroll-root="content" @select="selectCrew" @open="showMember" @race-season-change="refreshCrewRace" />
@@ -1353,9 +1377,9 @@ function resetCalendar() {
             <AdminSettings :key="settingsPage" :view="settingsPage" :api="api" :crew-enabled="crewEnabled" @member-change="adminMemberChanged" />
           </section>
         </template>
-        <EventChat v-if="ready && me?.approved && tab === 'Chat' && chatEvent" v-show="!fullPage" :key="me.id + '-' + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="fullPage || modalOpen"
-          :back-label="chatOpenedFromOverview ? 'Zurück zu den Termindetails' : 'Alle Chats'"
-          @back="closeChat" @swipe="swipeToChatInbox" @details="showEvent(chatEvent)" />
+        <EventChat v-if="ready && me?.approved && tab === 'Chat' && chatEvent" v-show="!fullPage" :key="me.id + (chatEvent.crew ? '-crew-' : '-event-') + chatEvent.id" :event="chatEvent" :me="me" :api="api" :details-open="fullPage || modalOpen"
+          :back-label="fromCrewTile ? 'Zurück zu den Crews' : chatOpenedFromOverview ? 'Zurück zu den Termindetails' : 'Alle Chats'"
+          @muted="chatEvent.muted = $event" @back="closeChat" @swipe="swipeToChatInbox" @details="showEvent(chatEvent)" />
       </div>
     </main>
 

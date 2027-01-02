@@ -1,10 +1,10 @@
 {
-  "version": 5,
-  "releaseName": "1.3.1",
+  "version": 6,
+  "releaseName": "1.4.0",
   "highlights": [
     {
-      "title": "Chat-Benachrichtigungen",
-      "description": "Neue Nachrichten und Reaktionen werden gemeinsam im Chat angezeigt. Du erkennst sofort, in welcher Unterhaltung es Neuigkeiten gibt."
+      "title": "Crew-Chats",
+      "description": "Jede Crew hat jetzt einen eigenen Chat. Du findest ihn im Tab «Chat» über den Termin-Chats oder direkt auf der Crew-Kachel. Über die Glocke kannst du einzelne Crew-Chats stummschalten."
     }
   ]
 }

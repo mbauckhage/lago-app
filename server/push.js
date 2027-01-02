@@ -42,11 +42,11 @@ export function pushPayload(job, badgeCount) {
     body: isReaction ? `${job.reaction_name} hat mit ${job.reaction_emoji} auf deine Nachricht in «${eventTitle}» reagiert.`
       : `${labels[job.kind]}: ${eventTitle}`,
     badgeCount, tag: isChat ? `${job.kind}-${job.id}` : `event-${eventId}`,
-    url: eventDeleted ? '/' : `/?event=${eventId}${isChat ? '&view=chat' : ''}`
+    url: job.crew_id ? '/?view=chat&crew=' + encodeURIComponent(job.crew_id) : eventDeleted ? '/' : `/?event=${eventId}${isChat ? '&view=chat' : ''}`
   };
 }
 
-export async function setupPush(app, db, member, invalid, sendNotification = webpush.sendNotification) {
+export async function setupPush(app, db, member, invalid, sendNotification = webpush.sendNotification, crewEnabled = false) {
   const keys = webpush.generateVAPIDKeys();
   await db.query('INSERT INTO push_config (public_key,private_key) VALUES ($1,$2) ON CONFLICT DO NOTHING', [keys.publicKey, keys.privateKey]);
   const { rows: [config] } = await db.query('SELECT * FROM push_config');
@@ -82,8 +82,9 @@ export async function setupPush(app, db, member, invalid, sendNotification = web
     if (!client) return;
     try {
       await client.query('BEGIN');
-      const { rows } = await client.query(`SELECT j.*,e.title,reactor.name AS reaction_name
+      const { rows } = await client.query(`SELECT j.*,coalesce(c.name,e.title) AS title,reactor.name AS reaction_name
         FROM push_jobs j LEFT JOIN events e ON e.id=j.event_id
+        LEFT JOIN lago_groups c ON c.id=j.crew_id
         LEFT JOIN members reactor ON reactor.id=j.reaction_member_id
         WHERE available_at<=now() ORDER BY j.id LIMIT 20 FOR UPDATE OF j SKIP LOCKED`);
       for (const job of rows) {
@@ -103,13 +104,22 @@ export async function setupPush(app, db, member, invalid, sendNotification = web
             + (SELECT count(*) FROM chat_reactions r JOIN chat_messages cm ON cm.id=r.message_id
               JOIN accessible a ON a.event_id=cm.event_id
               WHERE cm.sender_id=$1 AND r.member_id<>$1 AND r.unseen)
+            + (SELECT count(*) FROM chat_messages cm JOIN group_members gm ON gm.group_name=cm.crew_id
+              WHERE $5::boolean AND gm.member_id=$1 AND cm.sender_id<>$1 AND cm.id>gm.chat_last_id
+                AND cm.sent_at>=gm.chat_joined_at)
+            + (SELECT count(*) FROM chat_reactions r JOIN chat_messages cm ON cm.id=r.message_id
+              JOIN group_members gm ON gm.group_name=cm.crew_id
+              WHERE $5::boolean AND gm.member_id=$1 AND cm.sender_id=$1 AND r.member_id<>$1
+                AND r.unseen AND r.reacted_at>=gm.chat_joined_at)
           )::integer
         ) AS badge_count FROM push_subscriptions s JOIN members m ON m.id=s.member_id
           WHERE m.id=$1 AND m.approved AND m.push_updates AND (
+            ($5::boolean AND EXISTS (SELECT 1 FROM group_members gm
+              WHERE gm.group_name=$6 AND gm.member_id=m.id AND NOT gm.chat_muted)) OR
             $3='release' OR ($3='registration' AND m.admin) OR $4::boolean OR
             ($3 IN ('created','chat','reaction') AND EXISTS (SELECT 1 FROM event_hosts WHERE event_id=$2 AND member_id=m.id)) OR
             EXISTS (SELECT 1 FROM event_guests WHERE event_id=$2 AND member_id=m.id)
-          )`, [job.member_id, job.event_id, job.kind, eventDeleted]);
+          )`, [job.member_id, job.event_id, job.kind, eventDeleted, crewEnabled, job.crew_id]);
         let retry = false;
         for (const item of subscriptions) {
           try {
