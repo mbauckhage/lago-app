@@ -9,8 +9,17 @@ import PageHeader from './ui/PageHeader.vue';
 import ChatReactionDetails from './ChatReactionDetails.vue';
 
 const props = defineProps({ event: Object, me: Object, api: Function, detailsOpen: Boolean, backLabel: String });
-const emit = defineEmits(['back', 'details', 'swipe']);
-const path = '/events/' + props.event.id + '/chat';
+const emit = defineEmits(['muted', 'back', 'details', 'swipe']);
+const path = props.event.crew ? '/crews/' + encodeURIComponent(props.event.id) + '/chat' : '/events/' + props.event.id + '/chat';
+const savingMute = ref(false);
+async function toggleMute() {
+  savingMute.value = true;
+  try {
+    const result = await props.api(path + '/mute', 'PUT', { muted: !props.event.muted });
+    if (mounted) emit('muted', result.muted);
+  } catch (err) { error.value = err.message; }
+  finally { savingMute.value = false; }
+}
 const messages = ref([]);
 const history = ref(null);
 const draft = ref('');
@@ -304,13 +313,18 @@ onUnmounted(() => {
 <template>
   <section v-horizontal-swipe="detailsOpen ? null : chatSwipe" class="flex h-full min-h-0 [touch-action:pan-y_pinch-zoom] flex-col" aria-label="Unterhaltung">
     <PageHeader :title="event.title" :back-label="backLabel" @back="$emit('back')">
-      <template #subtitle>{{ event.guests.length + 1 }} im Chat<span v-if="event.cancelled"> · Abgesagt</span></template>
-      <button type="button" class="min-h-11 text-sm font-semibold text-on-wash" data-chat-details @click="$emit('details')">Termindetails</button>
+      <template #subtitle><template v-if="event.crew">Crew · {{ event.member_count }} im Chat</template><template v-else>{{ event.guests.length + 1 }} im Chat</template><span v-if="event.cancelled"> · Abgesagt</span></template>
+      <button v-if="event.crew" type="button" :disabled="savingMute" class="grid size-11 place-items-center rounded-full bg-panel"
+        :aria-label="event.muted ? 'Benachrichtigungen aktivieren' : 'Crew-Chat stummschalten'"
+        :title="event.muted ? 'Benachrichtigungen aktivieren' : 'Crew-Chat stummschalten'" @click="toggleMute">
+        <Icon :name="event.muted ? 'muted' : 'bell'" />
+      </button>
+      <button v-else type="button" class="min-h-11 text-sm font-semibold text-on-wash" data-chat-details @click="$emit('details')">Termindetails</button>
     </PageHeader>
     <div ref="history" class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [touch-action:pan-y_pinch-zoom] px-1 py-4 [overflow-anchor:none]" aria-label="Nachrichten" @scroll="markRead" @touchstart="event => { if (event.touches.length > 1) cancelPress(); }">
       <button v-if="more" class="mx-auto mb-4 block min-h-10 text-sm text-on-wash" :disabled="paging" @click="earlier">Frühere Nachrichten laden</button>
       <p v-if="!ready && !error" role="status" class="text-center text-sm text-muted">Nachrichten werden geladen…</p>
-      <div v-if="ready && !messages.length" class="grid h-full place-content-center justify-items-center gap-2 text-center text-muted"><Icon name="chat" /><strong>Noch keine Nachrichten</strong><span class="text-sm">Schreib die erste Nachricht zu diesem Termin.</span></div>
+      <div v-if="ready && !messages.length" class="grid h-full place-content-center justify-items-center gap-2 text-center text-muted"><Icon name="chat" /><strong>Noch keine Nachrichten</strong><span class="text-sm">{{ event.crew ? 'Schreib deiner Crew die erste Nachricht.' : 'Schreib die erste Nachricht zu diesem Termin.' }}</span></div>
       <template v-for="(message, i) in messages" :key="message.id">
         <div v-if="!i || day(messages[i-1]) !== day(message)" class="my-4 text-center text-xs font-semibold text-muted">{{ day(message) }}</div>
         <div class="mb-2 flex items-start gap-2" :class="{ 'flex-row-reverse': message.sender_id === me.id }">

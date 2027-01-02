@@ -3,12 +3,15 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import { DateTime } from 'luxon';
 import CrewCoverEditor from './CrewCoverEditor.vue';
 import Icon from '../Icon.vue';
+import { unreadActivity } from '../chat-activity.js';
+import UnreadBadge from './UnreadBadge.vue';
 import crewPanorama from '../crew-race/assets/mobile/alpine-chart.png';
 import AppAvatar from './ui/AppAvatar.vue';
 
 const props = defineProps({
   api: Function,
   admin: Boolean,
+  chats: Map,
   groups: { type: Array, default: () => [] },
   groupId: { type: String, default: null },
   members: { type: Array, default: () => [] },
@@ -17,7 +20,7 @@ const props = defineProps({
   unavailable: Boolean,
   scrollRoot: { type: Object, default: null }
 });
-const emit = defineEmits(['cover', 'open', 'select', 'race-season-change']);
+const emit = defineEmits(['chat', 'cover', 'open', 'select', 'race-season-change']);
 const CrewCourse = defineAsyncComponent(() => import('./CrewCourse.vue'));
 const CrewRace = defineAsyncComponent(() => import('./CrewRace.vue'));
 const showMembers = defineModel('showMembers', { type: Boolean });
@@ -103,6 +106,11 @@ watch(() => props.groupId, () => { visibleCount.value = 12; });
             <span class="mt-2 flex items-center gap-1 text-xs font-bold text-[#d9f1fc]">Karte öffnen <Icon name="next" class="size-3.5!" /></span>
           </span>
           <CrewCourse v-if="group.racers?.length" :members="group.racers" :date="date" />
+        </button>
+        <button v-if="chats?.has(group.id)" type="button" :aria-label="group.name + ' – Crew-Chat öffnen'"
+          class="absolute top-3 left-3 flex min-h-11 items-center gap-2 rounded-full border border-white/35 bg-black/50 px-3 text-sm font-semibold text-white backdrop-blur-md"
+          @click="emit('chat', group.id)">
+          <Icon name="chat" /> Crew-Chat <UnreadBadge :count="unreadActivity(chats.get(group.id))" />
         </button>
         <button v-if="admin" type="button" :aria-label="group.name + ' – Titelbild bearbeiten'"
           class="absolute top-3 right-3 grid size-11 place-items-center rounded-full border border-white/35 bg-black/50 text-white backdrop-blur-md"
