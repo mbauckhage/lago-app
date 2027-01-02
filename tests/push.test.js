@@ -88,7 +88,7 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
       [subscription.endpoint + 2, 'Termin aktualisiert: Updated', 0]
     ]);
     await db.query(`INSERT INTO events (host_id,title,starts_at,place,note,people,groups)
-      VALUES (1,'Dinner',now(),'','',ARRAY[2],ARRAY['Lago Nostre'])`);
+      VALUES (1,'Dinner',now()+interval '1 hour','','',ARRAY[2],ARRAY['Lago Nostre'])`);
     deliveries.length = 0;
     await deliver();
     assert.deepEqual(deliveries.sort(), [
@@ -108,7 +108,7 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
     const guestMessage = await sendChat(2);
     const hostMessage = await sendChat(1);
     await deliver();
-    assert.deepEqual(deliveries, [1, 2].map(id => [subscription.endpoint + id, 'Neue Chatnachricht: Lunch', 0]));
+    assert.deepEqual(deliveries, [1, 2].map(id => [subscription.endpoint + id, 'Neue Chatnachricht: Lunch', 1]));
     assert.deepEqual(links.slice(-2), ['/?event=2&view=chat', '/?event=2&view=chat']);
     deliveries.length = 0;
 
@@ -130,8 +130,8 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
     ]);
     await deliver();
     assert.deepEqual(deliveries, [
-      [subscription.endpoint + 1, 'Guest hat mit 👍 auf deine Nachricht in «Lunch» reagiert.', 0],
-      [subscription.endpoint + 2, 'Host hat mit ❤️ auf deine Nachricht in «Lunch» reagiert.', 0]
+      [subscription.endpoint + 1, 'Guest hat mit 👍 auf deine Nachricht in «Lunch» reagiert.', 2],
+      [subscription.endpoint + 2, 'Host hat mit ❤️ auf deine Nachricht in «Lunch» reagiert.', 2]
     ]);
     assert.deepEqual(links.slice(-2), ['/?event=2&view=chat', '/?event=2&view=chat']);
     deliveries.length = 0;
@@ -141,7 +141,7 @@ test('push routes, persistent keys and event queue', { skip: !process.env.DATABA
       { member_id: 1, reaction_member_id: 2, reaction_emoji: '😂' }
     ]);
     await deliver();
-    assert.deepEqual(deliveries, [[subscription.endpoint + 1, 'Guest hat mit 😂 auf deine Nachricht in «Lunch» reagiert.', 0]]);
+    assert.deepEqual(deliveries, [[subscription.endpoint + 1, 'Guest hat mit 😂 auf deine Nachricht in «Lunch» reagiert.', 2]]);
     deliveries.length = 0;
     assert.equal((await react(2, hostMessage, '😮')).statusCode, 200);
     assert.equal((await react(1, guestMessage, '🙏')).statusCode, 200); // re-add

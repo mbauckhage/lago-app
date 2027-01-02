@@ -1,14 +1,10 @@
 {
-  "version": 4,
-  "releaseName": "1.3",
+  "version": 5,
+  "releaseName": "1.3.1",
   "highlights": [
     {
-      "title": "Reaktionen im Chat",
-      "description": "Tippe auf ein Emoji, um zu sehen, wer reagiert hat. Du erhältst eine Benachrichtigung, wenn jemand auf deine Nachricht reagiert."
-    },
-    {
-      "title": "Neue Termine",
-      "description": "Neue, noch ungesehene Termine stehen oben in der Übersicht, damit du sie nicht verpasst."
+      "title": "Chat-Benachrichtigungen",
+      "description": "Neue Nachrichten und Reaktionen werden gemeinsam im Chat angezeigt. Du erkennst sofort, in welcher Unterhaltung es Neuigkeiten gibt."
     }
   ]
 }

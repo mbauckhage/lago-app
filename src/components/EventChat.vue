@@ -61,6 +61,8 @@ let revision = 0;
 let scrollOnRefresh = false;
 let readThrough = 0;
 let pendingRead = 0;
+let reactionIds = [];
+const pendingReactions = new Set();
 let attempt;
 let press;
 let heldMessageId;
@@ -153,6 +155,18 @@ async function markRead() {
   finally { if (pendingRead === id) pendingRead = 0; }
 }
 
+async function markReactionsRead() {
+  if (!mounted || !ready.value || document.hidden || props.detailsOpen) return;
+  const ids = reactionIds.filter(id => !pendingReactions.has(id));
+  if (!ids.length) return;
+  ids.forEach(id => pendingReactions.add(id));
+  try {
+    await props.api(path + '/reactions/read', 'PUT', { ids });
+    reactionIds = reactionIds.filter(id => !ids.includes(id));
+  } catch (err) { if (mounted) error.value = err.message; }
+  finally { ids.forEach(id => pendingReactions.delete(id)); }
+}
+
 async function refresh(forceBottom = false) {
   scrollOnRefresh ||= forceBottom;
   const request = ++revision;
@@ -164,10 +178,11 @@ async function refresh(forceBottom = false) {
     scrollOnRefresh = false;
     messages.value = [...messages.value.filter(m => m.id < from), ...result.messages];
     if (!from) more.value = result.more;
+    reactionIds = result.reactionIds ?? [];
     ready.value = true;
     await nextTick();
     if (scroll && history.value) history.value.scrollTop = history.value.scrollHeight;
-    await markRead();
+    await Promise.all([markRead(), markReactionsRead()]);
   } catch (err) { if (mounted && request === revision) error.value = err.message; }
 }
 
@@ -274,6 +289,7 @@ watch(() => props.event, () => refresh(), { immediate: true });
 watch(() => [props.event.unread, props.detailsOpen], markRead);
 watch(() => props.detailsOpen, open => {
   if (open) { closeActions(); reactionDetails.value?.close(); }
+  else void refresh();
 });
 onMounted(() => {
   document.addEventListener('visibilitychange', resume);

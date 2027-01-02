@@ -80,7 +80,7 @@ test('live invitations, group permissions and access removal across sessions', {
     const chat = '/events/1/chat';
     const message = { client_id: '77346d2b-32fd-4927-9ff1-83cf5239658c', body: 'Bis später! https://example.com/plan?a=1&b=2#treffpunkt\nwww.example.org.' };
     const feed = async index => (await (await api(index, '/events')).json())[0];
-    assert.deepEqual(await (await api(1, chat)).json(), { messages: [], more: false });
+    assert.deepEqual(await (await api(1, chat)).json(), { messages: [], more: false, reactionIds: [] });
     assert.equal((await api(3, chat, 'POST', message)).status, 404);
     const sent = await (await api(0, chat, 'POST', message)).json();
     await Promise.all([host(), guest(), both()]);
@@ -102,12 +102,34 @@ test('live invitations, group permissions and access removal across sessions', {
     const bothMember = { id: 3, name: 'both' };
     const thumbs = { emoji: '👍', count: 1, mine: false, members: [groupMember] };
     assert.deepEqual(await reactions(0), [thumbs]);
+    assert.equal((await feed(0)).unread_reactions, 1);
+    assert.equal((await feed(1)).unread_reactions, 0);
+    assert.equal((await feed(0)).latest_reaction.sender, 'group');
+    assert.equal((await feed(0)).latest_reaction.emoji, '👍');
+    const firstActivity = (await (await api(0, chat)).json()).reactionIds;
+    assert.equal(firstActivity.length, 1);
+    assert.deepEqual((await (await api(1, chat)).json()).reactionIds, []);
+    const readReactions = (index, ids) => api(index, chat + '/reactions/read', 'PUT', { ids });
+    assert.equal((await readReactions(3, firstActivity)).status, 404);
+    assert.equal((await readReactions(1, firstActivity)).status, 200);
+    assert.equal((await feed(0)).unread_reactions, 1);
+    assert.equal((await readReactions(0, firstActivity)).status, 200);
+    await host();
+    assert.equal((await feed(0)).unread_reactions, 0);
+    assert.equal((await feed(0)).latest_reaction.emoji, '👍');
     assert.deepEqual(await reactions(1, '?from=' + sent.id), [{ ...thumbs, mine: true }]);
     assert.equal((await api(2, reaction, 'PUT', { emoji: '👍' })).status, 200);
     await Promise.all([host(), guest(), both()]);
     assert.deepEqual(await reactions(0), [{ ...thumbs, count: 2, members: [bothMember, groupMember] }]);
     assert.equal((await api(1, reaction, 'PUT', { emoji: '👋🏽' })).status, 200);
     await Promise.all([host(), guest(), both()]);
+    assert.equal((await feed(0)).unread_reactions, 2);
+    assert.equal((await feed(0)).latest_reaction.emoji, '👋🏽');
+    const currentIds = (await (await api(0, chat)).json()).reactionIds;
+    assert.equal(currentIds.length, 2);
+    assert.ok(!currentIds.includes(firstActivity[0]));
+    assert.equal((await readReactions(0, firstActivity)).status, 200);
+    assert.equal((await feed(0)).unread_reactions, 2);
     const groups = await reactions(0);
     assert.deepEqual(groups.find(group => group.emoji === '👋🏽'), {
       emoji: '👋🏽', count: 1, mine: false, members: [groupMember]
@@ -120,6 +142,8 @@ test('live invitations, group permissions and access removal across sessions', {
     assert.equal((await api(2, reaction, 'PUT', { emoji: null })).status, 200);
     await Promise.all([host(), guest(), both()]);
     assert.deepEqual(await reactions(1), []);
+    assert.equal((await feed(0)).unread_reactions, 0);
+    assert.equal((await feed(0)).latest_reaction, null);
     assert.equal((await feed(0)).unread, 0);
     assert.equal((await feed(1)).unread, 0);
     const reply = { client_id: 'fed17095-223d-4500-a518-14feca1fdfef', body: 'https://example.com/antwort?next=%2Fchat#start', reply_to_id: sent.id };
