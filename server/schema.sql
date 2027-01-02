@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS member_homes (
 );
 ALTER TABLE member_homes ADD COLUMN IF NOT EXISTS all_crews boolean NOT NULL DEFAULT false;
 ALTER TABLE group_members ADD COLUMN IF NOT EXISTS shared_home_revision uuid;
+ALTER TABLE group_members ADD COLUMN IF NOT EXISTS chat_muted boolean NOT NULL DEFAULT false;
+ALTER TABLE group_members ADD COLUMN IF NOT EXISTS chat_last_id integer NOT NULL DEFAULT 0;
+ALTER TABLE group_members ADD COLUMN IF NOT EXISTS chat_joined_at timestamptz NOT NULL DEFAULT now();
 
 CREATE TABLE IF NOT EXISTS events (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -339,24 +342,31 @@ ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS release_version integer;
 -- Reaction notifications retain the emoji and the sender identity until delivery.
 ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS reaction_member_id integer REFERENCES members ON DELETE CASCADE;
 ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS reaction_emoji text;
+ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS crew_id text;
 DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint WHERE conrelid='push_jobs'::regclass AND conname='push_jobs_target_check'
-      AND pg_get_constraintdef(oid) LIKE '%release_version%'
+      AND pg_get_constraintdef(oid) LIKE '%crew_id%'
   ) THEN
+    ALTER TABLE push_jobs ADD CONSTRAINT push_jobs_crew_membership_fk
+      FOREIGN KEY (crew_id,member_id) REFERENCES group_members(group_name,member_id) ON DELETE CASCADE;
     ALTER TABLE push_jobs DROP CONSTRAINT IF EXISTS push_jobs_check;
     ALTER TABLE push_jobs DROP CONSTRAINT IF EXISTS push_jobs_target_check;
     ALTER TABLE push_jobs ADD CONSTRAINT push_jobs_target_check CHECK (
-      (kind = 'release' AND release_version IS NOT NULL AND event_id IS NULL
-        AND registration_id IS NULL AND deleted_event_id IS NULL AND deleted_event_title IS NULL)
-      OR (kind <> 'release' AND release_version IS NULL AND (
-        (deleted_event_id IS NULL AND deleted_event_title IS NULL AND (
-          (kind = 'registration' AND registration_id IS NOT NULL AND event_id IS NULL)
-          OR (kind <> 'registration' AND registration_id IS NULL AND event_id IS NOT NULL)
+      (crew_id IS NOT NULL AND kind IN ('chat','reaction') AND event_id IS NULL
+        AND registration_id IS NULL AND release_version IS NULL AND deleted_event_id IS NULL AND deleted_event_title IS NULL)
+      OR (crew_id IS NULL AND (
+        (kind = 'release' AND release_version IS NOT NULL AND event_id IS NULL
+          AND registration_id IS NULL AND deleted_event_id IS NULL AND deleted_event_title IS NULL)
+        OR (kind <> 'release' AND release_version IS NULL AND (
+          (deleted_event_id IS NULL AND deleted_event_title IS NULL AND (
+            (kind = 'registration' AND registration_id IS NOT NULL AND event_id IS NULL)
+            OR (kind <> 'registration' AND registration_id IS NULL AND event_id IS NOT NULL)
+          ))
+          OR (kind = 'cancelled' AND event_id IS NULL AND registration_id IS NULL
+            AND deleted_event_id IS NOT NULL AND deleted_event_title IS NOT NULL)
         ))
-        OR (kind = 'cancelled' AND event_id IS NULL AND registration_id IS NULL
-          AND deleted_event_id IS NOT NULL AND deleted_event_title IS NOT NULL)
       ))
     );
   END IF;
@@ -477,6 +487,11 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   sent_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   UNIQUE(event_id, sender_id, client_id)
 );
+ALTER TABLE chat_messages ALTER COLUMN event_id DROP NOT NULL;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS crew_id text REFERENCES lago_groups ON DELETE CASCADE
+  CHECK (num_nonnulls(event_id, crew_id) = 1);
+CREATE UNIQUE INDEX IF NOT EXISTS crew_chat_client ON chat_messages(crew_id, sender_id, client_id);
+CREATE INDEX IF NOT EXISTS crew_chat_history ON chat_messages(crew_id, id) WHERE crew_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS chat_history ON chat_messages(event_id, id);
 ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_id integer REFERENCES chat_messages ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS chat_replies ON chat_messages(reply_to_id) WHERE reply_to_id IS NOT NULL;
@@ -498,7 +513,23 @@ CREATE TABLE IF NOT EXISTS chat_reads (
   PRIMARY KEY(event_id, member_id)
 );
 DROP TRIGGER IF EXISTS message_change ON chat_messages;
-CREATE TRIGGER message_change AFTER INSERT ON chat_messages FOR EACH ROW EXECUTE FUNCTION signal_event_change();
+CREATE TRIGGER message_change AFTER INSERT ON chat_messages FOR EACH ROW
+  WHEN (NEW.event_id IS NOT NULL) EXECUTE FUNCTION signal_event_change();
+
+CREATE OR REPLACE FUNCTION signal_crew_chat() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_notify('lago_changes', gm.member_id::text)
+    FROM group_members gm WHERE gm.group_name=NEW.crew_id;
+  INSERT INTO push_jobs(crew_id,member_id,kind)
+    SELECT NEW.crew_id,gm.member_id,'chat' FROM group_members gm JOIN members m ON m.id=gm.member_id
+    WHERE gm.group_name=NEW.crew_id AND gm.member_id<>NEW.sender_id AND m.approved AND NOT gm.chat_muted;
+  PERFORM pg_notify('lago_changes', 'push');
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS crew_message_change ON chat_messages;
+CREATE TRIGGER crew_message_change AFTER INSERT ON chat_messages FOR EACH ROW
+  WHEN (NEW.crew_id IS NOT NULL) EXECUTE FUNCTION signal_crew_chat();
 
 -- RSVP history preserves the commitment at the scoring cutoff.
 CREATE TABLE IF NOT EXISTS race_rsvp_history (

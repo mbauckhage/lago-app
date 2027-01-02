@@ -39,3 +39,27 @@ test('crew names and IDs never select a different menu layout or map', async t =
     assert.ok(!race.includes('Racer' + (1 - i)));
   }
 });
+
+test('crew and event inbox sections share the crew tile unread count', async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true }
+  });
+  t.after(() => vite.close());
+  globalThis.window = {};
+  t.after(() => { delete globalThis.window; });
+  const { default: Inbox } = await vite.ssrLoadModule('/src/components/ChatInbox.vue');
+  const { default: Crew } = await vite.ssrLoadModule('/src/components/Crew.vue');
+  const crew = { id: 'Lago Plus', title: 'Nord', crew: true, muted: true, unread: 2, unread_reactions: 1, cover_version: '123' };
+  const events = [{ id: 1, title: 'Fondue', date: '2027-01-09', unread: 2 }];
+  const render = crews => renderToString(createSSRApp(Inbox, { crews, events, labelDate: () => 'Jan.' }));
+  const inbox = await render([crew]);
+  assert.match(inbox, /Crews.*Nord.*Stummgeschaltet.*3 neue Chat-Aktivitäten.*Termine.*Fondue.*2 neue Chat-Aktivitäten/s);
+  assert.match(inbox, /Lago%20Plus\/chat\/cover\?v=123/);
+  assert.doesNotMatch(await render([]), /aria-expanded|Crew-Chat/);
+  const menu = await renderToString(createSSRApp(Crew, {
+    groups: [{ id: crew.id, name: crew.title, memberCount: 2 }],
+    chats: new Map([[crew.id, crew]])
+  }));
+  assert.match(menu, /Nord – Crew-Chat öffnen.*3 neue Chat-Aktivitäten/s);
+});
